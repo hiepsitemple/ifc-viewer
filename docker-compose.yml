@@ -1,0 +1,46 @@
+# IFC Viewer trên NAS (Synology DS218+ / Container Manager > Project).
+#
+# 1. Tạo thư mục chứa file IFC, ví dụ /volume1/docker/ifc-viewer/data
+# 2. Sửa `user:` cho khớp UID:GID sở hữu thư mục đó (xem docs/synology.md)
+# 3. Đặt IFC_AUTH_TOKEN nếu NAS mở ra internet
+# 4. Mở http://<ip-nas>:8080
+
+services:
+  ifc-viewer:
+    # Image dựng sẵn bởi GitHub Actions. Muốn tự build: bỏ dòng image, dùng `build: .`
+    image: ghcr.io/hiepsitemple/ifc-viewer:latest
+    container_name: ifc-viewer
+    restart: unless-stopped
+
+    # UID:GID được ghi vào thư mục data (1026:100 = user đầu tiên của DSM, nhóm users)
+    user: "1026:100"
+
+    ports:
+      - "8080:8080"           # tránh 5000/5001 của DSM
+
+    environment:
+      IFC_AUTH_TOKEN: ""      # để trống = không cần token (chỉ nên dùng trong mạng LAN)
+      IFC_ENABLE_UPLOAD: "true"
+      IFC_MAX_UPLOAD_MB: "2048"
+      IFC_WORKERS: "2"        # DS218+ có 2 nhân
+      TZ: "Asia/Ho_Chi_Minh"
+
+    volumes:
+      # Bỏ upload thì thêm `:ro` để mount chỉ đọc
+      - /volume1/docker/ifc-viewer/data:/data
+
+    # Siết bảo mật: filesystem chỉ đọc, bỏ mọi quyền đặc biệt
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+    # Server chỉ dùng vài MB; giới hạn để không ảnh hưởng DSM (RAM 2 GB)
+    mem_limit: 128m
+    cpus: 1.0
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "3"

@@ -99,6 +99,10 @@ impl ViewerApp {
         // Bản web do server NAS phục vụ: tự kết nối, và mở file trong `?file=` nếu có.
         #[cfg(target_arch = "wasm32")]
         {
+            // `?token=` cho phép chia sẻ link mở thẳng file khi server bật IFC_AUTH_TOKEN.
+            if let Some(token) = query_param("token") {
+                app.server.settings.token = token;
+            }
             app.connect_server();
             if let Some(file) = query_param("file") {
                 app.server.busy = true;
@@ -399,8 +403,8 @@ impl ViewerApp {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Kéo thả file .ifc vào đây, hoặc bấm 📂 Mở file / chọn file trên NAS",
-                egui::FontId::proportional(18.0),
+                "Kéo thả file .ifc vào đây\nhoặc bấm 📂 Mở file / chọn file trên NAS",
+                egui::FontId::proportional(16.0),
                 egui::Color32::from_gray(110),
             );
         }

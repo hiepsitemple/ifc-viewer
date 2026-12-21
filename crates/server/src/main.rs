@@ -23,6 +23,11 @@ use tracing_subscriber::EnvFilter;
 use crate::config::Config;
 
 fn main() -> anyhow::Result<()> {
+    // `ifc-server healthcheck`: dùng cho HEALTHCHECK của Docker (image scratch không có curl).
+    if std::env::args().nth(1).as_deref() == Some("healthcheck") {
+        return healthcheck();
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info,tower_http=warn".into()))
         .init();
@@ -34,6 +39,26 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()?
         .block_on(run(cfg))
+}
+
+/// Gọi `GET /healthz` qua TCP thuần, thoát mã 0 nếu server trả 200.
+fn healthcheck() -> anyhow::Result<()> {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    let port = std::env::var("IFC_PORT").ok().and_then(|p| p.parse::<u16>().ok()).unwrap_or(8080);
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
+    stream.set_read_timeout(Some(Duration::from_secs(3)))?;
+    stream.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+    let mut buf = [0u8; 64];
+    let n = stream.read(&mut buf)?;
+    let head = String::from_utf8_lossy(&buf[..n]);
+    if head.starts_with("HTTP/1.1 200") {
+        Ok(())
+    } else {
+        anyhow::bail!("healthcheck thất bại: {}", head.lines().next().unwrap_or(""))
+    }
 }
 
 async fn run(cfg: Config) -> anyhow::Result<()> {

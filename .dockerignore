@@ -1,0 +1,13 @@
+# Chỉ gửi vào Docker những gì cần để build
+target
+dist
+crates/viewer-app/dist
+.git
+.github
+*.ifc
+!tests/fixtures/*.ifc
+.env
+docker-compose*.yml
+Dockerfile
+README.md
+docs

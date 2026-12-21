@@ -72,7 +72,21 @@ Nếu mở ra internet, nên đặt `IFC_AUTH_TOKEN` và dùng Reverse Proxy c�
 
 ## Docker / NAS
 
-Dockerfile và `docker-compose.yml` sẽ có ở bước tiếp theo.
+Image `ghcr.io/hiepsitemple/ifc-viewer:latest` (linux/amd64, khoảng 22 MB, trong đó phần lớn là web app WASM) được GitHub Actions tự build mỗi khi đẩy code lên `main`.
+
+```bash
+docker run -d -p 8080:8080 -v /duong/dan/ifc:/data ghcr.io/hiepsitemple/ifc-viewer:latest
+```
+
+Trên Synology: dùng [`docker-compose.yml`](docker-compose.yml) và làm theo [docs/synology.md](docs/synology.md).
+
+Tự build image:
+
+```bash
+docker build -t ifc-viewer .
+```
+
+Dockerfile có 3 stage: build web WASM bằng trunk + wasm-opt rồi nén sẵn brotli/gzip; build server static musl (`x86-64-v2`, không dùng AVX); image cuối `FROM scratch` chỉ gồm 1 binary và thư mục web. Có sẵn `HEALTHCHECK` (`ifc-server healthcheck`).
 
 ## Giấy phép
 
