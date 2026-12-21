@@ -1,0 +1,6 @@
+/target
+/dist
+/crates/viewer-app/dist
+*.ifc
+!tests/fixtures/*.ifc
+.env

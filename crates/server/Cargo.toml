@@ -1,0 +1,27 @@
+[package]
+name = "server"
+description = "Server nhẹ cho NAS: phục vụ web app, liệt kê, stream và upload file .ifc"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "ifc-server"
+path = "src/main.rs"
+
+[dependencies]
+api-types = { workspace = true }
+axum = { workspace = true, features = ["http1", "tokio", "json", "query"] }
+# Runtime đa luồng nhưng giới hạn 2 worker trong code (NAS 2 nhân)
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "signal"] }
+tokio-util = { workspace = true }
+tower-http = { workspace = true, features = ["fs", "cors", "trace", "set-header"] }
+tower      = { workspace = true }
+futures-util = { workspace = true }
+serde      = { workspace = true }
+serde_json = { workspace = true }
+tracing    = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["fmt", "env-filter", "ansi"] }
+thiserror  = { workspace = true }
+anyhow     = { workspace = true }

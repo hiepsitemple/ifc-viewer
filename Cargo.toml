@@ -1,0 +1,89 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/api-types",
+    "crates/ifc-core",
+    "crates/viewer-engine",
+    "crates/viewer-app",
+    "crates/server",
+    "crates/ifc-cli",
+]
+default-members = ["crates/ifc-core", "crates/server", "crates/ifc-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT OR Apache-2.0"
+
+# ---------------------------------------------------------------------------
+# Một nơi duy nhất khai báo phiên bản; các crate con dùng `{ workspace = true }`.
+# ---------------------------------------------------------------------------
+[workspace.dependencies]
+# Nội bộ
+api-types     = { path = "crates/api-types" }
+ifc-core      = { path = "crates/ifc-core", default-features = false }
+viewer-engine = { path = "crates/viewer-engine" }
+
+# IFC backend (MPL-2.0, copyleft cấp file: dùng như thư viện thì không ảnh hưởng license dự án)
+ifc-lite-core     = "35.1"
+ifc-lite-geometry = "35.1"
+
+# Chung
+serde       = { version = "1.0", features = ["derive"] }
+serde_json  = "1.0"
+thiserror   = "2.0"
+anyhow      = "1.0"
+log         = "0.4"
+glam        = "0.34"
+rustc-hash  = "2.1"
+bytemuck    = { version = "1.25", features = ["derive"] }
+rayon       = "1.12"
+
+# Viewer (wgpu lấy theo đúng phiên bản eframe dùng để tránh trùng lặp)
+eframe = { version = "0.38", default-features = false, features = [
+    # system_fonts: bản desktop mượn font hệ điều hành cho chữ có dấu tiếng Việt và emoji
+    "default_fonts", "system_fonts", "wgpu", "persistence", "clipboard", "wayland", "x11",
+] }
+egui   = "0.38"
+wgpu   = { version = "30", default-features = false }  # PHẢI khớp phiên bản eframe dùng
+rfd    = "0.18"
+ehttp  = "0.8"
+env_logger = "0.11"
+
+# Web / WASM
+wasm-bindgen         = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys               = "0.3"
+web-sys              = "0.3"
+
+# Server
+axum               = { version = "0.8", default-features = false }
+tokio              = { version = "1.55", default-features = false }
+tokio-util         = { version = "0.7", features = ["io"] }
+tower-http         = "0.7"
+tower              = { version = "0.5", default-features = false, features = ["util"] }
+futures-util       = { version = "0.3", default-features = false }
+tracing            = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false }
+
+# CLI
+clap = { version = "4.6", features = ["derive"] }
+
+# ---------------------------------------------------------------------------
+# Profiles
+# ---------------------------------------------------------------------------
+[profile.dev.package."*"]
+opt-level = 2          # deps tối ưu sẵn: parse/render ở chế độ debug vẫn dùng được
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = "debuginfo"   # giữ custom section target_features cho wasm-bindgen
+
+# Dùng cho server trên NAS: nhỏ gọn, panic không làm sập process (axum bắt được)
+[profile.release-server]
+inherits = "release"
+opt-level = "s"
+strip = true

@@ -1,0 +1,308 @@
+//! Lượt parse ngữ nghĩa: phần tử, cây không gian, Property/Quantity Set.
+//!
+//! Chỉ quét file một lần (`EntityScanner`) để lấy vị trí bản ghi cần thiết,
+//! rồi decode đúng những bản ghi đó. Geometry làm ở [`crate::geometry`].
+
+use std::sync::Arc;
+
+use ifc_lite_core::{
+    build_entity_index, has_geometry_by_name, is_geometry_job, is_representationless_spatial_container_by_name,
+    keyword_eq, nth_attribute_is_present, DecodedEntity, EntityDecoder, EntityIndex, EntityScanner,
+};
+use rustc_hash::FxHashMap;
+
+use crate::model::*;
+use crate::values::{real, refs, text, to_property_value};
+use crate::Error;
+
+/// Một phần tử cần dựng hình.
+#[derive(Debug, Clone, Copy)]
+pub struct GeometryJob {
+    pub element: ElementIndex,
+    pub express_id: u32,
+}
+
+/// Kết quả lượt parse ngữ nghĩa.
+pub struct ParsedModel {
+    pub model: IfcModel,
+    pub jobs: Vec<GeometryJob>,
+    /// Chỉ mục `#id → vị trí bản ghi`, dùng lại cho lượt geometry.
+    pub index: Arc<EntityIndex>,
+}
+
+/// Các lớp không đưa vào mô hình (bị trừ khối vào phần tử chủ).
+fn is_excluded(type_upper: &str) -> bool {
+    matches!(type_upper, "IFCOPENINGELEMENT" | "IFCOPENINGSTANDARDCASE" | "IFCVOIDINGFEATURE")
+}
+
+pub fn parse_model(content: &[u8]) -> Result<ParsedModel, Error> {
+    let schema = read_file_schema(content).unwrap_or_else(|| "UNKNOWN".into());
+    if !content.starts_with(b"ISO-10303-21") && !content.windows(12).take(4096).any(|w| w == b"ISO-10303-21") {
+        return Err(Error::NotIfc);
+    }
+
+    // ---- 1. Quét một lượt, gom vị trí các bản ghi quan tâm ----
+    let mut objects: Vec<(u32, usize, usize, bool)> = Vec::new(); // (id, start, end, geometry_job)
+    let mut aggregates = Vec::new();
+    let mut contained = Vec::new();
+    let mut by_props = Vec::new();
+    let mut by_type = Vec::new();
+
+    let mut scanner = EntityScanner::new(content);
+    while let Some((id, type_name, start, end)) = scanner.next_entity() {
+        if keyword_eq(type_name, "IFCRELAGGREGATES") || keyword_eq(type_name, "IFCRELNESTS") {
+            aggregates.push((start, end));
+        } else if keyword_eq(type_name, "IFCRELCONTAINEDINSPATIALSTRUCTURE") {
+            contained.push((start, end));
+        } else if keyword_eq(type_name, "IFCRELDEFINESBYPROPERTIES") {
+            by_props.push((start, end));
+        } else if keyword_eq(type_name, "IFCRELDEFINESBYTYPE") {
+            by_type.push((start, end));
+        } else if keyword_eq(type_name, "IFCPROJECT") {
+            objects.push((id, start, end, false));
+        } else if has_geometry_by_name(type_name) || is_representationless_spatial_container_by_name(type_name) {
+            if is_excluded(&type_name.to_ascii_uppercase()) {
+                continue;
+            }
+            // Chỉ dựng hình khi thuộc tính Representation (thứ 7) có giá trị.
+            let bytes = &content[start..end];
+            let job = is_geometry_job(type_name, bytes) && nth_attribute_is_present(bytes, 6);
+            objects.push((id, start, end, job));
+        }
+    }
+    if objects.is_empty() {
+        return Err(Error::Empty);
+    }
+
+    let index = Arc::new(build_entity_index(content));
+    let mut decoder = EntityDecoder::with_arc_index(content, index.clone());
+
+    // ---- 2. Phần tử ----
+    let mut model = IfcModel { schema, ..Default::default() };
+    let mut jobs = Vec::new();
+    for &(id, start, end, job) in &objects {
+        let Ok(e) = decoder.decode_at(start, end) else { continue };
+        let element = decode_element(&e);
+        let index = model.elements.len() as ElementIndex;
+        model.id_to_index.insert(id, index);
+        if job {
+            jobs.push(GeometryJob { element: index, express_id: id });
+        }
+        model.elements.push(Element { has_geometry: job, ..element });
+    }
+
+    // ---- 3. Cây không gian ----
+    let link = |parent: u32, child: u32, model: &mut IfcModel| {
+        let (Some(p), Some(c)) = (model.by_express_id(parent), model.by_express_id(child)) else { return };
+        if p == c || model.elements[c as usize].parent.is_some() {
+            return; // mỗi phần tử chỉ có một cha
+        }
+        model.elements[c as usize].parent = Some(p);
+        model.elements[p as usize].children.push(c);
+    };
+    for &(start, end) in &aggregates {
+        let Ok(rel) = decoder.decode_at(start, end) else { continue };
+        let Some(parent) = rel.get_ref(4) else { continue };
+        for child in refs(&rel, 5) {
+            link(parent, child, &mut model);
+        }
+    }
+    for &(start, end) in &contained {
+        let Ok(rel) = decoder.decode_at(start, end) else { continue };
+        let Some(parent) = rel.get_ref(5) else { continue };
+        for child in refs(&rel, 4) {
+            link(parent, child, &mut model);
+        }
+    }
+
+    // ---- 4. Property Set & Type ----
+    let mut pset_memo: FxHashMap<(u32, bool), Option<u32>> = FxHashMap::default();
+    for &(start, end) in &by_props {
+        let Ok(rel) = decoder.decode_at(start, end) else { continue };
+        let targets: Vec<ElementIndex> = refs(&rel, 4).into_iter().filter_map(|id| model.by_express_id(id)).collect();
+        if targets.is_empty() {
+            continue;
+        }
+        for pset_id in refs(&rel, 5) {
+            if let Some(p) = intern_pset(&mut decoder, &mut model, &mut pset_memo, pset_id, false) {
+                for &t in &targets {
+                    model.elements[t as usize].property_sets.push(p);
+                }
+            }
+        }
+    }
+    for &(start, end) in &by_type {
+        let Ok(rel) = decoder.decode_at(start, end) else { continue };
+        let Some(type_id) = rel.get_ref(5) else { continue };
+        let Ok(ty) = decoder.decode_by_id(type_id) else { continue };
+        let type_object = TypeObject { express_id: type_id, ifc_type: ty.ifc_type.name().to_owned(), name: text(&ty, 2) };
+        let type_psets: Vec<u32> = refs(&ty, 5)
+            .into_iter()
+            .filter_map(|id| intern_pset(&mut decoder, &mut model, &mut pset_memo, id, true))
+            .collect();
+        for id in refs(&rel, 4) {
+            if let Some(t) = model.by_express_id(id) {
+                let el = &mut model.elements[t as usize];
+                el.type_object = Some(type_object.clone());
+                el.property_sets.extend(type_psets.iter().copied());
+            }
+        }
+    }
+
+    finish_tree(&mut model);
+    Ok(ParsedModel { model, jobs, index })
+}
+
+fn decode_element(e: &DecodedEntity) -> Element {
+    let ifc_type = e.ifc_type.name().to_owned();
+    let upper = e.ifc_type.as_str();
+    let is_spatial = upper == "IFCPROJECT" || is_representationless_spatial_container_by_name(upper) || matches!(
+        upper,
+        "IFCSITE" | "IFCBUILDING" | "IFCBUILDINGSTOREY" | "IFCSPACE" | "IFCFACILITY" | "IFCFACILITYPART"
+            | "IFCBRIDGE" | "IFCROAD" | "IFCRAILWAY" | "IFCMARINEFACILITY" | "IFCSPATIALZONE"
+    );
+    Element {
+        express_id: e.id,
+        global_id: text(e, 0).unwrap_or_default(),
+        name: text(e, 2),
+        description: text(e, 3),
+        object_type: text(e, 4),
+        // Tag là thuộc tính thứ 8 của IfcElement; với lớp khác vị trí này là thứ khác.
+        tag: if is_spatial { None } else { text(e, 7) },
+        elevation: if upper == "IFCBUILDINGSTOREY" { real(e, 9) } else { None },
+        ifc_type,
+        parent: None,
+        children: Vec::new(),
+        storey: None,
+        property_sets: Vec::new(),
+        type_object: None,
+        is_spatial,
+        has_geometry: false,
+    }
+}
+
+/// Decode một Pset/Qto (một lần, dùng chung giữa các phần tử).
+fn intern_pset(
+    decoder: &mut EntityDecoder,
+    model: &mut IfcModel,
+    memo: &mut FxHashMap<(u32, bool), Option<u32>>,
+    id: u32,
+    from_type: bool,
+) -> Option<u32> {
+    if let Some(r) = memo.get(&(id, from_type)) {
+        return *r;
+    }
+    let result = decode_pset(decoder, id, from_type).map(|pset| {
+        model.property_sets.push(pset);
+        (model.property_sets.len() - 1) as u32
+    });
+    memo.insert((id, from_type), result);
+    result
+}
+
+fn decode_pset(decoder: &mut EntityDecoder, id: u32, from_type: bool) -> Option<PropertySet> {
+    let e = decoder.decode_by_id(id).ok()?;
+    let name = text(&e, 2).unwrap_or_else(|| e.ifc_type.name().to_owned());
+    let (kind, items) = match e.ifc_type.as_str() {
+        "IFCPROPERTYSET" => (PropertySetKind::Properties, refs(&e, 4)),
+        "IFCELEMENTQUANTITY" => (PropertySetKind::Quantities, refs(&e, 5)),
+        _ => return None, // IfcDoorLiningProperties... chưa hỗ trợ ở MVP
+    };
+    let mut properties = Vec::with_capacity(items.len());
+    for pid in items {
+        decode_property(decoder, pid, "", &mut properties);
+    }
+    Some(PropertySet { express_id: id, name, kind, from_type, properties })
+}
+
+fn decode_property(decoder: &mut EntityDecoder, id: u32, prefix: &str, out: &mut Vec<Property>) {
+    let Ok(p) = decoder.decode_by_id(id) else { return };
+    let name = format!("{prefix}{}", text(&p, 0).unwrap_or_else(|| format!("#{id}")));
+    let get = |i: usize| p.get(i).map(to_property_value).unwrap_or(PropertyValue::Null);
+    let (value, unit) = match p.ifc_type.as_str() {
+        "IFCPROPERTYSINGLEVALUE" | "IFCPROPERTYENUMERATEDVALUE" | "IFCPROPERTYLISTVALUE" => (get(2), None),
+        "IFCPROPERTYBOUNDEDVALUE" => {
+            (PropertyValue::Text(format!("{} … {}", get(3), get(2))), None)
+        }
+        "IFCCOMPLEXPROPERTY" => {
+            for sub in refs(&p, 3) {
+                decode_property(decoder, sub, &format!("{name}."), out);
+            }
+            return;
+        }
+        q @ ("IFCQUANTITYLENGTH" | "IFCQUANTITYAREA" | "IFCQUANTITYVOLUME" | "IFCQUANTITYCOUNT"
+        | "IFCQUANTITYWEIGHT" | "IFCQUANTITYTIME" | "IFCQUANTITYNUMBER") => {
+            let unit = match q {
+                "IFCQUANTITYAREA" => Some("m²"),
+                "IFCQUANTITYVOLUME" => Some("m³"),
+                "IFCQUANTITYWEIGHT" => Some("kg"),
+                "IFCQUANTITYTIME" => Some("s"),
+                _ => None, // chiều dài theo đơn vị của file (thường là mm hoặc m)
+            };
+            (get(3), unit.map(str::to_owned))
+        }
+        _ => return,
+    };
+    out.push(Property { name, value, unit });
+}
+
+/// Gốc cây, gán tầng, sắp xếp con, thống kê loại.
+fn finish_tree(model: &mut IfcModel) {
+    let n = model.elements.len();
+
+    // Sắp con: phần tử không gian trước (theo cao độ), rồi theo loại và tên.
+    for i in 0..n {
+        let mut children = std::mem::take(&mut model.elements[i].children);
+        children.sort_by(|&a, &b| {
+            let (ea, eb) = (&model.elements[a as usize], &model.elements[b as usize]);
+            eb.is_spatial
+                .cmp(&ea.is_spatial)
+                .then(ea.elevation.unwrap_or(0.0).total_cmp(&eb.elevation.unwrap_or(0.0)))
+                .then_with(|| ea.ifc_type.cmp(&eb.ifc_type))
+                .then_with(|| ea.label().cmp(&eb.label()))
+        });
+        model.elements[i].children = children;
+    }
+
+    let mut roots: Vec<ElementIndex> = (0..n as u32).filter(|&i| model.elements[i as usize].parent.is_none()).collect();
+    roots.sort_by_key(|&i| (model.elements[i as usize].ifc_type != "IfcProject", i));
+    model.roots = roots.clone();
+
+    // Gán tầng bằng DFS từ gốc, mang theo tầng hiện tại.
+    let mut stack: Vec<(ElementIndex, Option<ElementIndex>)> = roots.into_iter().map(|r| (r, None)).collect();
+    while let Some((i, storey)) = stack.pop() {
+        let el = &mut model.elements[i as usize];
+        let current = if el.ifc_type == "IfcBuildingStorey" { Some(i) } else { storey };
+        el.storey = if el.ifc_type == "IfcBuildingStorey" { None } else { current };
+        for &c in &el.children {
+            stack.push((c, current));
+        }
+    }
+
+    let mut storeys: Vec<ElementIndex> =
+        (0..n as u32).filter(|&i| model.elements[i as usize].ifc_type == "IfcBuildingStorey").collect();
+    storeys.sort_by(|&a, &b| {
+        let (ea, eb) = (&model.elements[a as usize], &model.elements[b as usize]);
+        ea.elevation.unwrap_or(0.0).total_cmp(&eb.elevation.unwrap_or(0.0))
+    });
+    model.storeys = storeys;
+
+    let mut counts: FxHashMap<&str, u32> = FxHashMap::default();
+    for e in model.elements.iter().filter(|e| e.has_geometry) {
+        *counts.entry(e.ifc_type.as_str()).or_default() += 1;
+    }
+    let mut counts: Vec<(String, u32)> = counts.into_iter().map(|(k, v)| (k.to_owned(), v)).collect();
+    counts.sort();
+    model.type_counts = counts;
+}
+
+/// Đọc `FILE_SCHEMA(('IFC4'))` trong phần HEADER.
+fn read_file_schema(content: &[u8]) -> Option<String> {
+    let head = &content[..content.len().min(64 * 1024)];
+    let pos = head.windows(11).position(|w| w.eq_ignore_ascii_case(b"FILE_SCHEMA"))?;
+    let rest = &head[pos..];
+    let q1 = rest.iter().position(|&b| b == b'\'')? + 1;
+    let q2 = rest[q1..].iter().position(|&b| b == b'\'')? + q1;
+    Some(String::from_utf8_lossy(&rest[q1..q2]).to_uppercase())
+}
+

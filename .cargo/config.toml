@@ -1,0 +1,6 @@
+[target.wasm32-unknown-unknown]
+rustflags = ['--cfg', 'getrandom_backend="wasm_js"']
+
+# Server Linux cho DS218+ (Celeron J3355: x86-64 chuẩn, KHÔNG có AVX)
+[target.x86_64-unknown-linux-musl]
+rustflags = ["-C", "target-cpu=x86-64-v2"]

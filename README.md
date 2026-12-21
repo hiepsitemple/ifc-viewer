@@ -1,0 +1,81 @@
+# IFC Viewer
+
+Trình xem file **IFC** (IFC2x3, IFC4) mã nguồn mở, viết bằng Rust. Một codebase chạy được:
+
+- **Desktop**: Windows, macOS, Linux (wgpu: Vulkan / DX12 / Metal / OpenGL)
+- **Trình duyệt**: WebAssembly (WebGPU, tự lùi về WebGL2)
+- **NAS** (Synology DS218+ …): server Axum vài MB RAM phục vụ web app và kho file `.ifc`
+
+Việc parse và dựng hình chạy ở **máy người xem**, nên NAS chỉ phục vụ file tĩnh và không tốn CPU.
+
+## Tính năng (MVP)
+
+| Tính năng | Ghi chú |
+|---|---|
+| Mở file `.ifc` | Nút "Mở file", kéo thả, tham số dòng lệnh, `?file=` trên web, hoặc từ NAS |
+| Điều hướng 3D | Chuột trái: xoay · Phải/Shift: dời · Lăn: zoom về con trỏ · `F`: vừa khung |
+| Cây cấu trúc | Project → Site → Building → Storey → phần tử (nhóm theo loại) |
+| Chọn đối tượng | Click trong khung 3D (raycast) hoặc trên cây; xem thuộc tính, Pset, Qto, thuộc tính kế thừa từ Type |
+| Ẩn/hiện | Theo tầng, theo loại IFC, từng phần tử (`H`), cô lập (`I`), hiện lại tất cả (`Shift+H`) |
+| Mặt cắt | Mặt phẳng X/Y/Z (có nút cắt nhanh tại cao độ từng tầng) hoặc hộp cắt |
+| Lỗ mở | Cửa đi, cửa sổ được khoét vào tường (CSG) |
+| NAS | Liệt kê, mở, **tải file lên** (có thể tắt); xác thực bằng token |
+| Xuất JSON | Toàn bộ, phần đang hiển thị, hoặc phần đang chọn |
+
+## Cấu trúc
+
+```
+crates/
+├── api-types      # Kiểu dữ liệu chung giữa server và client (JSON)
+├── ifc-core       # Parse IFC, cây không gian, thuộc tính, dựng mesh (dùng ifc-lite)
+├── viewer-engine  # Renderer wgpu, camera, picking, mặt cắt, UI egui, plugin
+├── viewer-app     # Điểm vào desktop + web (index.html cho trunk)
+├── server         # Server Axum cho NAS: web tĩnh + API file
+└── ifc-cli        # Công cụ dòng lệnh: info / tree / json / check
+tests/fixtures/    # File IFC mẫu (nhà 2 tầng) + script Python sinh ra nó
+```
+
+## Build và chạy
+
+Cần Rust ≥ 1.88 (`rust-toolchain.toml` tự chọn bản stable và thêm target wasm32).
+
+```bash
+# Desktop
+cargo run -p viewer-app --release -- tests/fixtures/nha-mau-2-tang.ifc
+
+# Công cụ dòng lệnh
+cargo run -p ifc-cli -- info tests/fixtures/nha-mau-2-tang.ifc
+
+# Web (cần trunk: cargo install trunk)
+cd crates/viewer-app && trunk build --release   # kết quả ở crates/viewer-app/dist
+
+# Server (phục vụ web đã build + thư mục chứa file IFC)
+IFC_DATA_DIR=./data IFC_WEB_DIR=crates/viewer-app/dist cargo run -p server --release
+# Mở http://localhost:8080
+```
+
+## Cấu hình server (biến môi trường)
+
+| Biến | Mặc định | Ý nghĩa |
+|---|---|---|
+| `IFC_DATA_DIR` | `/data` | Thư mục chứa file `.ifc` |
+| `IFC_WEB_DIR` | `/web` | Thư mục web app đã build |
+| `IFC_BIND` / `IFC_PORT` | `0.0.0.0` / `8080` | Địa chỉ lắng nghe |
+| `IFC_AUTH_TOKEN` | *(trống)* | Đặt giá trị thì API yêu cầu `Authorization: Bearer …` hoặc `?token=` |
+| `IFC_ENABLE_UPLOAD` | `true` | Cho phép tải file lên |
+| `IFC_MAX_UPLOAD_MB` | `2048` | Giới hạn kích thước file tải lên |
+| `IFC_WORKERS` | `2` | Số luồng tokio (DS218+ có 2 nhân) |
+
+API: `GET /api/info`, `GET /api/files`, `GET /api/files/{path}` (hỗ trợ Range), `PUT /api/files/{path}[?overwrite=true]`.
+
+Nếu mở ra internet, nên đặt `IFC_AUTH_TOKEN` và dùng Reverse Proxy của DSM để có HTTPS.
+
+## Docker / NAS
+
+Dockerfile và `docker-compose.yml` sẽ có ở bước tiếp theo.
+
+## Giấy phép
+
+Mã nguồn dự án: **MIT OR Apache-2.0**.
+
+Dự án dùng thư viện [`ifc-lite`](https://github.com/LTplus-AG/ifc-lite) (`ifc-lite-core`, `ifc-lite-geometry`) theo giấy phép **MPL-2.0**. Các crate này được dùng nguyên bản qua crates.io, không sửa đổi.

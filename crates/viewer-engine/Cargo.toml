@@ -1,0 +1,32 @@
+[package]
+name = "viewer-engine"
+description = "Renderer wgpu, camera, picking, clipping, UI egui và hệ plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+ifc-core  = { workspace = true, features = ["json"] }
+api-types = { workspace = true }
+eframe    = { workspace = true }
+egui      = { workspace = true }
+# Cùng phiên bản với eframe; chỉ để bật WebGL2 fallback + WebGPU trên web
+wgpu      = { workspace = true, features = ["wgsl", "webgpu", "webgl"] }
+glam      = { workspace = true, features = ["bytemuck"] }
+bytemuck  = { workspace = true }
+rfd       = { workspace = true }
+ehttp     = { workspace = true }
+serde     = { workspace = true }
+serde_json = { workspace = true }
+log       = { workspace = true }
+rustc-hash = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+ifc-core = { workspace = true, features = ["parallel", "json"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen         = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+js-sys               = { workspace = true }
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "Location", "Url", "UrlSearchParams", "Blob", "BlobPropertyBag", "HtmlAnchorElement"] }

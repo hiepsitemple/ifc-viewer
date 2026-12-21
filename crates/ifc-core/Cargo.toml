@@ -1,0 +1,22 @@
+[package]
+name = "ifc-core"
+description = "Parse IFC (2x3/4), spatial tree, properties và tạo mesh. Không phụ thuộc GPU/UI."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+default  = ["parallel", "json"]
+parallel = ["dep:rayon"]          # chỉ bật trên native
+json     = ["dep:serde_json"]     # xuất dữ liệu JSON
+
+[dependencies]
+ifc-lite-core     = { workspace = true }
+ifc-lite-geometry = { workspace = true }
+rustc-hash = { workspace = true }
+bytemuck   = { workspace = true }
+serde      = { workspace = true }
+thiserror  = { workspace = true }
+serde_json = { workspace = true, optional = true }
+rayon      = { workspace = true, optional = true }
