@@ -106,3 +106,31 @@ fn json_export() {
     assert!(json.contains("\"Cửa đi chính\""));
     assert!(json.contains("Pset_DoorCommon"));
 }
+
+#[test]
+fn table_and_xlsx_export() {
+    use ifc_core::table::{build_rows, property_catalog, to_xlsx, Attribute, Cell, Column};
+    let (m, _) = sample();
+    let door = find(&m, "Cửa đi chính");
+    let walls: Vec<u32> = (0..m.elements.len() as u32).filter(|&i| m.element(i).ifc_type == "IfcWall").collect();
+
+    // Danh mục có Pset của tường, kể cả Pset kế thừa từ Type.
+    let cat = property_catalog(&m, &walls);
+    assert!(cat.keys().any(|k| k.starts_with("Pset_WallCommon")), "{:?}", cat.keys().collect::<Vec<_>>());
+
+    let cols = vec![
+        Column::Attr(Attribute::Name),
+        Column::Attr(Attribute::Storey),
+        Column::Prop { pset: "Pset_DoorCommon".into(), name: "FireRating".into() },
+        Column::Prop { pset: "Pset_DoorCommon".into(), name: "IsExternal".into() },
+    ];
+    let rows = build_rows(&m, &[door], &cols);
+    assert_eq!(rows[0][0], Cell::Text("Cửa đi chính".into()));
+    assert_eq!(rows[0][1], Cell::Text("Tầng 1".into()));
+    assert_eq!(rows[0][2], Cell::Text("EI30".into()));
+    assert_eq!(rows[0][3], Cell::Bool(true));
+
+    let bytes = to_xlsx(&m, &walls, &cols, "Tường").unwrap();
+    assert!(bytes.starts_with(b"PK"), "xlsx là file zip");
+    assert!(bytes.len() > 1000);
+}

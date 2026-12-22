@@ -15,6 +15,8 @@ pub struct Hit {
     pub element: ElementIndex,
     pub distance: f32,
     pub point: Vec3,
+    /// Pháp tuyến mặt bị trúng, quay về phía camera.
+    pub normal: Vec3,
 }
 
 /// Chỉ mục tam giác theo phần tử, dựng một lần sau khi tải.
@@ -62,7 +64,9 @@ impl PickIndex {
                         if best.is_none_or(|h| t < h.distance) {
                             let point = ray.origin + ray.dir * t;
                             if clip.keeps(point) {
-                                best = Some(Hit { element, distance: t, point });
+                                let n = (p(1) - p(0)).cross(p(2) - p(0)).normalize_or_zero();
+                                let normal = if n.dot(ray.dir) > 0.0 { -n } else { n };
+                                best = Some(Hit { element, distance: t, point, normal });
                             }
                         }
                     }

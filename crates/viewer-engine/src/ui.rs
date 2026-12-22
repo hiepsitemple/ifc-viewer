@@ -35,6 +35,18 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
                 }
             }
             ui.separator();
+            let cut = egui::Button::selectable(app.cut_tool, "✂ Kéo cắt");
+            if ui
+                .add_enabled(has_scene, cut)
+                .on_hover_text("Bấm lên một bề mặt trong khung 3D để đặt mặt cắt tại đó, rồi kéo tay nắm để dịch")
+                .clicked()
+            {
+                app.cut_tool = !app.cut_tool;
+            }
+            if ui.add_enabled(has_scene, egui::Button::new("📊 Xuất Excel")).on_hover_text("Chọn phần tử và thuộc tính để xuất ra file Excel").clicked() {
+                app.export.open = true;
+            }
+            ui.separator();
             if let Some(scene) = &app.scene {
                 ui.label(RichText::new(&scene.name).strong());
                 ui.weak(&scene.model.schema);
@@ -423,7 +435,8 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
 pub fn right_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
     egui::Panel::right("right").default_size(320.0).resizable(true).show(root, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-            egui::CollapsingHeader::new("✂ Mặt cắt").default_open(false).show(ui, |ui| section_ui(app, ui));
+            let open = std::mem::take(&mut app.open_section_panel).then_some(true);
+            egui::CollapsingHeader::new("✂ Mặt cắt").default_open(false).open(open).show(ui, |ui| section_ui(app, ui));
             ui.separator();
             properties_ui(app, ui);
             ui.separator();
@@ -440,9 +453,13 @@ fn section_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let b = scene.geometry.bounds;
     let mut kind = match app.section {
         SectionMode::Off => 0,
-        SectionMode::Plane { .. } => 1,
+        SectionMode::Plane { .. } | SectionMode::Free { .. } => 1,
         SectionMode::Box { .. } => 2,
     };
+    let cut = egui::Button::selectable(app.cut_tool, "✂ Kéo cắt: bấm lên bề mặt để đặt mặt cắt");
+    if ui.add(cut).clicked() {
+        app.cut_tool = !app.cut_tool;
+    }
     ui.horizontal(|ui| {
         ui.radio_value(&mut kind, 0, "Tắt");
         ui.radio_value(&mut kind, 1, "Mặt phẳng");
@@ -450,13 +467,31 @@ fn section_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     });
     app.section = match (kind, app.section) {
         (0, _) => SectionMode::Off,
-        (1, s @ SectionMode::Plane { .. }) | (2, s @ SectionMode::Box { .. }) => s,
+        (1, s @ (SectionMode::Plane { .. } | SectionMode::Free { .. })) | (2, s @ SectionMode::Box { .. }) => s,
         (1, _) => SectionMode::Plane { axis: Axis::Z, offset: b.center()[2], flip: false },
         _ => SectionMode::default_box(&b),
     };
     let pad = 0.01;
+    if app.section != SectionMode::Off {
+        ui.weak("Mẹo: kéo tay nắm tròn trong khung 3D để dịch mặt cắt.");
+    }
+    let mut align = None;
     match &mut app.section {
         SectionMode::Off => {}
+        SectionMode::Free { point, normal } => {
+            let n = glam::Vec3::from(*normal);
+            ui.label(format!("Mặt cắt tự do, pháp tuyến ({:.2}, {:.2}, {:.2})", n.x, n.y, n.z));
+            ui.horizontal(|ui| {
+                if ui.button("Đảo chiều").clicked() {
+                    *normal = (-n).to_array();
+                }
+                if ui.button("Căn theo trục gần nhất").clicked() {
+                    let axis = crate::gizmo::nearest_axis(n);
+                    let i = axis.index();
+                    align = Some(SectionMode::Plane { axis, offset: point[i], flip: n[i] < 0.0 });
+                }
+            });
+        }
         SectionMode::Plane { axis, offset, flip } => {
             egui::ComboBox::from_label("Trục")
                 .selected_text(axis.label())
@@ -499,6 +534,9 @@ fn section_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 *max = b.max;
             }
         }
+    }
+    if let Some(s) = align {
+        app.section = s;
     }
 }
 

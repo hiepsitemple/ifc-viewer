@@ -7,9 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 
 [features]
-default  = ["parallel", "json"]
+default  = ["parallel", "json", "xlsx"]
 parallel = ["dep:rayon"]          # chỉ bật trên native
 json     = ["dep:serde_json"]     # xuất dữ liệu JSON
+xlsx     = ["dep:rust_xlsxwriter"] # xuất bảng thuộc tính ra Excel
 
 [dependencies]
 ifc-lite-core     = { workspace = true }
@@ -20,3 +21,4 @@ serde      = { workspace = true }
 thiserror  = { workspace = true }
 serde_json = { workspace = true, optional = true }
 rayon      = { workspace = true, optional = true }
+rust_xlsxwriter = { workspace = true, optional = true }

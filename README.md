@@ -17,10 +17,12 @@ Việc parse và dựng hình chạy ở **máy người xem**, nên NAS chỉ p
 | Cây cấu trúc | Project → Site → Building → Storey → phần tử (nhóm theo loại) |
 | Chọn đối tượng | Click trong khung 3D (raycast) hoặc trên cây; xem thuộc tính, Pset, Qto, thuộc tính kế thừa từ Type |
 | Ẩn/hiện | Theo tầng, theo loại IFC, từng phần tử (`H`), cô lập (`I`), hiện lại tất cả (`Shift+H`) |
-| Mặt cắt | Mặt phẳng X/Y/Z (có nút cắt nhanh tại cao độ từng tầng) hoặc hộp cắt |
+| Mặt cắt | Mặt phẳng X/Y/Z, hộp cắt, hoặc công cụ ✂ **Kéo cắt**: bấm lên một bề mặt để đặt mặt cắt tại đó; kéo tay nắm tròn trong khung 3D để dịch |
 | Lỗ mở | Cửa đi, cửa sổ được khoét vào tường (CSG) |
 | NAS | Liệt kê, mở, **tải file lên** (có thể tắt); xác thực bằng token |
-| Xuất JSON | Toàn bộ, phần đang hiển thị, hoặc phần đang chọn |
+| Xuất Excel | Chọn phạm vi (đang hiển thị / tất cả / đang chọn) và tự chọn cột: thuộc tính cơ bản và từng thuộc tính trong Property Set / Quantity. Vẫn xuất được JSON |
+| Menu chuột phải | Chỉ hiện / ẩn / phóng tới phần tử, theo loại hoặc tầng, cắt tại mặt, hộp cắt quanh phần tử, sao chép GlobalId, xuất Excel |
+| View đã lưu | Dải ảnh thu nhỏ ở đáy khung 3D; lưu camera, mặt cắt và trạng thái ẩn/hiện; lưu theo từng file |
 
 ## Cấu trúc
 

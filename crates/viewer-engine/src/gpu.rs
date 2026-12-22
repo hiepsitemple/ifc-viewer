@@ -221,51 +221,7 @@ impl GpuScene {
         rs.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(globals));
 
         let mut encoder = rs.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ifc-frame") });
-        {
-            let (view, resolve_target) = match &targets.msaa {
-                Some(msaa) => (msaa, Some(&targets.resolve)),
-                None => (&targets.resolve, None),
-            };
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("ifc-pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: background[0],
-                            g: background[1],
-                            b: background[2],
-                            a: background[3],
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &targets.depth,
-                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            if let Some(m) = &self.model {
-                pass.set_bind_group(0, &self.bind_group, &[]);
-                pass.set_vertex_buffer(0, m.vertices.slice(..));
-                if m.opaque_count > 0 {
-                    pass.set_pipeline(&self.opaque_pipeline);
-                    pass.set_index_buffer(m.opaque.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..m.opaque_count, 0, 0..1);
-                }
-                if m.transparent_count > 0 {
-                    pass.set_pipeline(&self.transparent_pipeline);
-                    pass.set_index_buffer(m.transparent.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..m.transparent_count, 0, 0..1);
-                }
-            }
-        }
+        self.encode(&mut encoder, targets.msaa.as_ref(), &targets.resolve, &targets.depth, background);
         rs.queue.submit([encoder.finish()]);
 
         let mut renderer = rs.renderer.write();
@@ -279,41 +235,118 @@ impl GpuScene {
         }
     }
 
+    /// Ghi lệnh vẽ toàn bộ mô hình vào một bộ đích (màu [+ MSAA] + depth).
+    fn encode(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        msaa: Option<&wgpu::TextureView>,
+        resolve: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        background: [f64; 4],
+    ) {
+        let (view, resolve_target) = match msaa {
+            Some(msaa) => (msaa, Some(resolve)),
+            None => (resolve, None),
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("ifc-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: background[0],
+                        g: background[1],
+                        b: background[2],
+                        a: background[3],
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if let Some(m) = &self.model {
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            pass.set_vertex_buffer(0, m.vertices.slice(..));
+            if m.opaque_count > 0 {
+                pass.set_pipeline(&self.opaque_pipeline);
+                pass.set_index_buffer(m.opaque.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..m.opaque_count, 0, 0..1);
+            }
+            if m.transparent_count > 0 {
+                pass.set_pipeline(&self.transparent_pipeline);
+                pass.set_index_buffer(m.transparent.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..m.transparent_count, 0, 0..1);
+            }
+        }
+    }
+
+    /// Vẽ một ảnh thu nhỏ (cho thanh "view đã lưu") vào texture riêng, trả về texture egui mới.
+    /// Gọi [`GpuScene::free_thumbnail`] khi không dùng nữa.
+    pub fn render_thumbnail(
+        &mut self,
+        rs: &egui_wgpu::RenderState,
+        size: [u32; 2],
+        globals: &Globals,
+        background: [f64; 4],
+    ) -> egui::TextureId {
+        let t = make_targets(&rs.device, [size[0].max(1), size[1].max(1)], self.sample_count);
+        rs.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(globals));
+        let mut encoder = rs.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ifc-thumb") });
+        self.encode(&mut encoder, t.msaa.as_ref(), &t.resolve, &t.depth, background);
+        rs.queue.submit([encoder.finish()]);
+        rs.renderer.write().register_native_texture(&rs.device, &t.resolve, wgpu::FilterMode::Linear)
+    }
+
+    pub fn free_thumbnail(rs: &egui_wgpu::RenderState, id: egui::TextureId) {
+        rs.renderer.write().free_texture(&id);
+    }
+
     fn ensure_targets(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2]) {
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
             return;
         }
-        let device = &rs.device;
-        let extent = wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 };
-        let tex = |label: &str, format, samples, usage| {
-            device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some(label),
-                    size: extent,
-                    mip_level_count: 1,
-                    sample_count: samples,
-                    dimension: wgpu::TextureDimension::D2,
-                    format,
-                    usage,
-                    view_formats: &[],
-                })
-                .create_view(&Default::default())
-        };
-        let resolve = tex(
-            "ifc-color",
-            COLOR_FORMAT,
-            1,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-        );
-        let msaa = (self.sample_count > 1).then(|| {
-            tex("ifc-msaa", COLOR_FORMAT, self.sample_count, wgpu::TextureUsages::RENDER_ATTACHMENT)
-        });
-        let depth = tex("ifc-depth", DEPTH_FORMAT, self.sample_count, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let t = make_targets(&rs.device, size, self.sample_count);
         if let Some(id) = self.texture_id {
-            rs.renderer.write().update_egui_texture_from_wgpu_texture(device, &resolve, wgpu::FilterMode::Linear, id);
+            rs.renderer.write().update_egui_texture_from_wgpu_texture(&rs.device, &t.resolve, wgpu::FilterMode::Linear, id);
         }
-        self.targets = Some(Targets { size, msaa, resolve, depth });
+        self.targets = Some(t);
     }
+}
+
+fn make_targets(device: &wgpu::Device, size: [u32; 2], sample_count: u32) -> Targets {
+    let extent = wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 };
+    let tex = |label: &str, format, samples, usage| {
+        device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: extent,
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+    };
+    let resolve = tex(
+        "ifc-color",
+        COLOR_FORMAT,
+        1,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+    );
+    let msaa = (sample_count > 1).then(|| tex("ifc-msaa", COLOR_FORMAT, sample_count, wgpu::TextureUsages::RENDER_ATTACHMENT));
+    let depth = tex("ifc-depth", DEPTH_FORMAT, sample_count, wgpu::TextureUsages::RENDER_ATTACHMENT);
+    Targets { size, msaa, resolve, depth }
 }
 
 fn create_state_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {

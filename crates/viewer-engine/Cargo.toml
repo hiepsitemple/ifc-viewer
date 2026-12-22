@@ -7,7 +7,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-ifc-core  = { workspace = true, features = ["json"] }
+ifc-core  = { workspace = true, features = ["json", "xlsx"] }
 api-types = { workspace = true }
 eframe    = { workspace = true }
 egui      = { workspace = true }
@@ -23,10 +23,12 @@ log       = { workspace = true }
 rustc-hash = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ifc-core = { workspace = true, features = ["parallel", "json"] }
+ifc-core = { workspace = true, features = ["parallel", "json", "xlsx"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen         = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
+# Ghi file Excel trên web: lấy giờ hệ thống qua JS
+rust_xlsxwriter      = { workspace = true, features = ["wasm"] }
 js-sys               = { workspace = true }
 web-sys = { workspace = true, features = ["Window", "Document", "Element", "Location", "Url", "UrlSearchParams", "Blob", "BlobPropertyBag", "HtmlAnchorElement"] }

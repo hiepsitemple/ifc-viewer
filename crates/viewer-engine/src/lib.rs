@@ -9,8 +9,13 @@
 //! - [`scene`]: ẩn/hiện theo tầng, loại, phần tử; cô lập.
 //! - [`plugin`]: điểm mở rộng.
 //! - [`io`]: mở file, lưu file, API server NAS.
+//! - [`gizmo`]: tay nắm kéo mặt cắt trong khung 3D.
+//! - [`views`]: view đã lưu (dải ảnh thu nhỏ ở đáy khung 3D).
+//! - [`export`]: hộp thoại xuất Excel.
 
 pub mod camera;
+pub mod export;
+pub mod gizmo;
 pub mod gpu;
 pub mod io;
 pub mod loader;
@@ -18,6 +23,7 @@ pub mod picking;
 pub mod plugin;
 pub mod scene;
 pub mod section;
+pub mod views;
 
 mod app;
 mod ui;

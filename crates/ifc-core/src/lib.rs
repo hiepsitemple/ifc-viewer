@@ -23,6 +23,7 @@ mod values;
 
 #[cfg(feature = "json")]
 pub mod export;
+pub mod table;
 
 pub use geometry::{build_geometry, Aabb, Accumulator, GeometryContext, GeometryShared, MeshRange, ModelGeometry, Vertex};
 pub use model::*;

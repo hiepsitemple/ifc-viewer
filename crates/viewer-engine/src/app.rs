@@ -8,14 +8,19 @@ use egui::{Pos2, Rect, Sense, Vec2};
 use glam::{Vec2 as GVec2, Vec3};
 
 use crate::camera::OrbitCamera;
+use crate::export::{ExportChoice, ExportDialog, Scope};
+use crate::gizmo::{self, Handle};
 use crate::gpu::{Globals, GpuScene};
 use crate::io::{Io, IoEvent, ServerSettings};
 use crate::loader::{self, LoadJob};
-use crate::plugin::{JsonExportPlugin, PluginCtx, ViewerPlugin};
+use crate::plugin::{PluginCtx, ViewerPlugin};
 use crate::scene::Scene;
-use crate::section::{SectionMode, MAX_PLANES};
+use crate::section::{Axis, SectionMode, MAX_PLANES};
+use crate::views::{self, SavedView, StripState, ViewAction, ViewStore};
 
 const SETTINGS_KEY: &str = "ifc-viewer/server";
+const VIEWS_KEY: &str = "ifc-viewer/views";
+const EXPORT_KEY: &str = "ifc-viewer/export";
 const HIGHLIGHT: [f32; 4] = [1.0, 0.55, 0.1, 1.0];
 const BACKGROUND: [f64; 4] = [0.93, 0.94, 0.96, 1.0];
 
@@ -60,6 +65,44 @@ pub struct ViewerApp {
     pub(crate) current_file: Option<(String, Arc<Vec<u8>>, Option<String>)>,
     pending_fit: bool,
     last_viewport: Rect,
+    /// Hộp thoại xuất Excel.
+    pub(crate) export: ExportDialog,
+    /// View đã lưu (theo file) và trạng thái dải view.
+    pub(crate) views: ViewStore,
+    strip: StripState,
+    /// Thao tác trên dải view, xử lý ở khung hình kế tiếp (trước khi vẽ).
+    view_action: Option<ViewAction>,
+    /// Tay nắm mặt cắt đang được kéo.
+    gizmo_drag: Option<Handle>,
+    /// Công cụ kéo ✂: bấm lên bề mặt để đặt mặt cắt.
+    pub(crate) cut_tool: bool,
+    /// Yêu cầu mở mục "Mặt cắt" ở bảng phải (một lần).
+    pub(crate) open_section_panel: bool,
+    /// Đối tượng dưới chuột khi mở menu chuột phải.
+    context: Option<ContextTarget>,
+}
+
+#[derive(Clone, Copy)]
+struct ContextTarget {
+    element: Option<ifc_core::ElementIndex>,
+    point: Vec3,
+    normal: Vec3,
+}
+
+/// Lệnh chọn từ menu chuột phải.
+enum Cmd {
+    Isolate(ifc_core::ElementIndex),
+    Hide(ifc_core::ElementIndex),
+    Fit(ifc_core::ElementIndex),
+    IsolateType(String),
+    HideType(String),
+    BoxAround(ifc_core::ElementIndex),
+    Section(SectionMode),
+    ExportSelection,
+    ShowAll,
+    FitAll,
+    SectionOff,
+    SaveView,
 }
 
 impl ViewerApp {
@@ -72,6 +115,11 @@ impl ViewerApp {
         };
         let settings: ServerSettings =
             cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
+        let views: ViewStore = cc
+            .storage
+            .and_then(|s| eframe::get_value(s, VIEWS_KEY))
+            .unwrap_or(ViewStore { strip_open: true, ..Default::default() });
+        let export_choice: ExportChoice = cc.storage.and_then(|s| eframe::get_value(s, EXPORT_KEY)).unwrap_or_default();
 
         egui_extras_style(&cc.egui_ctx);
 
@@ -85,7 +133,7 @@ impl ViewerApp {
             io,
             io_rx,
             server: ServerState { settings, ..Default::default() },
-            plugins: vec![Box::new(JsonExportPlugin)],
+            plugins: Vec::new(),
             left_tab: LeftTab::Tree,
             show_left: true,
             show_right: true,
@@ -94,6 +142,14 @@ impl ViewerApp {
             current_file: None,
             pending_fit: false,
             last_viewport: Rect::NOTHING,
+            export: ExportDialog::new(export_choice),
+            views,
+            strip: StripState::default(),
+            view_action: None,
+            gizmo_drag: None,
+            cut_tool: false,
+            open_section_panel: false,
+            context: None,
         };
 
         // Bản web do server NAS phục vụ: tự kết nối, và mở file trong `?file=` nếu có.
@@ -222,6 +278,15 @@ impl ViewerApp {
                 let fails = l.geometry.failures.len();
                 if let (Some(gpu), Some(rs)) = (&mut self.gpu, frame.wgpu_render_state()) {
                     gpu.upload(rs, &l.geometry, l.model.elements.len());
+                    // Ảnh thu nhỏ của file trước không còn đúng.
+                    for list in self.views.by_file.values_mut() {
+                        for v in list {
+                            if let Some(id) = v.thumb.take() {
+                                GpuScene::free_thumbnail(rs, id);
+                            }
+                            v.thumb_failed = false;
+                        }
+                    }
                 }
                 let scene = Scene::new(l.name.clone(), l.model, l.geometry);
                 for p in &mut self.plugins {
@@ -302,7 +367,11 @@ impl ViewerApp {
             self.fit_view();
         }
         if esc {
-            self.set_selection(None);
+            if self.cut_tool {
+                self.cut_tool = false;
+            } else {
+                self.set_selection(None);
+            }
         }
         if let Some(scene) = &mut self.scene {
             if h && shift {
@@ -321,6 +390,11 @@ impl ViewerApp {
         }
     }
 
+    /// Khoá file đang mở (để tra view đã lưu).
+    fn file_key(&self) -> Option<String> {
+        self.current_file.as_ref().map(|(name, bytes, _)| views::file_key(name, bytes.len()))
+    }
+
     /// Viewport 3D: vẽ mô hình và xử lý chuột/cảm ứng.
     fn viewport(&mut self, ui: &mut egui::Ui, frame: &eframe::Frame) {
         let rect = ui.available_rect_before_wrap();
@@ -333,25 +407,63 @@ impl ViewerApp {
             self.fit_view();
         }
 
+        // Thao tác trên dải view từ khung hình trước (cần GPU để vẽ ảnh thu nhỏ).
+        if let Some(action) = self.view_action.take() {
+            self.apply_view_action(action, frame, ui.ctx().pixels_per_point());
+        }
+
         // ---- Thao tác ----
+        let vp = self.camera.view_proj(aspect);
+        let bounds = self.scene.as_ref().map(|s| s.geometry.bounds);
         let ndc_of = |p: Pos2| GVec2::new((p.x - rect.left()) / rect.width() * 2.0 - 1.0, 1.0 - (p.y - rect.top()) / rect.height() * 2.0);
-        let (primary, secondary, middle, shift) = ui.input(|i| {
+        let (primary, secondary, middle, shift, hover, press_origin) = ui.input(|i| {
             (
                 i.pointer.button_down(egui::PointerButton::Primary),
                 i.pointer.button_down(egui::PointerButton::Secondary),
                 i.pointer.button_down(egui::PointerButton::Middle),
                 i.modifiers.shift,
+                i.pointer.hover_pos(),
+                i.pointer.press_origin(),
             )
         });
-        if response.dragged() {
-            let d = response.drag_delta();
-            let d = GVec2::new(d.x, d.y);
-            if secondary || middle || (primary && shift) {
-                self.camera.pan(d, rect.height());
-            } else if primary {
-                self.camera.orbit(d);
+
+        // Tay nắm mặt cắt: bắt đầu kéo nếu nhấn trúng tay nắm.
+        if response.drag_started_by(egui::PointerButton::Primary) && !shift {
+            if let (Some(b), Some(o)) = (bounds, press_origin) {
+                self.gizmo_drag = gizmo::hit(&self.section, &b, &vp, rect, o);
             }
         }
+        let hot = match (self.gizmo_drag, bounds, hover) {
+            (Some(h), ..) => Some(h),
+            (None, Some(b), Some(p)) if response.hovered() => gizmo::hit(&self.section, &b, &vp, rect, p),
+            _ => None,
+        };
+
+        if response.dragged() {
+            let d = response.drag_delta();
+            match (self.gizmo_drag, bounds) {
+                (Some(h), Some(b)) => gizmo::drag(&mut self.section, h, &b, &vp, rect, d),
+                _ => {
+                    let d = GVec2::new(d.x, d.y);
+                    if secondary || middle || (primary && shift) {
+                        self.camera.pan(d, rect.height());
+                    } else if primary {
+                        self.camera.orbit(d);
+                    }
+                }
+            }
+        }
+        if response.drag_stopped() {
+            self.gizmo_drag = None;
+        }
+        if self.gizmo_drag.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if hot.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+        } else if self.cut_tool && response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+        }
+
         // Cảm ứng: chụm hai ngón để zoom, kéo hai ngón để pan.
         if let Some(touch) = ui.input(|i| i.multi_touch()) {
             if response.contains_pointer() {
@@ -363,23 +475,54 @@ impl ViewerApp {
         if response.hovered() {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0 {
-                let toward = ui
-                    .input(|i| i.pointer.hover_pos())
-                    .and_then(|p| self.pick_at(ndc_of(p), aspect).map(|h| h.point));
+                let toward = hover.and_then(|p| self.pick_at(ndc_of(p), aspect).map(|h| h.point));
                 self.camera.zoom((-scroll * 0.0015).exp(), toward);
             }
         }
-        if response.clicked() {
+        if response.clicked() && hot.is_none() {
             if let Some(pos) = response.interact_pointer_pos() {
-                let hit = self.pick_at(ndc_of(pos), aspect).map(|h| h.element);
-                self.set_selection(hit);
-                if hit.is_some() {
-                    self.reveal = hit;
+                let hit = self.pick_at(ndc_of(pos), aspect);
+                if self.cut_tool {
+                    match hit {
+                        Some(h) => {
+                            self.section = SectionMode::from_pick(h.point, h.normal);
+                            self.cut_tool = false;
+                            self.open_section_panel = true;
+                            self.notify("Đã đặt mặt cắt. Kéo tay nắm tròn để dịch mặt cắt.", false);
+                        }
+                        None => self.notify("Bấm trúng bề mặt mô hình để đặt mặt cắt (Esc để huỷ).", false),
+                    }
+                } else {
+                    let hit = hit.map(|h| h.element);
+                    self.set_selection(hit);
+                    if hit.is_some() {
+                        self.reveal = hit;
+                    }
                 }
             }
         }
-        if response.double_clicked() {
+        if response.double_clicked() && !self.cut_tool {
             self.fit_view();
+        }
+
+        // ---- Menu chuột phải ----
+        if response.secondary_clicked() {
+            let pos = response.interact_pointer_pos().or(hover);
+            let hit = pos.and_then(|p| self.pick_at(ndc_of(p), aspect));
+            self.context = Some(ContextTarget {
+                element: hit.map(|h| h.element),
+                point: hit.map(|h| h.point).unwrap_or(Vec3::ZERO),
+                normal: hit.map(|h| h.normal).unwrap_or(Vec3::Z),
+            });
+            if let Some(h) = hit {
+                self.set_selection(Some(h.element));
+                self.reveal = Some(h.element);
+            }
+        }
+        let mut cmd = None;
+        response.context_menu(|ui| cmd = self.context_menu(ui));
+        if let Some(cmd) = cmd {
+            self.run_cmd(cmd);
         }
 
         // ---- Vẽ ----
@@ -408,7 +551,243 @@ impl ViewerApp {
                 egui::Color32::from_gray(110),
             );
         }
-        draw_axes(&painter, rect, &self.camera, aspect);
+        if let Some(b) = bounds {
+            gizmo::draw(&painter, &self.section, &b, &vp, rect, hot);
+        }
+        if self.cut_tool {
+            let text = "✂ Bấm lên một bề mặt để đặt mặt cắt tại đó · Esc để huỷ";
+            let galley = painter.layout_no_wrap(text.into(), egui::FontId::proportional(14.0), egui::Color32::WHITE);
+            let r = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 22.0), galley.size() + Vec2::new(20.0, 10.0));
+            painter.rect_filled(r, 6.0, egui::Color32::from_rgba_unmultiplied(30, 40, 60, 210));
+            painter.galley(r.min + Vec2::new(10.0, 5.0), galley, egui::Color32::WHITE);
+        }
+
+        // ---- Dải view đã lưu ----
+        let mut strip_h = 0.0;
+        if self.scene.is_some() {
+            if let Some(key) = self.file_key() {
+                let open = self.views.strip_open;
+                if open {
+                    strip_h = views::STRIP_HEIGHT;
+                }
+                let list = self.views.by_file.entry(key).or_default();
+                if let Some(a) = views::strip_ui(ui, rect, open, list, &mut self.strip) {
+                    self.view_action = Some(a);
+                    ui.ctx().request_repaint();
+                }
+                // View lưu từ lần trước chưa có ảnh thu nhỏ: vẽ dần, mỗi khung hình một ảnh.
+                if open && self.view_action.is_none() {
+                    if let Some(i) = list.iter().position(|v| v.thumb.is_none() && !v.thumb_failed) {
+                        self.view_action = Some(ViewAction::Thumb(i));
+                        ui.ctx().request_repaint();
+                    }
+                }
+            }
+        }
+        draw_axes(&painter, rect.with_max_y(rect.bottom() - strip_h), &self.camera, aspect);
+    }
+
+    /// Thực hiện thao tác trên dải view.
+    fn apply_view_action(&mut self, action: ViewAction, frame: &eframe::Frame, ppp: f32) {
+        let Some(key) = self.file_key() else { return };
+        let rs = frame.wgpu_render_state();
+        match action {
+            ViewAction::Toggle => self.views.strip_open = !self.views.strip_open,
+            ViewAction::Save => {
+                let Some(scene) = &self.scene else { return };
+                let list = self.views.by_file.entry(key.clone()).or_default();
+                let n = list.len() + 1;
+                let name = (n..).map(|k| format!("View {k}")).find(|nm| !list.iter().any(|v| &v.name == nm)).unwrap_or_default();
+                let mut v = SavedView::capture(name.clone(), &self.camera, self.section, scene);
+                v.thumb = self.render_thumb(&v, rs, ppp);
+                self.views.by_file.entry(key).or_default().push(v);
+                self.notify(format!("Đã lưu \"{name}\""), false);
+            }
+            ViewAction::Restore(i) => {
+                let Some(scene) = &mut self.scene else { return };
+                if let Some(v) = self.views.by_file.get(&key).and_then(|l| l.get(i)) {
+                    v.restore(&mut self.camera, &mut self.section, scene);
+                }
+            }
+            ViewAction::Thumb(i) => {
+                // Vẽ ảnh thu nhỏ còn thiếu (view lưu từ lần mở trước).
+                let Some(v) = self.views.by_file.get(&key).and_then(|l| l.get(i)).cloned() else { return };
+                let thumb = self.render_thumb(&v, rs, ppp);
+                if let Some(slot) = self.views.by_file.get_mut(&key).and_then(|l| l.get_mut(i)) {
+                    slot.thumb_failed = thumb.is_none();
+                    slot.thumb = thumb;
+                }
+            }
+            ViewAction::Update(i) => {
+                let Some(scene) = &self.scene else { return };
+                let Some(old) = self.views.by_file.get(&key).and_then(|l| l.get(i)).cloned() else { return };
+                let mut v = SavedView::capture(old.name.clone(), &self.camera, self.section, scene);
+                v.thumb = self.render_thumb(&v, rs, ppp);
+                if let (Some(id), Some(rs)) = (old.thumb, rs) {
+                    GpuScene::free_thumbnail(rs, id);
+                }
+                if let Some(slot) = self.views.by_file.get_mut(&key).and_then(|l| l.get_mut(i)) {
+                    *slot = v;
+                }
+                self.notify(format!("Đã cập nhật \"{}\"", old.name), false);
+            }
+            ViewAction::Delete(i) => {
+                if let Some(list) = self.views.by_file.get_mut(&key) {
+                    if i < list.len() {
+                        let v = list.remove(i);
+                        if let (Some(id), Some(rs)) = (v.thumb, rs) {
+                            GpuScene::free_thumbnail(rs, id);
+                        }
+                    }
+                }
+            }
+            ViewAction::Rename(i, name) => {
+                if let Some(v) = self.views.by_file.get_mut(&key).and_then(|l| l.get_mut(i)) {
+                    v.name = name;
+                }
+            }
+        }
+    }
+
+    /// Vẽ ảnh thu nhỏ cho view `v`: tạm áp trạng thái ẩn/hiện của view, vẽ, rồi trả lại như cũ.
+    fn render_thumb(&mut self, v: &SavedView, rs: Option<&egui_wgpu::RenderState>, ppp: f32) -> Option<egui::TextureId> {
+        let (Some(gpu), Some(rs), Some(scene)) = (&mut self.gpu, rs, &mut self.scene) else { return None };
+        let current = SavedView::capture(String::new(), &self.camera, self.section, scene);
+        let mut cam = self.camera.clone();
+        let mut section = self.section;
+        v.restore(&mut cam, &mut section, scene);
+        if let Some(state) = scene.take_state_update() {
+            gpu.write_state(&rs.queue, &state);
+        }
+        let aspect = views::THUMB.x / views::THUMB.y;
+        let g = make_globals(&cam, &section, aspect);
+        let size = [(views::THUMB.x * ppp * 1.5) as u32, (views::THUMB.y * ppp * 1.5) as u32];
+        let id = gpu.render_thumbnail(rs, size, &g, BACKGROUND);
+        // Trả lại trạng thái hiện tại (khung hình chính sẽ ghi lại texture trạng thái).
+        let (mut c2, mut s2) = (self.camera.clone(), self.section);
+        current.restore(&mut c2, &mut s2, scene);
+        Some(id)
+    }
+
+    /// Nội dung menu chuột phải. Trả về lệnh được chọn.
+    fn context_menu(&mut self, ui: &mut egui::Ui) -> Option<Cmd> {
+        let mut cmd = None;
+        let Some(scene) = &self.scene else {
+            ui.weak("Chưa mở mô hình.");
+            return None;
+        };
+        let target = self.context.unwrap_or(ContextTarget { element: None, point: Vec3::ZERO, normal: Vec3::Z });
+        let mut item = |ui: &mut egui::Ui, text: &str, c: Cmd| {
+            if ui.button(text).clicked() {
+                cmd = Some(c);
+                ui.close();
+            }
+        };
+        if let Some(e) = target.element {
+            let el = scene.model.element(e);
+            ui.label(egui::RichText::new(el.label()).strong());
+            ui.weak(&el.ifc_type);
+            ui.separator();
+            item(ui, "🎯 Chỉ hiện phần tử này", Cmd::Isolate(e));
+            item(ui, "🙈 Ẩn phần tử này", Cmd::Hide(e));
+            item(ui, "🔍 Phóng tới phần tử này", Cmd::Fit(e));
+            ui.separator();
+            item(ui, &format!("Chỉ hiện các {}", el.ifc_type), Cmd::IsolateType(el.ifc_type.clone()));
+            item(ui, &format!("Ẩn tất cả {}", el.ifc_type), Cmd::HideType(el.ifc_type.clone()));
+            if let Some(st) = el.storey {
+                item(ui, &format!("Chỉ hiện tầng {}", scene.model.element(st).label()), Cmd::Isolate(st));
+            }
+            ui.separator();
+            item(ui, "✂ Cắt tại mặt vừa bấm", Cmd::Section(SectionMode::from_pick(target.point, target.normal)));
+            item(
+                ui,
+                "✂ Cắt ngang tại cao độ này",
+                Cmd::Section(SectionMode::Plane { axis: Axis::Z, offset: target.point.z, flip: false }),
+            );
+            item(ui, "✂ Hộp cắt quanh phần tử", Cmd::BoxAround(e));
+            ui.separator();
+            if ui.button("📋 Sao chép GlobalId").clicked() {
+                ui.ctx().copy_text(el.global_id.clone());
+                ui.close();
+            }
+            item(ui, "📊 Xuất Excel phần tử này…", Cmd::ExportSelection);
+            ui.separator();
+        }
+        item(ui, "👁 Hiện tất cả", Cmd::ShowAll);
+        item(ui, "🔍 Xem toàn bộ mô hình", Cmd::FitAll);
+        if self.section != SectionMode::Off {
+            item(ui, "✂ Tắt mặt cắt", Cmd::SectionOff);
+        }
+        item(ui, "📷 Lưu view này", Cmd::SaveView);
+        cmd
+    }
+
+    fn run_cmd(&mut self, cmd: Cmd) {
+        match cmd {
+            Cmd::Fit(e) => {
+                self.set_selection(Some(e));
+                self.fit_view();
+                return;
+            }
+            Cmd::FitAll => {
+                self.set_selection(None);
+                self.fit_view();
+                return;
+            }
+            Cmd::ExportSelection => {
+                self.export.choice.scope = Scope::Selection;
+                self.export.open = true;
+                return;
+            }
+            Cmd::SaveView => {
+                self.views.strip_open = true;
+                self.view_action = Some(ViewAction::Save);
+                return;
+            }
+            Cmd::SectionOff => {
+                self.section = SectionMode::Off;
+                return;
+            }
+            Cmd::Section(s) => {
+                self.section = s;
+                self.open_section_panel = true;
+                return;
+            }
+            _ => {}
+        }
+        let Some(scene) = &mut self.scene else { return };
+        match cmd {
+            Cmd::Isolate(e) => scene.isolate(e),
+            Cmd::Hide(e) => {
+                scene.hidden_elements.insert(e);
+                scene.select(None);
+                scene.touch();
+            }
+            Cmd::IsolateType(t) => {
+                let set = (0..scene.model.elements.len() as u32).filter(|&i| scene.model.element(i).ifc_type == t).collect();
+                scene.isolated = Some(set);
+                scene.hidden_types.remove(&t);
+                scene.touch();
+            }
+            Cmd::HideType(t) => {
+                scene.hidden_types.insert(t);
+                scene.select(None);
+                scene.touch();
+            }
+            Cmd::BoxAround(e) => {
+                let b = scene.bounds_of(e);
+                if b.is_valid() {
+                    let pad = (Vec3::from(b.size()).length() * 0.05).max(0.05);
+                    self.section = SectionMode::Box {
+                        min: (Vec3::from(b.min) - Vec3::splat(pad)).to_array(),
+                        max: (Vec3::from(b.max) + Vec3::splat(pad)).to_array(),
+                    };
+                    self.open_section_panel = true;
+                }
+            }
+            Cmd::ShowAll => scene.show_all(),
+            _ => {}
+        }
     }
 
     fn pick_at(&self, ndc: GVec2, aspect: f32) -> Option<crate::picking::Hit> {
@@ -418,18 +797,22 @@ impl ViewerApp {
     }
 
     fn globals(&self, aspect: f32) -> Globals {
-        let clip = self.section.planes();
-        let mut planes = [[0.0f32; 4]; MAX_PLANES];
-        for (i, p) in clip.planes.iter().take(MAX_PLANES).enumerate() {
-            planes[i] = p.to_array();
-        }
-        Globals {
-            view_proj: self.camera.view_proj(aspect).to_cols_array_2d(),
-            eye: self.camera.eye().extend(1.0).to_array(),
-            planes,
-            params: [clip.planes.len().min(MAX_PLANES) as u32, 0, 0, 0],
-            highlight: HIGHLIGHT,
-        }
+        make_globals(&self.camera, &self.section, aspect)
+    }
+}
+
+fn make_globals(camera: &OrbitCamera, section: &SectionMode, aspect: f32) -> Globals {
+    let clip = section.planes();
+    let mut planes = [[0.0f32; 4]; MAX_PLANES];
+    for (i, p) in clip.planes.iter().take(MAX_PLANES).enumerate() {
+        planes[i] = p.to_array();
+    }
+    Globals {
+        view_proj: camera.view_proj(aspect).to_cols_array_2d(),
+        eye: camera.eye().extend(1.0).to_array(),
+        planes,
+        params: [clip.planes.len().min(MAX_PLANES) as u32, 0, 0, 0],
+        highlight: HIGHLIGHT,
     }
 }
 
@@ -489,6 +872,7 @@ impl eframe::App for ViewerApp {
             crate::ui::right_panel(self, ui);
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewport(ui, frame));
+        self.export.show_dialog(ctx, self.scene.as_ref(), &self.io);
 
         if self.loading.is_some() || self.server.busy {
             ctx.request_repaint();
@@ -497,6 +881,8 @@ impl eframe::App for ViewerApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, SETTINGS_KEY, &self.server.settings);
+        eframe::set_value(storage, VIEWS_KEY, &self.views);
+        eframe::set_value(storage, EXPORT_KEY, &self.export.choice);
     }
 }
 
