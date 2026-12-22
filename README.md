@@ -78,6 +78,8 @@ Image `ghcr.io/hiepsitemple/ifc-viewer:latest` (linux/amd64, khoảng 22 MB, tro
 docker run -d -p 8080:8080 -v /duong/dan/ifc:/data ghcr.io/hiepsitemple/ifc-viewer:latest
 ```
 
+Chạy thử trên máy tính trước: [docs/test-tren-may-tinh.md](docs/test-tren-may-tinh.md) (dùng [`docker-compose.local.yml`](docker-compose.local.yml)).
+
 Trên Synology: dùng [`docker-compose.yml`](docker-compose.yml) và làm theo [docs/synology.md](docs/synology.md).
 
 Tự build image:

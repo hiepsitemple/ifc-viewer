@@ -1,0 +1,29 @@
+# Chạy thử IFC Viewer trên máy tính (Docker Desktop: Windows / macOS / Linux)
+# trước khi cài lên NAS. Cấu hình giống hệt bản NAS, chỉ khác thư mục dữ liệu.
+#
+#   docker compose -f docker-compose.local.yml up -d
+#   mở http://localhost:8080
+#
+# File .ifc đặt trong thư mục ./data cạnh file này.
+
+services:
+  ifc-viewer:
+    image: ghcr.io/hiepsitemple/ifc-viewer:latest
+    container_name: ifc-viewer-test
+    restart: "no"
+    user: "1026:100"
+    ports:
+      - "8080:8080"
+    environment:
+      IFC_AUTH_TOKEN: ""          # thử bật token: đặt ví dụ "abc123"
+      IFC_ENABLE_UPLOAD: "true"
+      IFC_MAX_UPLOAD_MB: "2048"
+      IFC_WORKERS: "2"
+    volumes:
+      - ./data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    cpus: 1.0
