@@ -31,6 +31,16 @@ fn axis_color(i: usize) -> Color32 {
     [Color32::from_rgb(220, 60, 60), Color32::from_rgb(50, 160, 60), Color32::from_rgb(50, 90, 220)][i.min(2)]
 }
 
+/// Màu viền mặt cắt mặc định (mặt cắt không vuông góc với trục nào).
+const FREE_COLOR: Color32 = Color32::from_rgb(20, 20, 20);
+
+/// Màu viền theo pháp tuyến mặt cắt: đỏ/xanh lá/lam nếu vuông góc với trục X/Y/Z
+/// (lệch dưới ~5°, cùng ngưỡng với [`SectionMode::from_pick`]), ngược lại màu đen.
+pub fn plane_color(normal: Vec3) -> Color32 {
+    let a = normal.normalize_or_zero().abs();
+    (0..3).find(|&i| a[i] > 0.996).map(axis_color).unwrap_or(FREE_COLOR)
+}
+
 /// Các tay nắm hiện có: (loại, vị trí thế giới, hướng kéo đơn vị, màu).
 fn handles(section: &SectionMode, b: &Aabb) -> Vec<(Handle, Vec3, Vec3, Color32)> {
     let c = Vec3::from(b.center());
@@ -45,7 +55,8 @@ fn handles(section: &SectionMode, b: &Aabb) -> Vec<(Handle, Vec3, Vec3, Color32)
             vec![(Handle::Plane, p, d, axis_color(i))]
         }
         SectionMode::Free { point, normal } => {
-            vec![(Handle::Plane, Vec3::from(point), Vec3::from(normal).normalize_or_zero(), Color32::from_rgb(230, 140, 20))]
+            let n = Vec3::from(normal).normalize_or_zero();
+            vec![(Handle::Plane, Vec3::from(point), n, plane_color(n))]
         }
         SectionMode::Box { min, max } => {
             let center = (Vec3::from(min) + Vec3::from(max)) * 0.5;
@@ -139,7 +150,7 @@ pub fn draw(painter: &egui::Painter, section: &SectionMode, b: &Aabb, vp: &Mat4,
             let r = Vec3::from(b.size()).length() * 0.5;
             let c = Vec3::from(point);
             let corners = [c + (u + v) * r, c + (u - v) * r, c - (u + v) * r, c + (v - u) * r];
-            outline(painter, &corners.map(proj), Color32::from_rgb(230, 140, 20));
+            outline(painter, &corners.map(proj), plane_color(n));
         }
         SectionMode::Box { min, max } => {
             let corner = |m: usize| {
@@ -149,7 +160,7 @@ pub fn draw(painter: &egui::Painter, section: &SectionMode, b: &Aabb, vp: &Mat4,
                     if m & 4 == 0 { min[2] } else { max[2] },
                 )
             };
-            let stroke = Stroke::new(1.5, Color32::from_rgba_unmultiplied(40, 110, 220, 200));
+            let stroke = Stroke::new(1.5, FREE_COLOR);
             for a in 0..8usize {
                 for bit in [1usize, 2, 4] {
                     if a & bit == 0 {
@@ -179,6 +190,57 @@ pub fn draw(painter: &egui::Painter, section: &SectionMode, b: &Aabb, vp: &Mat4,
     }
 }
 
+/// Xem trước khi dùng công cụ kéo cắt: ô vuông nằm trên mặt phẳng cắt sẽ đặt
+/// (tâm tại điểm dưới chuột) và con trỏ hình cái kéo.
+///
+/// `target` = mặt cắt sẽ đặt nếu bấm (`None` nếu chuột không trỏ vào bề mặt nào).
+pub fn draw_cut_preview(painter: &egui::Painter, vp: &Mat4, rect: Rect, pointer: Pos2, target: Option<(Vec3, Vec3)>) {
+    if let Some((point, normal)) = target {
+        let n = normal.normalize_or_zero();
+        // Cạnh ô vuông theo trục còn lại khi mặt cắt vuông góc với trục, để ô vuông thẳng hàng.
+        let a = n.abs();
+        let u = if a.z > 0.996 {
+            Vec3::X
+        } else if a.x > 0.996 || a.y > 0.996 {
+            Vec3::Z
+        } else {
+            let h = n.cross(Vec3::Z);
+            if h.length_squared() > 1e-6 { h.normalize() } else { n.any_orthonormal_vector() }
+        };
+        let v = n.cross(u).normalize_or_zero();
+        // Ô vuông cỡ cố định trên màn hình (~70 px), dù camera ở gần hay xa.
+        let probe = 0.1;
+        let half = match (project(vp, rect, point), project(vp, rect, point + u * probe), project(vp, rect, point + v * probe)) {
+            (Some(c), Some(pu), Some(pv)) => {
+                let px = c.distance(pu).max(c.distance(pv)) / probe;
+                if px > 1e-3 { 35.0 / px } else { probe }
+            }
+            _ => probe,
+        };
+        let corners = [point + (u + v) * half, point + (u - v) * half, point - (u + v) * half, point + (v - u) * half];
+        let color = plane_color(n);
+        let pts = corners.map(|c| project(vp, rect, c));
+        if pts.iter().all(Option::is_some) {
+            let pts: Vec<Pos2> = pts.iter().map(|p| p.unwrap()).collect();
+            let fill = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 45);
+            painter.add(Shape::convex_polygon(pts.clone(), fill, Stroke::NONE));
+            painter.add(Shape::closed_line(pts, Stroke::new(2.0, color)));
+        }
+        // Pháp tuyến: hướng phần bị cắt bỏ.
+        if let (Some(c), Some(t)) = (project(vp, rect, point), project(vp, rect, point + n * half * 0.8)) {
+            painter.arrow(c, t - c, Stroke::new(1.5, color));
+        }
+    }
+    // Con trỏ: chấm định vị đúng điểm bấm, cái kéo bên cạnh.
+    painter.circle(pointer, 2.5, Color32::WHITE, Stroke::new(1.5, Color32::BLACK));
+    let font = egui::FontId::proportional(22.0);
+    let at = pointer + Vec2::new(8.0, 4.0);
+    for d in [Vec2::new(-1.0, 0.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, -1.0), Vec2::new(0.0, 1.0)] {
+        painter.text(at + d, egui::Align2::LEFT_TOP, "✂", font.clone(), Color32::WHITE);
+    }
+    painter.text(at, egui::Align2::LEFT_TOP, "✂", font, Color32::BLACK);
+}
+
 fn outline(painter: &egui::Painter, corners: &[Option<Pos2>; 4], color: Color32) {
     if corners.iter().any(|c| c.is_none()) {
         return;
@@ -193,4 +255,17 @@ fn outline(painter: &egui::Painter, corners: &[Option<Pos2>; 4], color: Color32)
 pub fn nearest_axis(n: Vec3) -> Axis {
     let a = n.abs();
     if a.x >= a.y && a.x >= a.z { Axis::X } else if a.y >= a.z { Axis::Y } else { Axis::Z }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plane_color_follows_axis() {
+        assert_eq!(plane_color(Vec3::X), axis_color(0));
+        assert_eq!(plane_color(-Vec3::Y), axis_color(1));
+        assert_eq!(plane_color(Vec3::new(0.02, 0.0, 1.0)), axis_color(2)); // lệch ~1°
+        assert_eq!(plane_color(Vec3::new(1.0, 1.0, 0.0)), FREE_COLOR); // xiên 45°
+    }
 }

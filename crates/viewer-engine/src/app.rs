@@ -80,6 +80,8 @@ pub struct ViewerApp {
     pub(crate) open_section_panel: bool,
     /// Đối tượng dưới chuột khi mở menu chuột phải.
     context: Option<ContextTarget>,
+    /// Bộ nhớ đệm bề mặt dưới chuột khi dùng công cụ kéo cắt: (vị trí, kết quả, ma trận camera).
+    cut_hover: Option<(Pos2, Option<crate::picking::Hit>, glam::Mat4)>,
 }
 
 #[derive(Clone, Copy)]
@@ -150,6 +152,7 @@ impl ViewerApp {
             cut_tool: false,
             open_section_panel: false,
             context: None,
+            cut_hover: None,
         };
 
         // Bản web do server NAS phục vụ: tự kết nối, và mở file trong `?file=` nếu có.
@@ -461,8 +464,21 @@ impl ViewerApp {
         } else if hot.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         } else if self.cut_tool && response.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+            // Con trỏ hình cái kéo được vẽ riêng (xem phần vẽ bên dưới).
+            ui.ctx().set_cursor_icon(egui::CursorIcon::None);
         }
+        // Công cụ kéo cắt: tìm bề mặt dưới chuột để xem trước (chỉ tính lại khi chuột di chuyển).
+        let cut_preview = match (self.cut_tool && hot.is_none() && self.gizmo_drag.is_none(), hover) {
+            (true, Some(p)) if response.hovered() => {
+                let stale = self.cut_hover.is_none_or(|(q, _, vp0)| q != p || vp0 != vp);
+                if stale {
+                    let hit = self.pick_at(ndc_of(p), aspect);
+                    self.cut_hover = Some((p, hit, vp));
+                }
+                self.cut_hover.map(|(p, hit, _)| (p, hit))
+            }
+            _ => None,
+        };
 
         // Cảm ứng: chụm hai ngón để zoom, kéo hai ngón để pan.
         if let Some(touch) = ui.input(|i| i.multi_touch()) {
@@ -553,6 +569,9 @@ impl ViewerApp {
         }
         if let Some(b) = bounds {
             gizmo::draw(&painter, &self.section, &b, &vp, rect, hot);
+        }
+        if let Some((pointer, hit)) = cut_preview {
+            gizmo::draw_cut_preview(&painter, &vp, rect, pointer, hit.map(|h| (h.point, h.normal)));
         }
         if self.cut_tool {
             let text = "✂ Bấm lên một bề mặt để đặt mặt cắt tại đó · Esc để huỷ";
