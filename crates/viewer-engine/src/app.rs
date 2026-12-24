@@ -74,6 +74,8 @@ pub struct ViewerApp {
     view_action: Option<ViewAction>,
     /// Tay nắm mặt cắt đang được kéo.
     gizmo_drag: Option<Handle>,
+    /// Mặt cắt đang được chọn (bấm vào nét viền hoặc tay nắm): khi đó tô nền bên trong.
+    section_selected: bool,
     /// Công cụ kéo ✂: bấm lên bề mặt để đặt mặt cắt.
     pub(crate) cut_tool: bool,
     /// Yêu cầu mở mục "Mặt cắt" ở bảng phải (một lần).
@@ -149,6 +151,7 @@ impl ViewerApp {
             strip: StripState::default(),
             view_action: None,
             gizmo_drag: None,
+            section_selected: false,
             cut_tool: false,
             open_section_panel: false,
             context: None,
@@ -372,6 +375,8 @@ impl ViewerApp {
         if esc {
             if self.cut_tool {
                 self.cut_tool = false;
+            } else if self.section_selected {
+                self.section_selected = false;
             } else {
                 self.set_selection(None);
             }
@@ -434,6 +439,9 @@ impl ViewerApp {
         if response.drag_started_by(egui::PointerButton::Primary) && !shift {
             if let (Some(b), Some(o)) = (bounds, press_origin) {
                 self.gizmo_drag = gizmo::hit(&self.section, &b, &vp, rect, o);
+                if self.gizmo_drag.is_some() {
+                    self.section_selected = true;
+                }
             }
         }
         let hot = match (self.gizmo_drag, bounds, hover) {
@@ -495,7 +503,18 @@ impl ViewerApp {
                 self.camera.zoom((-scroll * 0.0015).exp(), toward);
             }
         }
-        if response.clicked() && hot.is_none() {
+        // Rê chuột lên nét viền mặt cắt: báo có thể bấm chọn.
+        let on_outline = !self.cut_tool
+            && hot.is_none()
+            && response.hovered()
+            && matches!((bounds, hover), (Some(b), Some(p)) if gizmo::hit_outline(&self.section, &b, &vp, rect, p));
+        if on_outline && self.gizmo_drag.is_none() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        if response.clicked() && (hot.is_some() || on_outline) {
+            self.section_selected = true;
+        } else if response.clicked() {
+            self.section_selected = false;
             if let Some(pos) = response.interact_pointer_pos() {
                 let hit = self.pick_at(ndc_of(pos), aspect);
                 if self.cut_tool {
@@ -568,7 +587,8 @@ impl ViewerApp {
             );
         }
         if let Some(b) = bounds {
-            gizmo::draw(&painter, &self.section, &b, &vp, rect, hot);
+            let selected = self.section_selected || hot.is_some() || on_outline;
+            gizmo::draw(&painter, &self.section, &b, &vp, rect, hot, selected);
         }
         if let Some((pointer, hit)) = cut_preview {
             gizmo::draw_cut_preview(&painter, &vp, rect, pointer, hit.map(|h| (h.point, h.normal)));
