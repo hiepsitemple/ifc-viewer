@@ -1,7 +1,9 @@
 //! Trạng thái mô hình đang xem: dữ liệu, ẩn/hiện, chọn.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
+use ifc_core::merge::{self, Part};
 use ifc_core::{ElementIndex, IfcModel, ModelGeometry};
 use rustc_hash::FxHashSet;
 
@@ -24,13 +26,72 @@ pub struct Scene {
     /// Khi có giá trị: chỉ hiện các phần tử này ("cô lập").
     pub isolated: Option<FxHashSet<ElementIndex>>,
     pub selected: Option<ElementIndex>,
+    /// Đoạn phần tử của các file đang tắt (con mắt trong tab Directory).
+    pub hidden_ranges: Vec<Range<u32>>,
     visible: Vec<bool>,
     dirty: bool,
 }
 
 impl Scene {
+    /// Cảnh trống, chưa có file nào; thêm file bằng [`Scene::append`].
+    pub fn empty(name: String) -> Self {
+        Self {
+            name,
+            model: IfcModel::default(),
+            geometry: ModelGeometry::default(),
+            pick: PickIndex::new(&ModelGeometry::default(), 0),
+            geometry_types: BTreeMap::new(),
+            hidden_types: Default::default(),
+            hidden_storeys: Default::default(),
+            hidden_elements: Default::default(),
+            isolated: None,
+            selected: None,
+            hidden_ranges: Vec::new(),
+            visible: Vec::new(),
+            dirty: true,
+        }
+    }
+
+    /// Cảnh với một file.
     pub fn new(name: String, model: IfcModel, geometry: ModelGeometry) -> Self {
-        let pick = PickIndex::new(&geometry, model.elements.len());
+        let mut s = Self::empty(name);
+        s.append(model, geometry);
+        s
+    }
+
+    /// Thêm một file vào cảnh. Chỉ số phần tử đã có không đổi.
+    pub fn append(&mut self, model: IfcModel, geometry: ModelGeometry) -> Part {
+        let part = merge::append(&mut self.model, &mut self.geometry, model, geometry);
+        self.refresh();
+        part
+    }
+
+    /// Gỡ một file khỏi cảnh; trạng thái ẩn/chọn của các file còn lại được giữ.
+    pub fn remove_part(&mut self, part: &Part) {
+        merge::remove(&mut self.model, &mut self.geometry, part);
+        let r = part.elements.clone();
+        let n = r.end - r.start;
+        let map = |e: ElementIndex| -> Option<ElementIndex> {
+            if e < r.start {
+                Some(e)
+            } else if e >= r.end {
+                Some(e - n)
+            } else {
+                None
+            }
+        };
+        self.hidden_elements = self.hidden_elements.iter().filter_map(|&e| map(e)).collect();
+        self.hidden_storeys = self.hidden_storeys.iter().filter_map(|&e| map(e)).collect();
+        self.isolated = self.isolated.take().map(|iso| iso.into_iter().filter_map(map).collect());
+        self.selected = self.selected.and_then(map);
+        self.refresh();
+    }
+
+    /// Tính lại chỉ mục chọn, danh sách loại có hình... sau khi thêm/gỡ file.
+    fn refresh(&mut self) {
+        let model = &self.model;
+        let geometry = &self.geometry;
+        self.pick = PickIndex::new(geometry, model.elements.len());
         let mut with_mesh = vec![false; model.elements.len()];
         for r in &geometry.ranges {
             with_mesh[r.element as usize] = true;
@@ -41,26 +102,15 @@ impl Scene {
                 *geometry_types.entry(e.ifc_type.clone()).or_insert(0) += 1;
             }
         }
-        let hidden_types = HIDDEN_BY_DEFAULT
-            .iter()
-            .filter(|t| geometry_types.contains_key(**t))
-            .map(|t| t.to_string())
-            .collect();
-        let n = model.elements.len();
-        Self {
-            name,
-            model,
-            geometry,
-            pick,
-            geometry_types,
-            hidden_types,
-            hidden_storeys: Default::default(),
-            hidden_elements: Default::default(),
-            isolated: None,
-            selected: None,
-            visible: vec![true; n],
-            dirty: true,
+        // Loại ẩn mặc định chỉ áp cho loại mới xuất hiện (không đè lựa chọn của người dùng).
+        for t in HIDDEN_BY_DEFAULT {
+            if geometry_types.contains_key(*t) && !self.geometry_types.contains_key(*t) {
+                self.hidden_types.insert(t.to_string());
+            }
         }
+        self.geometry_types = geometry_types;
+        self.visible = vec![true; model.elements.len()];
+        self.dirty = true;
     }
 
     /// Đánh dấu cần tính lại trạng thái hiển thị.
@@ -73,6 +123,9 @@ impl Scene {
     }
 
     fn compute_visible(&self, i: ElementIndex) -> bool {
+        if self.hidden_ranges.iter().any(|r| r.contains(&i)) {
+            return false;
+        }
         let e = self.model.element(i);
         if self.hidden_elements.contains(&i) || self.hidden_types.contains(&e.ifc_type) {
             return false;

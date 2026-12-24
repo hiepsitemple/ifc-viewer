@@ -5,9 +5,21 @@ use std::sync::mpsc::Sender;
 
 use api_types::{FileList, ServerInfo, UploadResult};
 
+/// Mục đích chọn file trên máy.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    /// Mở mới (thay cảnh đang xem).
+    Open,
+    /// Thêm vào cảnh đang xem (chọn được nhiều file).
+    Add,
+    /// Tải lên NAS.
+    Upload,
+}
+
 pub enum IoEvent {
     /// Đã đọc xong một file (từ máy hoặc từ server). `remote`: đường dẫn trên NAS nếu có.
-    FileOpened { name: String, bytes: Vec<u8>, remote: Option<String> },
+    /// `add`: thêm vào cảnh đang xem thay vì mở mới.
+    FileOpened { name: String, bytes: Vec<u8>, remote: Option<String>, add: bool },
     /// File chọn để upload.
     UploadPicked { name: String, bytes: Vec<u8> },
     ServerInfo(Result<ServerInfo, String>),
@@ -37,34 +49,37 @@ impl Io {
         self.ctx.request_repaint();
     }
 
-    /// Mở hộp thoại chọn file IFC trên máy. `for_upload`: chọn để upload thay vì mở.
-    pub fn pick_ifc(&self, for_upload: bool) {
+    /// Mở hộp thoại chọn file IFC trên máy.
+    pub fn pick_ifc(&self, mode: Pick) {
         let io = self.clone();
-        let make = move |name: String, bytes: Vec<u8>| {
-            if for_upload {
-                IoEvent::UploadPicked { name, bytes }
-            } else {
-                IoEvent::FileOpened { name, bytes, remote: None }
-            }
+        let make = move |name: String, bytes: Vec<u8>| match mode {
+            Pick::Upload => IoEvent::UploadPicked { name, bytes },
+            Pick::Open => IoEvent::FileOpened { name, bytes, remote: None, add: false },
+            Pick::Add => IoEvent::FileOpened { name, bytes, remote: None, add: true },
         };
+        let many = mode == Pick::Add;
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(move || {
-            let Some(path) = rfd::FileDialog::new().add_filter("IFC", &["ifc", "IFC"]).pick_file() else { return };
-            match std::fs::read(&path) {
-                Ok(bytes) => {
-                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    io.send(make(name, bytes));
+            let dialog = rfd::FileDialog::new().add_filter("IFC", &["ifc", "IFC"]);
+            let paths = if many { dialog.pick_files().unwrap_or_default() } else { dialog.pick_file().into_iter().collect() };
+            for path in paths {
+                match std::fs::read(&path) {
+                    Ok(bytes) => {
+                        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                        io.send(make(name, bytes));
+                    }
+                    Err(e) => io.send(IoEvent::Error(format!("Không đọc được {}: {e}", path.display()))),
                 }
-                Err(e) => io.send(IoEvent::Error(format!("Không đọc được {}: {e}", path.display()))),
             }
         });
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move {
-            let Some(file) = rfd::AsyncFileDialog::new().add_filter("IFC", &["ifc", "IFC"]).pick_file().await else {
-                return;
-            };
-            let bytes = file.read().await;
-            io.send(make(file.file_name(), bytes));
+            let dialog = rfd::AsyncFileDialog::new().add_filter("IFC", &["ifc", "IFC"]);
+            let files = if many { dialog.pick_files().await.unwrap_or_default() } else { dialog.pick_file().await.into_iter().collect() };
+            for file in files {
+                let bytes = file.read().await;
+                io.send(make(file.file_name(), bytes));
+            }
         });
     }
 
@@ -175,14 +190,15 @@ impl Io {
         });
     }
 
-    pub fn download(&self, s: &ServerSettings, path: &str) {
+    /// Tải file từ NAS. `add`: thêm vào cảnh đang xem thay vì mở mới.
+    pub fn download(&self, s: &ServerSettings, path: &str, add: bool) {
         let io = self.clone();
         let remote = path.to_owned();
         let url_path = format!("{}/{}", api_types::API_FILES, api_types::encode_path(path));
         ehttp::fetch(s.request("GET", &url_path, Vec::new()), move |r| match r {
             Ok(r) if r.ok => {
                 let name = remote.rsplit('/').next().unwrap_or(&remote).to_owned();
-                io.send(IoEvent::FileOpened { name, bytes: r.bytes, remote: Some(remote) });
+                io.send(IoEvent::FileOpened { name, bytes: r.bytes, remote: Some(remote), add });
             }
             Ok(r) => io.send(IoEvent::Error(format!("Tải file lỗi: HTTP {} {}", r.status, r.status_text))),
             Err(e) => io.send(IoEvent::Error(format!("Tải file lỗi: {e}"))),

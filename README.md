@@ -22,7 +22,8 @@ Việc parse và dựng hình chạy ở **máy người xem**, nên NAS chỉ p
 | NAS | Liệt kê, mở, **tải file lên** (có thể tắt); xác thực bằng token |
 | Xuất Excel | Chọn phạm vi (đang hiển thị / tất cả / đang chọn) và tự chọn cột: thuộc tính cơ bản và từng thuộc tính trong Property Set / Quantity. Vẫn xuất được JSON |
 | Menu chuột phải | Chỉ hiện / ẩn / phóng tới phần tử, theo loại hoặc tầng, cắt tại mặt, hộp cắt quanh phần tử, sao chép GlobalId, xuất Excel |
-| View đã lưu | Dải ảnh thu nhỏ ở đáy khung 3D; lưu camera, mặt cắt và trạng thái ẩn/hiện; lưu theo từng file |
+| View đã lưu | Tab "📷 View đã lưu" ở bảng trái, ảnh thu nhỏ; lưu camera, mặt cắt và trạng thái ẩn/hiện; lưu theo tập file đang mở |
+| Xem nhiều file (Directory) | Kéo thả nhiều file .ifc vào cửa sổ (hoặc ➕ trong tab NAS / Directory) để xem chung một khung; con mắt bật/tắt từng file; thư mục để xếp theo lĩnh vực (kiến trúc, kết cấu, điện nước…), kéo file vào thư mục, bật/tắt cả thư mục |
 
 ## Cấu trúc
 

@@ -6,6 +6,7 @@ use egui::{Color32, RichText};
 use ifc_core::{ElementIndex, PropertySetKind};
 
 use crate::app::{join_remote, plugin_ui, LeftTab, ViewerApp};
+use crate::io::Pick;
 use crate::section::{Axis, SectionMode};
 
 /// Số phần tử tối đa hiển thị trong một nhóm của cây (tránh chậm với mô hình rất lớn).
@@ -17,7 +18,7 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
             ui.toggle_value(&mut app.show_left, "📋").on_hover_text("Hiện/ẩn bảng trái");
             ui.separator();
             if ui.button("📂 Mở file").on_hover_text("Mở file .ifc trên máy (hoặc kéo thả vào cửa sổ)").clicked() {
-                app.io.pick_ifc(false);
+                app.io.pick_ifc(Pick::Open);
             }
             if ui.button("🗄 NAS").on_hover_text("Danh sách file trên NAS").clicked() {
                 app.show_left = true;
@@ -99,16 +100,31 @@ pub fn status_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
 
 pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
     egui::Panel::left("left").default_size(300.0).resizable(true).show(root, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut app.left_tab, LeftTab::Tree, "🌳 Cấu trúc");
             ui.selectable_value(&mut app.left_tab, LeftTab::Filters, "⏷ Bộ lọc");
             ui.selectable_value(&mut app.left_tab, LeftTab::Server, "🗄 NAS");
+            let n = app.dir.files.len();
+            let dir_label = if n > 0 { format!("📁 Directory ({n})") } else { "📁 Directory".to_owned() };
+            ui.selectable_value(&mut app.left_tab, LeftTab::Directory, dir_label)
+                .on_hover_text("Xem nhiều file cùng lúc, xếp theo thư mục");
+            ui.selectable_value(&mut app.left_tab, LeftTab::Views, "📷 View đã lưu");
         });
         ui.separator();
         match app.left_tab {
             LeftTab::Tree => tree_tab(app, ui),
             LeftTab::Filters => filters_tab(app, ui),
             LeftTab::Server => server_tab(app, ui),
+            LeftTab::Directory => {
+                let loading = app.loading.as_ref().map(|j| {
+                    let rest = app.load_queue.len();
+                    let more = if rest > 0 { format!(" (còn {rest} file chờ)") } else { String::new() };
+                    format!("Đang nạp {}: {}{more}", j.name, j.text)
+                });
+                let actions = crate::directory::directory_ui(ui, &mut app.dir, loading);
+                app.dir_actions.extend(actions);
+            }
+            LeftTab::Views => app.views_tab(ui),
         }
     });
 }
@@ -131,8 +147,28 @@ fn tree_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let reveal_path: Vec<ElementIndex> = app.reveal.map(|r| scene.ancestors(r)).unwrap_or_default();
     let mut actions = Vec::new();
     egui::ScrollArea::both().auto_shrink([false; 2]).show(ui, |ui| {
-        for &root in &scene.model.roots {
-            tree_node(ui, scene, root, app.reveal, &reveal_path, &mut actions);
+        if app.dir.files.len() <= 1 {
+            for &root in &scene.model.roots {
+                tree_node(ui, scene, root, app.reveal, &reveal_path, &mut actions);
+            }
+            return;
+        }
+        // Nhiều file: mỗi file một nhánh gốc.
+        for f in &app.dir.files {
+            let reveal_here = app.reveal.is_some_and(|r| f.part.contains(r));
+            let mut text = RichText::new(format!("📄 {}", f.name)).strong();
+            if !app.dir.is_shown(f) {
+                text = text.color(Color32::from_gray(150));
+            }
+            egui::CollapsingHeader::new(text)
+                .id_salt(("tree-file", f.id))
+                .default_open(true)
+                .open(reveal_here.then_some(true))
+                .show(ui, |ui| {
+                    for &root in scene.model.roots.iter().filter(|r| f.part.contains(**r)) {
+                        tree_node(ui, scene, root, app.reveal, &reveal_path, &mut actions);
+                    }
+                });
         }
     });
     app.reveal = None;
@@ -390,10 +426,12 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
             });
             ui.checkbox(&mut app.server.overwrite, "Ghi đè nếu đã có");
             if ui.button("Chọn file trên máy và tải lên…").clicked() {
-                app.io.pick_ifc(true);
+                app.io.pick_ifc(Pick::Upload);
             }
-            if let Some((name, bytes, remote)) = app.current_file.clone() {
-                if remote.is_none() && ui.button(format!("Tải file đang mở ({name}) lên")).clicked() {
+            let local: Vec<(String, std::sync::Arc<Vec<u8>>)> =
+                app.dir.files.iter().filter_map(|f| f.bytes.clone().map(|b| (f.name.clone(), b))).collect();
+            for (name, bytes) in local {
+                if ui.button(format!("Tải file đang mở ({name}) lên")).clicked() {
                     let path = join_remote(&app.server.upload_dir, &name);
                     app.start_upload(path, bytes.to_vec());
                 }
@@ -408,23 +446,34 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     });
     let filter = app.server.filter.to_lowercase();
     let mut open = None;
+    let has_scene = app.scene.is_some();
     egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
         if app.server.files.is_empty() {
             ui.weak("Không có file .ifc nào (hoặc chưa kết nối).");
         }
         for f in app.server.files.iter().filter(|f| filter.is_empty() || f.path.to_lowercase().contains(&filter)) {
-            let r = ui
-                .selectable_label(false, format!("📄 {}", f.path))
-                .on_hover_text(format!("{:.2} MB – bấm để mở", f.size as f64 / 1e6));
-            if r.clicked() {
-                open = Some(f.path.clone());
-            }
+            ui.horizontal(|ui| {
+                if has_scene
+                    && ui.small_button("➕").on_hover_text("Thêm vào mô hình đang xem (xem nhiều file cùng lúc)").clicked()
+                {
+                    open = Some((f.path.clone(), true));
+                }
+                let r = ui
+                    .selectable_label(false, format!("📄 {}", f.path))
+                    .on_hover_text(format!("{:.2} MB – bấm để mở (thay mô hình đang xem)", f.size as f64 / 1e6));
+                if r.clicked() {
+                    open = Some((f.path.clone(), false));
+                }
+            });
         }
     });
-    if let Some(path) = open {
+    if let Some((path, add)) = open {
         app.server.busy = true;
         app.server.status = format!("Đang tải {path}…");
-        app.io.download(&app.server.settings, &path);
+        app.io.download(&app.server.settings, &path, add);
+        if add {
+            app.left_tab = LeftTab::Directory;
+        }
     }
 }
 
@@ -559,6 +608,11 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
             ui.add(egui::Label::new(v).wrap());
             ui.end_row();
         };
+        if app.dir.files.len() > 1 {
+            if let Some(f) = app.dir.file_of(sel) {
+                row("File", f.name.clone());
+            }
+        }
         row("Tên", el.name.clone().unwrap_or_else(|| "—".into()));
         row("Loại IFC", el.ifc_type.clone());
         row("GlobalId", el.global_id.clone());

@@ -8,6 +8,7 @@ use egui::{Pos2, Rect, Sense, Vec2};
 use glam::{Vec2 as GVec2, Vec3};
 
 use crate::camera::OrbitCamera;
+use crate::directory::{DirAction, Directory, Folder, ModelFile};
 use crate::export::{ExportChoice, ExportDialog, Scope};
 use crate::gizmo::{self, Handle};
 use crate::gpu::{Globals, GpuScene};
@@ -21,6 +22,7 @@ use crate::views::{self, SavedView, StripState, ViewAction, ViewStore};
 const SETTINGS_KEY: &str = "ifc-viewer/server";
 const VIEWS_KEY: &str = "ifc-viewer/views";
 const EXPORT_KEY: &str = "ifc-viewer/export";
+const FOLDERS_KEY: &str = "ifc-viewer/folders";
 const HIGHLIGHT: [f32; 4] = [1.0, 0.55, 0.1, 1.0];
 const BACKGROUND: [f64; 4] = [0.93, 0.94, 0.96, 1.0];
 
@@ -29,6 +31,16 @@ pub enum LeftTab {
     Tree,
     Filters,
     Server,
+    Directory,
+    Views,
+}
+
+/// File chờ nạp. `add`: thêm vào cảnh đang xem (false: mở mới, thay cảnh cũ).
+pub(crate) struct PendingLoad {
+    pub name: String,
+    pub bytes: Arc<Vec<u8>>,
+    pub remote: Option<String>,
+    pub add: bool,
 }
 
 /// Trạng thái kết nối NAS.
@@ -61,8 +73,14 @@ pub struct ViewerApp {
     pub(crate) messages: Vec<(String, bool)>,
     /// Phần tử cần mở rộng/cuộn tới trong cây (khi chọn từ viewport).
     pub(crate) reveal: Option<ifc_core::ElementIndex>,
-    /// File đang mở: (tên, nội dung, đường dẫn trên NAS nếu có) – để upload lên NAS.
-    pub(crate) current_file: Option<(String, Arc<Vec<u8>>, Option<String>)>,
+    /// Các file đang xem cùng lúc (tab Directory).
+    pub(crate) dir: Directory,
+    /// File chờ nạp (nạp lần lượt từng file).
+    pub(crate) load_queue: std::collections::VecDeque<PendingLoad>,
+    /// File đang nạp.
+    loading_meta: Option<PendingLoad>,
+    /// Thao tác từ tab Directory, thực hiện ở đầu khung hình sau (cần GPU).
+    pub(crate) dir_actions: Vec<DirAction>,
     pending_fit: bool,
     last_viewport: Rect,
     /// Hộp thoại xuất Excel.
@@ -122,7 +140,8 @@ impl ViewerApp {
         let views: ViewStore = cc
             .storage
             .and_then(|s| eframe::get_value(s, VIEWS_KEY))
-            .unwrap_or(ViewStore { strip_open: true, ..Default::default() });
+            .unwrap_or_default();
+        let folders: Vec<Folder> = cc.storage.and_then(|s| eframe::get_value(s, FOLDERS_KEY)).unwrap_or_default();
         let export_choice: ExportChoice = cc.storage.and_then(|s| eframe::get_value(s, EXPORT_KEY)).unwrap_or_default();
 
         egui_extras_style(&cc.egui_ctx);
@@ -143,7 +162,10 @@ impl ViewerApp {
             show_right: true,
             messages: Vec::new(),
             reveal: None,
-            current_file: None,
+            dir: Directory::with_folders(folders),
+            load_queue: Default::default(),
+            loading_meta: None,
+            dir_actions: Vec::new(),
             pending_fit: false,
             last_viewport: Rect::NOTHING,
             export: ExportDialog::new(export_choice),
@@ -168,7 +190,7 @@ impl ViewerApp {
             app.connect_server();
             if let Some(file) = query_param("file") {
                 app.server.busy = true;
-                app.io.download(&app.server.settings, &file);
+                app.io.download(&app.server.settings, &file, false);
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -179,7 +201,7 @@ impl ViewerApp {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or(path);
-                    app.open_bytes(name, bytes, None, &cc.egui_ctx);
+                    app.open_bytes(name, bytes, None, false, &cc.egui_ctx);
                 }
                 Err(e) => app.notify(format!("Không đọc được {path}: {e}"), true),
             }
@@ -211,18 +233,32 @@ impl ViewerApp {
         self.io.fetch_list(&self.server.settings);
     }
 
-    pub(crate) fn open_bytes(&mut self, name: String, bytes: Vec<u8>, remote: Option<String>, ctx: &egui::Context) {
-        let bytes = Arc::new(bytes);
-        self.current_file = Some((name.clone(), bytes.clone(), remote));
-        self.loading = Some(loader::spawn(name, bytes, ctx.clone()));
+    /// Đưa file vào hàng đợi nạp. `add`: thêm vào cảnh đang xem; ngược lại mở mới.
+    pub(crate) fn open_bytes(&mut self, name: String, bytes: Vec<u8>, remote: Option<String>, add: bool, ctx: &egui::Context) {
+        if !add {
+            self.load_queue.clear();
+        }
+        self.load_queue.push_back(PendingLoad { name, bytes: Arc::new(bytes), remote, add });
+        self.pump_queue(ctx);
+    }
+
+    /// Bắt đầu nạp file kế tiếp nếu đang rảnh.
+    fn pump_queue(&mut self, ctx: &egui::Context) {
+        if self.loading.is_some() {
+            return;
+        }
+        if let Some(next) = self.load_queue.pop_front() {
+            self.loading = Some(loader::spawn(next.name.clone(), next.bytes.clone(), ctx.clone()));
+            self.loading_meta = Some(next);
+        }
     }
 
     fn handle_io(&mut self, ctx: &egui::Context) {
         while let Ok(ev) = self.io_rx.try_recv() {
             match ev {
-                IoEvent::FileOpened { name, bytes, remote } => {
+                IoEvent::FileOpened { name, bytes, remote, add } => {
                     self.server.busy = false;
-                    self.open_bytes(name, bytes, remote, ctx);
+                    self.open_bytes(name, bytes, remote, add, ctx);
                 }
                 IoEvent::UploadPicked { name, bytes } => {
                     let path = join_remote(&self.server.upload_dir, &name);
@@ -250,10 +286,9 @@ impl ViewerApp {
                     match r {
                         Ok(u) => {
                             self.notify(format!("Đã tải lên NAS: {}", u.file.path), false);
-                            if let Some(cur) = &mut self.current_file {
-                                if cur.0 == u.file.name && cur.2.is_none() {
-                                    cur.2 = Some(u.file.path.clone());
-                                }
+                            if let Some(f) = self.dir.files.iter_mut().find(|f| f.name == u.file.name && f.remote.is_none()) {
+                                f.remote = Some(u.file.path.clone());
+                                f.bytes = None;
                             }
                             self.io.fetch_list(&self.server.settings);
                         }
@@ -274,41 +309,122 @@ impl ViewerApp {
         self.io.upload(&self.server.settings, &path, bytes, self.server.overwrite);
     }
 
-    fn handle_loading(&mut self, frame: &eframe::Frame) {
+    fn handle_loading(&mut self, frame: &eframe::Frame, ctx: &egui::Context) {
         let Some(job) = &mut self.loading else { return };
         let Some(result) = job.poll() else { return };
         self.loading = None;
+        let meta = self.loading_meta.take();
         match result {
             Ok(l) => {
                 let tris = l.geometry.triangle_count();
                 let fails = l.geometry.failures.len();
-                if let (Some(gpu), Some(rs)) = (&mut self.gpu, frame.wgpu_render_state()) {
-                    gpu.upload(rs, &l.geometry, l.model.elements.len());
-                    // Ảnh thu nhỏ của file trước không còn đúng.
-                    for list in self.views.by_file.values_mut() {
-                        for v in list {
-                            if let Some(id) = v.thumb.take() {
-                                GpuScene::free_thumbnail(rs, id);
-                            }
-                            v.thumb_failed = false;
+                let add = meta.as_ref().is_some_and(|m| m.add) && self.scene.is_some();
+                if !add {
+                    // Mở mới: bỏ cảnh và danh sách file cũ (giữ thư mục).
+                    self.dir.files.clear();
+                    self.scene = None;
+                    self.camera = OrbitCamera::default();
+                    self.section = SectionMode::Off;
+                }
+                let first = self.scene.is_none();
+                let scene = self.scene.get_or_insert_with(|| Scene::empty(String::new()));
+                let part = scene.append(l.model, l.geometry);
+                let remote = meta.as_ref().and_then(|m| m.remote.clone());
+                let id = self.dir.new_id();
+                self.dir.files.push(ModelFile {
+                    id,
+                    name: l.name.clone(),
+                    size: l.bytes.len(),
+                    bytes: if remote.is_none() { Some(l.bytes.clone()) } else { None },
+                    remote,
+                    part,
+                    visible: true,
+                    folder: None,
+                    triangles: tris,
+                });
+                self.after_files_changed(frame);
+                if first {
+                    for p in &mut self.plugins {
+                        if let Some(scene) = &self.scene {
+                            p.on_model_loaded(scene);
                         }
                     }
+                    self.pending_fit = true;
                 }
-                let scene = Scene::new(l.name.clone(), l.model, l.geometry);
-                for p in &mut self.plugins {
-                    p.on_model_loaded(&scene);
-                }
-                self.camera = OrbitCamera::default();
-                self.section = SectionMode::Off;
-                self.scene = Some(scene);
-                self.pending_fit = true;
-                let mut msg = format!("Đã mở {} trong {:.1} s: {} tam giác", l.name, l.seconds, tris);
+                let verb = if add { "Đã thêm" } else { "Đã mở" };
+                let mut msg = format!("{verb} {} trong {:.1} s: {} tam giác", l.name, l.seconds, tris);
                 if fails > 0 {
                     msg.push_str(&format!(", {fails} phần tử không dựng được hình"));
                 }
                 self.notify(msg, false);
             }
-            Err(e) => self.notify(format!("Không mở được file: {e}"), true),
+            Err(e) => {
+                let name = meta.map(|m| m.name).unwrap_or_default();
+                self.notify(format!("Không mở được {name}: {e}"), true);
+            }
+        }
+        self.pump_queue(ctx);
+    }
+
+    /// Sau khi thêm/gỡ/bật/tắt file: cập nhật tên cảnh, phần bị ẩn, đẩy lại geometry lên GPU.
+    fn after_files_changed(&mut self, frame: &eframe::Frame) {
+        let Some(scene) = &mut self.scene else { return };
+        scene.name = self.dir.title();
+        scene.hidden_ranges = self.dir.hidden_ranges();
+        scene.touch();
+        if let (Some(gpu), Some(rs)) = (&mut self.gpu, frame.wgpu_render_state()) {
+            gpu.upload(rs, &scene.geometry, scene.model.elements.len());
+            // Ảnh thu nhỏ cũ không còn đúng với tập file mới.
+            for list in self.views.by_file.values_mut() {
+                for v in list {
+                    if let Some(id) = v.thumb.take() {
+                        GpuScene::free_thumbnail(rs, id);
+                    }
+                    v.thumb_failed = false;
+                }
+            }
+        }
+    }
+
+    /// Thực hiện các thao tác từ tab Directory.
+    fn handle_dir_actions(&mut self, frame: &eframe::Frame) {
+        for action in std::mem::take(&mut self.dir_actions) {
+            match action {
+                DirAction::VisibilityChanged | DirAction::Solo(_) => {
+                    if let Some(scene) = &mut self.scene {
+                        scene.hidden_ranges = self.dir.hidden_ranges();
+                        scene.touch();
+                    }
+                }
+                DirAction::AddFiles => self.io.pick_ifc(crate::io::Pick::Add),
+                DirAction::Fit(id) => {
+                    let (Some(scene), Some(f)) = (&self.scene, self.dir.file(id)) else { continue };
+                    let mut b = ifc_core::Aabb::EMPTY;
+                    for e in f.part.elements.clone() {
+                        let eb = &scene.geometry.element_bounds[e as usize];
+                        if eb.is_valid() {
+                            b.union(eb);
+                        }
+                    }
+                    if b.is_valid() {
+                        let aspect = self.last_viewport.aspect_ratio();
+                        self.camera.fit(&b, if aspect.is_finite() { aspect } else { 1.5 });
+                    }
+                }
+                DirAction::Remove(id) => {
+                    let Some(part) = self.dir.take(id) else { continue };
+                    if self.dir.files.is_empty() {
+                        self.scene = None;
+                        self.section = SectionMode::Off;
+                        if let (Some(gpu), Some(rs)) = (&mut self.gpu, frame.wgpu_render_state()) {
+                            gpu.upload(rs, &ifc_core::ModelGeometry::default(), 0);
+                        }
+                    } else if let Some(scene) = &mut self.scene {
+                        scene.remove_part(&part);
+                        self.after_files_changed(frame);
+                    }
+                }
+            }
         }
     }
 
@@ -335,24 +451,33 @@ impl ViewerApp {
         }
     }
 
+    /// File kéo thả vào cửa sổ: thêm vào cảnh đang xem (xem nhiều file cùng lúc).
     fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        let Some(f) = dropped.into_iter().next() else { return };
-        let name = f.path().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "model.ifc".into());
-        #[cfg(not(target_arch = "wasm32"))]
-        match f.bytes() {
-            Ok(bytes) => self.open_bytes(name, bytes, None, ctx),
-            Err(e) => self.notify(format!("Không đọc được file: {e}"), true),
+        if dropped.is_empty() {
+            return;
         }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let io = self.io.clone();
-            wasm_bindgen_futures::spawn_local(async move {
-                match f.bytes_async().await {
-                    Ok(bytes) => io.emit(IoEvent::FileOpened { name, bytes, remote: None }),
-                    Err(e) => io.emit(IoEvent::Error(format!("Không đọc được file: {e}"))),
-                }
-            });
+        if self.scene.is_some() || !self.load_queue.is_empty() || self.loading.is_some() {
+            self.left_tab = LeftTab::Directory;
+            self.show_left = true;
+        }
+        for f in dropped {
+            let name = f.path().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "model.ifc".into());
+            #[cfg(not(target_arch = "wasm32"))]
+            match f.bytes() {
+                Ok(bytes) => self.open_bytes(name, bytes, None, true, ctx),
+                Err(e) => self.notify(format!("Không đọc được file: {e}"), true),
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                let io = self.io.clone();
+                wasm_bindgen_futures::spawn_local(async move {
+                    match f.bytes_async().await {
+                        Ok(bytes) => io.emit(IoEvent::FileOpened { name, bytes, remote: None, add: true }),
+                        Err(e) => io.emit(IoEvent::Error(format!("Không đọc được file: {e}"))),
+                    }
+                });
+            }
         }
     }
 
@@ -400,7 +525,7 @@ impl ViewerApp {
 
     /// Khoá file đang mở (để tra view đã lưu).
     fn file_key(&self) -> Option<String> {
-        self.current_file.as_ref().map(|(name, bytes, _)| views::file_key(name, bytes.len()))
+        self.dir.key()
     }
 
     /// Viewport 3D: vẽ mô hình và xử lý chuột/cảm ứng.
@@ -601,29 +726,30 @@ impl ViewerApp {
             painter.galley(r.min + Vec2::new(10.0, 5.0), galley, egui::Color32::WHITE);
         }
 
-        // ---- Dải view đã lưu ----
-        let mut strip_h = 0.0;
-        if self.scene.is_some() {
+        // View lưu từ lần trước chưa có ảnh thu nhỏ: vẽ dần khi tab "View đã lưu" đang mở,
+        // mỗi khung hình một ảnh.
+        if self.show_left && self.left_tab == LeftTab::Views && self.view_action.is_none() {
             if let Some(key) = self.file_key() {
-                let open = self.views.strip_open;
-                if open {
-                    strip_h = views::STRIP_HEIGHT;
-                }
-                let list = self.views.by_file.entry(key).or_default();
-                if let Some(a) = views::strip_ui(ui, rect, open, list, &mut self.strip) {
-                    self.view_action = Some(a);
+                if let Some(i) = self.views.by_file.get(&key).and_then(|l| l.iter().position(|v| v.thumb.is_none() && !v.thumb_failed)) {
+                    self.view_action = Some(ViewAction::Thumb(i));
                     ui.ctx().request_repaint();
-                }
-                // View lưu từ lần trước chưa có ảnh thu nhỏ: vẽ dần, mỗi khung hình một ảnh.
-                if open && self.view_action.is_none() {
-                    if let Some(i) = list.iter().position(|v| v.thumb.is_none() && !v.thumb_failed) {
-                        self.view_action = Some(ViewAction::Thumb(i));
-                        ui.ctx().request_repaint();
-                    }
                 }
             }
         }
-        draw_axes(&painter, rect.with_max_y(rect.bottom() - strip_h), &self.camera, aspect);
+        draw_axes(&painter, rect, &self.camera, aspect);
+    }
+
+    /// Nội dung tab "View đã lưu" ở bảng trái.
+    pub(crate) fn views_tab(&mut self, ui: &mut egui::Ui) {
+        let Some(key) = self.file_key().filter(|_| self.scene.is_some()) else {
+            ui.weak("Mở mô hình để lưu view.");
+            return;
+        };
+        let list = self.views.by_file.entry(key).or_default();
+        if let Some(a) = views::panel_ui(ui, list, &mut self.strip) {
+            self.view_action = Some(a);
+            ui.ctx().request_repaint();
+        }
     }
 
     /// Thực hiện thao tác trên dải view.
@@ -631,7 +757,6 @@ impl ViewerApp {
         let Some(key) = self.file_key() else { return };
         let rs = frame.wgpu_render_state();
         match action {
-            ViewAction::Toggle => self.views.strip_open = !self.views.strip_open,
             ViewAction::Save => {
                 let Some(scene) = &self.scene else { return };
                 let list = self.views.by_file.entry(key.clone()).or_default();
@@ -779,7 +904,8 @@ impl ViewerApp {
                 return;
             }
             Cmd::SaveView => {
-                self.views.strip_open = true;
+                self.left_tab = LeftTab::Views;
+                self.show_left = true;
                 self.view_action = Some(ViewAction::Save);
                 return;
             }
@@ -898,7 +1024,8 @@ impl eframe::App for ViewerApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
         self.handle_io(ctx);
-        self.handle_loading(frame);
+        self.handle_loading(frame, ctx);
+        self.handle_dir_actions(frame);
         self.handle_dropped_files(ctx);
         self.handle_shortcuts(ctx);
 
@@ -913,7 +1040,7 @@ impl eframe::App for ViewerApp {
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewport(ui, frame));
         self.export.show_dialog(ctx, self.scene.as_ref(), &self.io);
 
-        if self.loading.is_some() || self.server.busy {
+        if self.loading.is_some() || self.server.busy || !self.dir_actions.is_empty() {
             ctx.request_repaint();
         }
     }
@@ -922,6 +1049,7 @@ impl eframe::App for ViewerApp {
         eframe::set_value(storage, SETTINGS_KEY, &self.server.settings);
         eframe::set_value(storage, VIEWS_KEY, &self.views);
         eframe::set_value(storage, EXPORT_KEY, &self.export.choice);
+        eframe::set_value(storage, FOLDERS_KEY, &self.dir.folders);
     }
 }
 

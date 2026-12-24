@@ -14,6 +14,7 @@
 //! - [`export`]: hộp thoại xuất Excel.
 
 pub mod camera;
+pub mod directory;
 pub mod export;
 pub mod gizmo;
 pub mod gpu;

@@ -134,3 +134,54 @@ fn table_and_xlsx_export() {
     assert!(bytes.starts_with(b"PK"), "xlsx là file zip");
     assert!(bytes.len() > 1000);
 }
+
+#[test]
+fn merge_three_then_remove_middle() {
+    use ifc_core::merge;
+    let (m1, g1) = sample();
+    let (ne, nv, no, nt, nr) =
+        (m1.elements.len(), g1.vertices.len(), g1.opaque_indices.len(), g1.transparent_indices.len(), g1.ranges.len());
+    let door = find(&m1, "Cửa đi chính");
+
+    let (mut m, mut g) = (IfcModel::default(), ModelGeometry::default());
+    let mut parts = Vec::new();
+    for _ in 0..3 {
+        let (mi, mut gi) = sample();
+        // File thứ hai/ba đặt gốc toạ độ lệch 10 m theo X: đỉnh phải được dời đúng 10 m.
+        if !parts.is_empty() {
+            gi.origin[0] += 10.0 * parts.len() as f64;
+        }
+        parts.push(merge::append(&mut m, &mut g, mi, gi));
+    }
+    assert_eq!(m.elements.len(), ne * 3);
+    assert_eq!(g.vertices.len(), nv * 3);
+    assert_eq!(m.roots.len(), 3);
+    assert_eq!(m.storeys.len(), 6);
+    let door3 = door + parts[2].elements.start;
+    assert_eq!(m.element(door3).name.as_deref(), Some("Cửa đi chính"));
+    assert_eq!(triangles(&g, door3), triangles(&g1, door));
+    let dx = g.element_bounds[door3 as usize].min[0] - g1.element_bounds[door as usize].min[0];
+    assert!((dx - 20.0).abs() < 1e-3, "lệch {dx}");
+    // Mỗi đoạn tam giác trỏ đúng phần tử của nó.
+    for r in &g.ranges {
+        let idx = if r.transparent { &g.transparent_indices } else { &g.opaque_indices };
+        assert_eq!(g.vertices[idx[r.start as usize] as usize].element, r.element);
+    }
+
+    // Gỡ file giữa: còn lại như hai file.
+    merge::remove(&mut m, &mut g, &parts[1]);
+    let last = parts[2].after_removal(&parts[1]);
+    assert_eq!(last.elements.start as usize, ne);
+    assert_eq!((m.elements.len(), g.vertices.len()), (ne * 2, nv * 2));
+    assert_eq!((g.opaque_indices.len(), g.transparent_indices.len(), g.ranges.len()), (no * 2, nt * 2, nr * 2));
+    let door3 = door + last.elements.start;
+    assert_eq!(m.element(door3).name.as_deref(), Some("Cửa đi chính"));
+    assert_eq!(triangles(&g, door3), triangles(&g1, door));
+    let parent = m.element(door3).parent.unwrap();
+    assert!(last.contains(parent) && m.element(parent).children.contains(&door3));
+    for r in &g.ranges {
+        let idx = if r.transparent { &g.transparent_indices } else { &g.opaque_indices };
+        assert_eq!(g.vertices[idx[r.start as usize] as usize].element, r.element);
+    }
+    assert!(g.opaque_indices.iter().all(|&i| (i as usize) < g.vertices.len()));
+}

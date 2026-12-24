@@ -16,6 +16,7 @@
 //! ```
 
 pub mod geometry;
+pub mod merge;
 pub mod model;
 pub mod parse;
 pub mod style;

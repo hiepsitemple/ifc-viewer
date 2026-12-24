@@ -1,9 +1,10 @@
-//! View đã lưu: góc camera + mặt cắt + trạng thái ẩn/hiện, hiển thị thành dải ảnh thu nhỏ
-//! ở đáy khung 3D. Lưu theo từng file (tên + kích thước), giữ qua các lần mở.
+//! View đã lưu: góc camera + mặt cắt + trạng thái ẩn/hiện, hiển thị thành lưới ảnh thu nhỏ
+//! trong tab "View đã lưu" ở bảng trái. Lưu theo tập file đang mở (tên + kích thước),
+//! giữ qua các lần mở.
 
 use std::collections::HashMap;
 
-use egui::{Color32, Rect, RichText, Vec2};
+use egui::{RichText, Vec2};
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -13,8 +14,6 @@ use crate::section::SectionMode;
 
 /// Kích thước ảnh thu nhỏ (điểm, tỉ lệ 16:9).
 pub const THUMB: Vec2 = Vec2::new(144.0, 81.0);
-/// Chiều cao dải view khi mở.
-pub const STRIP_HEIGHT: f32 = THUMB.y + 58.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CameraState {
@@ -92,7 +91,6 @@ impl SavedView {
 #[derive(Default, Serialize, Deserialize)]
 pub struct ViewStore {
     pub by_file: HashMap<String, Vec<SavedView>>,
-    pub strip_open: bool,
 }
 
 /// Khoá nhận diện file: tên + kích thước (đủ phân biệt các phiên bản khác nhau của một file).
@@ -107,7 +105,6 @@ pub enum ViewAction {
     Update(usize),
     Delete(usize),
     Rename(usize, String),
-    Toggle,
     /// Vẽ ảnh thu nhỏ còn thiếu của view `i`.
     Thumb(usize),
 }
@@ -119,98 +116,75 @@ pub struct StripState {
 }
 
 /// Vẽ dải view trong vùng `rect` (đáy khung 3D). Trả về thao tác nếu có.
-pub fn strip_ui(
-    ui: &mut egui::Ui,
-    viewport: Rect,
-    open: bool,
-    views: &[SavedView],
-    state: &mut StripState,
-) -> Option<ViewAction> {
+pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState) -> Option<ViewAction> {
     let mut action = None;
-    if !open {
-        // Nút nhỏ ở góc phải dưới để mở lại dải.
-        let r = Rect::from_min_size(viewport.right_bottom() - Vec2::new(178.0, 34.0), Vec2::new(170.0, 26.0));
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(egui::Align::Center)));
-        let label = format!("📷 View đã lưu ({}) ⏶", views.len());
-        if child.button(label).on_hover_text("Mở dải view đã lưu").clicked() {
-            action = Some(ViewAction::Toggle);
-        }
+    if ui
+        .button("📷 Lưu view hiện tại")
+        .on_hover_text("Lưu góc nhìn, mặt cắt và trạng thái ẩn/hiện hiện tại")
+        .clicked()
+    {
+        action = Some(ViewAction::Save);
+    }
+    ui.weak("Bấm ảnh để mở lại · chuột phải để đổi tên / cập nhật / xoá");
+    ui.separator();
+    if views.is_empty() {
+        ui.weak("Chưa có view nào.");
         return action;
     }
-
-    let r = Rect::from_min_max(egui::pos2(viewport.left(), viewport.bottom() - STRIP_HEIGHT), viewport.right_bottom());
-    // Nền dải nhận chuột, để bấm/kéo trên dải không xoay mô hình phía sau.
-    let bg = ui.make_persistent_id("saved-views-bg");
-    ui.interact(r, bg, egui::Sense::click_and_drag());
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
-    egui::Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(250, 251, 253, 235))
-        .stroke(egui::Stroke::new(1.0, Color32::from_gray(205)))
-        .inner_margin(egui::Margin::symmetric(8, 4))
-        .show(&mut child, |ui| {
-            ui.set_min_size(r.size() - Vec2::new(16.0, 8.0));
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("📷 View đã lưu").strong());
-                ui.weak("Bấm để mở lại · chuột phải để đổi tên / cập nhật / xoá");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("⏷ Thu gọn").clicked() {
-                        action = Some(ViewAction::Toggle);
+    // Ảnh co theo bề rộng bảng: 1 hoặc 2 cột.
+    let avail = ui.available_width();
+    let cols = if avail >= 2.0 * 150.0 + 8.0 { 2 } else { 1 };
+    let w = ((avail - 8.0 * (cols as f32 - 1.0)) / cols as f32).clamp(110.0, 260.0);
+    let size = Vec2::new(w, w * THUMB.y / THUMB.x);
+    egui::ScrollArea::vertical().auto_shrink([false; 2]).id_salt("saved-views").show(ui, |ui| {
+        egui::Grid::new("saved-views-grid").spacing([8.0, 8.0]).show(ui, |ui| {
+            for (i, v) in views.iter().enumerate() {
+                ui.vertical(|ui| {
+                    ui.set_width(size.x);
+                    let resp = match v.thumb {
+                        Some(id) => ui.add(egui::Button::image(egui::Image::new((id, size)).corner_radius(3.0))),
+                        None => ui.add(egui::Button::new(&v.name).min_size(size)),
+                    };
+                    let resp = resp.on_hover_text(format!("Mở lại \"{}\"", v.name));
+                    if resp.clicked() {
+                        action = Some(ViewAction::Restore(i));
                     }
-                });
-            });
-            egui::ScrollArea::horizontal().id_salt("saved-views").show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        let b = egui::Button::new(RichText::new("➕\nLưu view\nhiện tại").size(13.0)).min_size(THUMB);
-                        if ui.add(b).on_hover_text("Lưu góc nhìn, mặt cắt và trạng thái ẩn/hiện hiện tại").clicked() {
-                            action = Some(ViewAction::Save);
+                    resp.context_menu(|ui| {
+                        if ui.button("✏ Đổi tên").clicked() {
+                            state.renaming = Some((i, v.name.clone()));
+                            ui.close();
+                        }
+                        if ui.button("🔄 Cập nhật theo view hiện tại").clicked() {
+                            action = Some(ViewAction::Update(i));
+                            ui.close();
+                        }
+                        if ui.button("🗑 Xoá").clicked() {
+                            action = Some(ViewAction::Delete(i));
+                            ui.close();
                         }
                     });
-                    for (i, v) in views.iter().enumerate() {
-                        ui.vertical(|ui| {
-                            ui.set_width(THUMB.x);
-                            let resp = match v.thumb {
-                                Some(id) => ui.add(egui::Button::image(egui::Image::new((id, THUMB)).corner_radius(3.0))),
-                                None => ui.add(egui::Button::new(&v.name).min_size(THUMB)),
-                            };
-                            let resp = resp.on_hover_text(format!("Mở lại \"{}\"", v.name));
-                            if resp.clicked() {
-                                action = Some(ViewAction::Restore(i));
+                    match &mut state.renaming {
+                        Some((ri, text)) if *ri == i => {
+                            let r = ui.add(egui::TextEdit::singleline(text).desired_width(size.x));
+                            r.request_focus();
+                            if r.lost_focus() {
+                                let name = text.trim().to_owned();
+                                if !name.is_empty() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                    action = Some(ViewAction::Rename(i, name));
+                                }
+                                state.renaming = None;
                             }
-                            resp.context_menu(|ui| {
-                                if ui.button("✏ Đổi tên").clicked() {
-                                    state.renaming = Some((i, v.name.clone()));
-                                    ui.close();
-                                }
-                                if ui.button("🔄 Cập nhật theo view hiện tại").clicked() {
-                                    action = Some(ViewAction::Update(i));
-                                    ui.close();
-                                }
-                                if ui.button("🗑 Xoá").clicked() {
-                                    action = Some(ViewAction::Delete(i));
-                                    ui.close();
-                                }
-                            });
-                            match &mut state.renaming {
-                                Some((ri, text)) if *ri == i => {
-                                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(THUMB.x));
-                                    r.request_focus();
-                                    if r.lost_focus() {
-                                        let name = text.trim().to_owned();
-                                        if !name.is_empty() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
-                                            action = Some(ViewAction::Rename(i, name));
-                                        }
-                                        state.renaming = None;
-                                    }
-                                }
-                                _ => {
-                                    ui.add(egui::Label::new(RichText::new(&v.name).small()).truncate());
-                                }
-                            }
-                        });
+                        }
+                        _ => {
+                            ui.add(egui::Label::new(RichText::new(&v.name)).truncate());
+                        }
                     }
                 });
-            });
+                if (i + 1) % cols == 0 {
+                    ui.end_row();
+                }
+            }
         });
+    });
     action
 }
