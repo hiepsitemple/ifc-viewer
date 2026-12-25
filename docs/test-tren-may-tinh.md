@@ -71,7 +71,11 @@ docker compose up -d
 
 Mở lại viewer: tab NAS báo lỗi 401 cho tới khi nhập `abc123` vào ô **Token** và bấm **Kết nối / làm mới**. Link chia sẻ kèm token: `http://localhost:8080/?file=nha-mau-2-tang.ifc&token=abc123`.
 
-## 6. Xem log, dừng, gỡ
+## 6. Thử tài khoản và dự án
+
+Sửa `docker-compose.yml`, đặt `IFC_ADMIN_USER: "admin"` và `IFC_ADMIN_PASSWORD:` một mật khẩu ≥ 8 ký tự do bạn tự chọn, rồi chạy lại `docker compose up -d`. Mở viewer, đăng nhập bằng tài khoản đó, bấm **⚙ Quản trị** trong tab **Dự án** để tạo thêm tài khoản và nhóm. Chi tiết: [tai-khoan.md](tai-khoan.md).
+
+## 7. Xem log, dừng, gỡ
 
 ```powershell
 docker compose logs -f      # xem log (Ctrl+C để thoát)

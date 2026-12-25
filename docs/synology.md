@@ -18,6 +18,7 @@ Image Docker được GitHub Actions build sẵn và đăng ở `ghcr.io/hiepsit
 4. Sửa nếu cần:
    - `user:` theo UID:GID ở bước 1.3
    - `IFC_AUTH_TOKEN:` đặt một chuỗi dài, ngẫu nhiên nếu mở ra internet
+   - hoặc dùng tài khoản: đặt `IFC_ADMIN_USER` và `IFC_ADMIN_PASSWORD` (xem [tai-khoan.md](tai-khoan.md))
    - cổng `8080` nếu đã có dịch vụ khác dùng
 5. **Next → Done**. Container chạy, trạng thái chuyển sang *healthy* sau vài giây.
 
@@ -31,7 +32,7 @@ Không nên mở thẳng cổng 8080 ra internet. Dùng Reverse Proxy của DSM:
 2. Nguồn: `HTTPS`, hostname `ifc.ten-mien-cua-ban.com`, cổng `443`
 3. Đích: `HTTP`, `localhost`, cổng `8080`
 4. **Control Panel → Security → Certificate**: gán chứng chỉ Let's Encrypt cho hostname trên
-5. Đặt `IFC_AUTH_TOKEN` trong compose, rồi nhập token đó vào tab **NAS** của viewer
+5. Bật tài khoản (`IFC_ADMIN_USER` / `IFC_ADMIN_PASSWORD`) hoặc đặt `IFC_AUTH_TOKEN` trong compose. Qua HTTPS, cookie đăng nhập tự được đánh dấu `Secure`
 
 > Tải file IFC lớn lên qua Reverse Proxy: DSM mặc định không giới hạn kích thước body, nhưng nếu gặp lỗi 413 thì kiểm tra lại cấu hình proxy.
 

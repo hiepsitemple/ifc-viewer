@@ -1,0 +1,493 @@
+//! Tài khoản: đăng nhập / đăng xuất, phiên, dự án và phân quyền file, quản trị (admin).
+//!
+//! Chỉ hoạt động khi server có cơ sở dữ liệu (`App::db`), tức là đã đặt `IFC_ADMIN_USER`
+//! hoặc đã có file `app.db` từ trước.
+
+use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use api_types::{
+    ChangePassword, LoginRequest, LoginResponse, Me, NewProject, NewTeam, NewUser, ProjectInfo, ProjectKind, ProjectList, Role,
+    SetMember, TeamList, UpdateUser, UserInfo, UserList, COMMON_PROJECT, SESSION_COOKIE,
+};
+use axum::body::Body;
+use axum::extract::{ConnectInfo, Path as UrlPath, Query, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
+use axum::{Extension, Json};
+
+use crate::api::{self, AppError, AppState, UploadQuery, PROJECTS_DIR};
+use crate::db::{self, CurrentUser, Db};
+
+// ---------------------------------------------------------------------------
+// Chống dò mật khẩu
+// ---------------------------------------------------------------------------
+
+const WINDOW_SECS: i64 = 15 * 60;
+const MAX_FAILS_PER_USER: u32 = 5;
+const MAX_FAILS_PER_IP: u32 = 20;
+
+/// Đếm số lần đăng nhập sai theo tên đăng nhập và theo IP trong cửa sổ 15 phút.
+#[derive(Default)]
+pub struct Limiter {
+    fails: Mutex<HashMap<String, (u32, i64)>>,
+}
+
+impl Limiter {
+    /// Số giây còn phải chờ nếu `key` đang bị chặn.
+    fn blocked(&self, key: &str, max: u32) -> Option<i64> {
+        let map = self.fails.lock().unwrap_or_else(|e| e.into_inner());
+        let (n, start) = *map.get(key)?;
+        let left = start + WINDOW_SECS - db::now();
+        (n >= max && left > 0).then_some(left)
+    }
+
+    fn fail(&self, key: &str) {
+        let now = db::now();
+        let mut map = self.fails.lock().unwrap_or_else(|e| e.into_inner());
+        map.retain(|_, (_, start)| *start + WINDOW_SECS > now);
+        let e = map.entry(key.to_owned()).or_insert((0, now));
+        e.0 += 1;
+    }
+
+    fn reset(&self, key: &str) {
+        self.fails.lock().unwrap_or_else(|e| e.into_inner()).remove(key);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Xác thực mọi /api/*
+// ---------------------------------------------------------------------------
+
+fn db(app: &AppState) -> Result<&Db, AppError> {
+    app.db.as_ref().ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "server chưa bật tài khoản"))
+}
+
+fn cookie_token(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|kv| kv.trim().split_once('='))
+        .find(|(k, _)| *k == SESSION_COOKIE)
+        .map(|(_, v)| v.to_owned())
+}
+
+fn query_token(req: &Request) -> Option<String> {
+    req.uri().query()?.split('&').filter_map(|kv| kv.split_once('=')).find(|(k, _)| *k == "token").map(|(_, v)| v.to_owned())
+}
+
+/// Middleware cho `/api/*`.
+/// - Không có cơ sở dữ liệu: như cũ (token chung `IFC_AUTH_TOKEN` nếu có).
+/// - Có: phải có phiên hợp lệ (header Bearer, cookie hoặc `?token=`), trừ `/api/info` và đăng nhập.
+pub async fn require_auth(State(app): State<AppState>, mut req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    if path == api_types::API_INFO || path == api_types::API_LOGIN {
+        return next.run(req).await;
+    }
+    let Some(db) = app.db.as_ref() else {
+        return legacy_token(&app, req, next).await;
+    };
+    // Thử lần lượt header, cookie, `?token=`: một token cũ còn sót trong header không che mất cookie hợp lệ.
+    let candidates = [api::bearer(req.headers()), cookie_token(req.headers()), query_token(&req)];
+    let mut found = None;
+    for t in candidates.into_iter().flatten() {
+        match db.session_user(&t) {
+            Ok(Some(u)) => {
+                found = Some((u, t));
+                break;
+            }
+            Ok(None) => {}
+            Err(e) => return AppError::from(e).into_response(),
+        }
+    }
+    let Some((user, token)) = found else {
+        return AppError::new(StatusCode::UNAUTHORIZED, "chưa đăng nhập hoặc phiên đã hết hạn").into_response();
+    };
+    req.extensions_mut().insert(CurrentUser { info: user, token });
+    next.run(req).await
+}
+
+async fn legacy_token(app: &AppState, req: Request, next: Next) -> Response {
+    let Some(expected) = app.auth_token.as_deref() else {
+        return next.run(req).await;
+    };
+    let provided = api::bearer(req.headers()).or_else(|| query_token(&req));
+    match provided {
+        Some(t) if api::constant_time_eq(t.as_bytes(), expected.as_bytes()) => next.run(req).await,
+        _ => AppError::new(StatusCode::UNAUTHORIZED, "thiếu hoặc sai token").into_response(),
+    }
+}
+
+/// Chạy việc nặng (Argon2) ngoài luồng async.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, AppError> {
+    tokio::task::spawn_blocking(f).await.map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "lỗi xử lý"))
+}
+
+fn session_cookie(value: &str, max_age: i64, secure: bool) -> HeaderValue {
+    let s = format!(
+        "{SESSION_COOKIE}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{}",
+        if secure { "; Secure" } else { "" }
+    );
+    HeaderValue::from_str(&s).unwrap_or_else(|_| HeaderValue::from_static(""))
+}
+
+/// Đi qua HTTPS (Reverse Proxy của DSM đặt `X-Forwarded-Proto: https`).
+fn is_https(headers: &HeaderMap) -> bool {
+    headers.get("x-forwarded-proto").and_then(|v| v.to_str().ok()).is_some_and(|v| v.eq_ignore_ascii_case("https"))
+}
+
+fn me(db: &Db, user: UserInfo) -> Result<Me, AppError> {
+    let teams = db.teams_of(user.id)?;
+    Ok(Me { user, teams })
+}
+
+// ---------------------------------------------------------------------------
+// Đăng nhập
+// ---------------------------------------------------------------------------
+
+pub async fn login(State(app): State<AppState>, req: Request) -> Result<Response, AppError> {
+    let db_ok = db(&app)?;
+    let _ = db_ok;
+    let ip: Option<IpAddr> = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+    let https = is_https(req.headers());
+    let bytes = axum::body::to_bytes(req.into_body(), 16 * 1024)
+        .await
+        .map_err(|_| AppError::new(StatusCode::BAD_REQUEST, "yêu cầu quá lớn"))?;
+    let body: LoginRequest = serde_json::from_slice(&bytes).map_err(|_| AppError::new(StatusCode::BAD_REQUEST, "dữ liệu không hợp lệ"))?;
+    let username = body.username.trim().to_owned();
+    let user_key = format!("u:{}", username.to_lowercase());
+    let ip_key = ip.map(|i| format!("ip:{i}"));
+
+    let wait = app
+        .limiter
+        .blocked(&user_key, MAX_FAILS_PER_USER)
+        .or_else(|| ip_key.as_deref().and_then(|k| app.limiter.blocked(k, MAX_FAILS_PER_IP)));
+    if let Some(secs) = wait {
+        return Err(AppError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!("đăng nhập sai quá nhiều lần, thử lại sau {} phút", (secs + 59) / 60),
+        ));
+    }
+
+    let found = db(&app)?.user_for_login(&username)?;
+    let password = body.password;
+    let ok = blocking(move || match &found {
+        Some((user, hash)) => db::verify_password(&password, hash).then(|| user.clone()),
+        None => {
+            // Vẫn tốn thời gian như khi có tài khoản, để không lộ tên đăng nhập nào tồn tại.
+            let _ = db::verify_password(&password, DUMMY_HASH);
+            None
+        }
+    })
+    .await?;
+
+    let Some(user) = ok else {
+        app.limiter.fail(&user_key);
+        if let Some(k) = &ip_key {
+            app.limiter.fail(k);
+        }
+        tracing::warn!(user = %username, ip = ?ip, "đăng nhập sai");
+        return Err(AppError::new(StatusCode::UNAUTHORIZED, "sai tên đăng nhập hoặc mật khẩu"));
+    };
+    if user.disabled {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "tài khoản đã bị khoá"));
+    }
+    app.limiter.reset(&user_key);
+    let db = db(&app)?;
+    let token = db.create_session(user.id)?;
+    tracing::info!(user = %user.username, "đăng nhập");
+    let body = LoginResponse { token: token.clone(), me: me(db, user)? };
+    let mut res = Json(body).into_response();
+    res.headers_mut().insert(header::SET_COOKIE, session_cookie(&token, db::SESSION_SECONDS, https));
+    Ok(res)
+}
+
+/// Mã băm Argon2id của một mật khẩu ngẫu nhiên, dùng để làm chậm như nhau khi sai tên.
+pub const DUMMY_HASH: &str = "$argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$4n7FM7cS9n4H9Qe5i2b0aTq3lJ8m1T9iKQ0p3l7kz2A";
+
+pub async fn logout(State(app): State<AppState>, Extension(u): Extension<CurrentUser>, headers: HeaderMap) -> Result<Response, AppError> {
+    db(&app)?.delete_session(&u.token)?;
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    res.headers_mut().insert(header::SET_COOKIE, session_cookie("", 0, is_https(&headers)));
+    Ok(res)
+}
+
+pub async fn get_me(State(app): State<AppState>, Extension(u): Extension<CurrentUser>) -> Result<Json<Me>, AppError> {
+    Ok(Json(me(db(&app)?, u.info)?))
+}
+
+pub async fn change_password(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    Json(body): Json<ChangePassword>,
+) -> Result<StatusCode, AppError> {
+    let db = db(&app)?;
+    db::check_password(&body.new_password)?;
+    let hash = db.password_hash(u.info.id)?;
+    let (old, new) = (body.old_password, body.new_password);
+    let new_hash = blocking(move || db::verify_password(&old, &hash).then(|| db::hash_password(&new))).await?;
+    let Some(new_hash) = new_hash else {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "mật khẩu cũ không đúng"));
+    };
+    db.set_password(u.info.id, &new_hash?)?;
+    db.delete_other_sessions(u.info.id, Some(&u.token))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------------------
+// Dự án
+// ---------------------------------------------------------------------------
+
+fn projects_root(app: &AppState) -> PathBuf {
+    app.data_dir.join(PROJECTS_DIR)
+}
+
+/// Thư mục file của dự án `id` và quyền của người dùng; lỗi nếu không đủ quyền `need`.
+fn project_dir(app: &AppState, user: &UserInfo, id: i64, need: Role) -> Result<PathBuf, AppError> {
+    let db = db(app)?;
+    let role = db.role_in_id(user, id)?.ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "không tìm thấy dự án"))?;
+    if role < need {
+        return Err(AppError::new(StatusCode::FORBIDDEN, format!("cần quyền \"{}\" trong dự án", need.label())));
+    }
+    if id == COMMON_PROJECT {
+        return Ok(app.data_dir.clone());
+    }
+    Ok(projects_root(app).join(db.project(id)?.folder))
+}
+
+pub async fn list_projects(State(app): State<AppState>, Extension(u): Extension<CurrentUser>) -> Result<Json<ProjectList>, AppError> {
+    Ok(Json(ProjectList { projects: db(&app)?.projects_for(&u.info)? }))
+}
+
+pub async fn create_project(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    Json(body): Json<NewProject>,
+) -> Result<(StatusCode, Json<ProjectInfo>), AppError> {
+    let db = db(&app)?;
+    let (owner_user, owner_team, kind, owner) = match body.team_id {
+        Some(t) => {
+            let team = db.teams(None)?.into_iter().find(|x| x.id == t).ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "không có nhóm này"))?;
+            let allowed = u.info.is_admin || db.team_role(t, u.info.id)? == Some(Role::Manager);
+            if !allowed {
+                return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ Quản lý của nhóm mới tạo được dự án nhóm"));
+            }
+            (None, Some(t), ProjectKind::Team, team.name)
+        }
+        None => (Some(u.info.id), None, ProjectKind::Personal, u.info.display_name.clone()),
+    };
+    let p = db.create_project(&body.name, owner_user, owner_team)?;
+    let dir = projects_root(&app).join(&p.folder);
+    if let Err(e) = tokio::fs::create_dir_all(&dir).await {
+        let _ = db.delete_project(p.id);
+        return Err(e.into());
+    }
+    tracing::info!(user = %u.info.username, project = %p.name, "tạo dự án");
+    Ok((StatusCode::CREATED, Json(ProjectInfo { id: p.id, name: p.name, kind, owner, team_id: owner_team, role: Role::Manager })))
+}
+
+/// Xoá dự án: bỏ khỏi danh sách và chuyển thư mục vào `_projects/_deleted/` (admin lấy lại được qua File Station).
+pub async fn delete_project(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<StatusCode, AppError> {
+    if id == COMMON_PROJECT {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "không xoá được dự án Chung"));
+    }
+    let dir = project_dir(&app, &u.info, id, Role::Manager)?;
+    let db = db(&app)?;
+    let p = db.project(id)?;
+    if tokio::fs::try_exists(&dir).await.unwrap_or(false) {
+        let trash = projects_root(&app).join("_deleted");
+        tokio::fs::create_dir_all(&trash).await?;
+        tokio::fs::rename(&dir, trash.join(format!("{} ({})", p.folder, db::now()))).await?;
+    }
+    db.delete_project(id)?;
+    tracing::info!(user = %u.info.username, project = %p.name, "xoá dự án");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn project_files(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<Json<api_types::FileList>, AppError> {
+    let dir = project_dir(&app, &u.info, id, Role::Viewer)?;
+    api::list_in(dir).await
+}
+
+pub async fn get_project_file(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((id, rel)): UrlPath<(i64, String)>,
+    req: Request,
+) -> Result<Response, AppError> {
+    if id == COMMON_PROJECT {
+        api::check_common_path(&rel)?;
+    }
+    let dir = project_dir(&app, &u.info, id, Role::Viewer)?;
+    api::serve_in(&dir, &rel, req).await
+}
+
+pub async fn put_project_file(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((id, rel)): UrlPath<(i64, String)>,
+    Query(q): Query<UploadQuery>,
+    body: Body,
+) -> Result<Response, AppError> {
+    if id == COMMON_PROJECT {
+        api::check_common_path(&rel)?;
+    }
+    let dir = project_dir(&app, &u.info, id, Role::Editor)?;
+    let r = api::put_in(&app, &dir, rel, q.overwrite(), body).await?;
+    tracing::info!(user = %u.info.username, project = id, "upload");
+    Ok(r.into_response())
+}
+
+pub async fn delete_project_file(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((id, rel)): UrlPath<(i64, String)>,
+) -> Result<StatusCode, AppError> {
+    if id == COMMON_PROJECT {
+        api::check_common_path(&rel)?;
+    }
+    let dir = project_dir(&app, &u.info, id, Role::Editor)?;
+    tracing::info!(user = %u.info.username, project = id, file = %rel, "xoá file");
+    api::delete_in(&dir, &rel).await
+}
+
+/// `/api/files` khi bật tài khoản = dự án "Chung" (bản client cũ vẫn dùng được).
+pub async fn put_common_file(
+    State(app): State<AppState>,
+    UrlPath(rel): UrlPath<String>,
+    Query(q): Query<UploadQuery>,
+    body: Body,
+) -> Result<Response, AppError> {
+    api::check_common_path(&rel)?;
+    Ok(api::put_in(&app, &app.data_dir, rel, q.overwrite(), body).await?.into_response())
+}
+
+// ---------------------------------------------------------------------------
+// Quản trị (admin)
+// ---------------------------------------------------------------------------
+
+fn require_admin(u: &CurrentUser) -> Result<(), AppError> {
+    if u.info.is_admin { Ok(()) } else { Err(AppError::new(StatusCode::FORBIDDEN, "chỉ dành cho admin")) }
+}
+
+pub async fn admin_users(State(app): State<AppState>, Extension(u): Extension<CurrentUser>) -> Result<Json<UserList>, AppError> {
+    require_admin(&u)?;
+    Ok(Json(UserList { users: db(&app)?.users()? }))
+}
+
+pub async fn admin_create_user(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    Json(body): Json<NewUser>,
+) -> Result<(StatusCode, Json<UserInfo>), AppError> {
+    require_admin(&u)?;
+    let db = db(&app)?;
+    db::check_username(body.username.trim())?;
+    db::check_password(&body.password)?;
+    let password = body.password;
+    let hash = blocking(move || db::hash_password(&password)).await??;
+    let user = db.create_user(body.username.trim(), &body.display_name, &hash, body.is_admin)?;
+    tracing::info!(by = %u.info.username, user = %user.username, "tạo tài khoản");
+    Ok((StatusCode::CREATED, Json(user)))
+}
+
+pub async fn admin_update_user(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<UpdateUser>,
+) -> Result<Json<UserInfo>, AppError> {
+    require_admin(&u)?;
+    let db = db(&app)?;
+    if let Some(p) = body.password {
+        db::check_password(&p)?;
+        let hash = blocking(move || db::hash_password(&p)).await??;
+        db.set_password(id, &hash)?;
+        db.delete_other_sessions(id, None)?;
+    }
+    let user = db.update_user(id, body.display_name.as_deref(), body.is_admin, body.disabled)?;
+    Ok(Json(user))
+}
+
+pub async fn admin_teams(State(app): State<AppState>, Extension(u): Extension<CurrentUser>) -> Result<Json<TeamList>, AppError> {
+    require_admin(&u)?;
+    Ok(Json(TeamList { teams: db(&app)?.teams(Some(u.info.id))? }))
+}
+
+pub async fn admin_create_team(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    Json(body): Json<NewTeam>,
+) -> Result<(StatusCode, Json<api_types::TeamInfo>), AppError> {
+    require_admin(&u)?;
+    Ok((StatusCode::CREATED, Json(db(&app)?.create_team(&body.name)?)))
+}
+
+pub async fn admin_delete_team(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<StatusCode, AppError> {
+    require_admin(&u)?;
+    db(&app)?.delete_team(id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn admin_set_member(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((team, user)): UrlPath<(i64, i64)>,
+    Json(body): Json<SetMember>,
+) -> Result<StatusCode, AppError> {
+    require_admin(&u)?;
+    db(&app)?.set_member(team, user, body.role)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn admin_remove_member(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((team, user)): UrlPath<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    require_admin(&u)?;
+    db(&app)?.remove_member(team, user)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Mở cơ sở dữ liệu và tạo admin đầu tiên nếu cần. Trả về None khi không bật tài khoản.
+pub fn open_accounts(cfg: &crate::config::Config) -> anyhow::Result<Option<Db>> {
+    let path = cfg.db_path();
+    if cfg.admin_user.is_none() && !path.exists() {
+        return Ok(None);
+    }
+    let db = Db::open(&path).map_err(|e| {
+        anyhow::anyhow!("không mở được {}: {e} (thư mục dữ liệu phải ghi được, không mount :ro)", path.display())
+    })?;
+    if let Some(name) = cfg.admin_user.as_deref() {
+        if db.user_for_login(name)?.is_none() {
+            let Some(pw) = cfg.admin_password.as_deref() else {
+                anyhow::bail!("đặt IFC_ADMIN_PASSWORD để tạo tài khoản admin \"{name}\" lần đầu");
+            };
+            db::check_password(pw)?;
+            db.create_user(name, "Admin", &db::hash_password(pw)?, true)?;
+            tracing::info!(user = name, "đã tạo tài khoản admin đầu tiên");
+        }
+    }
+    if db.user_count()? == 0 {
+        anyhow::bail!("chưa có tài khoản nào: đặt IFC_ADMIN_USER và IFC_ADMIN_PASSWORD");
+    }
+    Ok(Some(db))
+}

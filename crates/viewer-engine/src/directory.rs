@@ -502,7 +502,7 @@ fn file_row(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, renaming: &mut Op
                 f.size as f64 / 1e6,
                 f.triangles,
                 f.part.as_ref().map(|p| format!(" · {} phần tử", p.elements.end - p.elements.start)).unwrap_or_default(),
-                f.remote.as_ref().map(|r| format!("\nTrên NAS: {r}")).unwrap_or_default(),
+                f.remote.as_ref().map(|r| format!("\nTrên NAS: {}", crate::io::split_remote(r).1)).unwrap_or_default(),
             ));
         r.dnd_set_drag_payload(Item::File(f.id));
         if r.clicked() && loaded {

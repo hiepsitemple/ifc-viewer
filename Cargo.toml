@@ -20,6 +20,10 @@ license = "MIT OR Apache-2.0"
 # Một nơi duy nhất khai báo phiên bản; các crate con dùng `{ workspace = true }`.
 # ---------------------------------------------------------------------------
 [workspace.dependencies]
+# Tài khoản trên server: SQLite đóng gói sẵn (không cần cài thư viện hệ thống), băm mật khẩu Argon2id
+rusqlite      = { version = "0.44", features = ["bundled"] }
+argon2        = { version = "0.6" }
+getrandom     = { version = "0.4" }
 # Nội bộ
 api-types     = { path = "crates/api-types" }
 ifc-core      = { path = "crates/ifc-core", default-features = false }

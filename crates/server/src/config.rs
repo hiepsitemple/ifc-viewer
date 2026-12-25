@@ -3,7 +3,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
     /// Thư mục chứa file `.ifc` (volume NAS). Env: `IFC_DATA_DIR`, mặc định `/data`.
     pub data_dir: PathBuf,
@@ -19,6 +19,10 @@ pub struct Config {
     pub max_upload_bytes: u64,
     /// Số worker thread của tokio. Env: `IFC_WORKERS` (mặc định `2`, hợp NAS 2 nhân).
     pub workers: usize,
+    /// Tài khoản admin tạo lúc chạy lần đầu: bật chế độ tài khoản. Env: `IFC_ADMIN_USER`,
+    /// `IFC_ADMIN_PASSWORD`. Không đặt và chưa có cơ sở dữ liệu = chạy như cũ (không tài khoản).
+    pub admin_user: Option<String>,
+    pub admin_password: Option<String>,
 }
 
 impl Config {
@@ -40,7 +44,16 @@ impl Config {
             upload_enabled: get("IFC_ENABLE_UPLOAD").map(|v| parse_bool(&v)).unwrap_or(true),
             max_upload_bytes: max_mb.saturating_mul(1024 * 1024),
             workers,
+            admin_user: get("IFC_ADMIN_USER"),
+            admin_password: get("IFC_ADMIN_PASSWORD"),
         })
+    }
+}
+
+impl Config {
+    /// File cơ sở dữ liệu tài khoản.
+    pub fn db_path(&self) -> PathBuf {
+        self.data_dir.join(".ifc-viewer").join("app.db")
     }
 }
 

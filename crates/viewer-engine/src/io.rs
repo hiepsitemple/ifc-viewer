@@ -3,7 +3,7 @@
 
 use std::sync::mpsc::Sender;
 
-use api_types::{FileList, ServerInfo, UploadResult};
+use api_types::{FileList, LoginResponse, Me, ProjectInfo, ProjectList, ServerInfo, TeamList, UploadResult, UserInfo, UserList};
 
 /// Mục đích chọn file trên máy.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -26,7 +26,29 @@ pub enum IoEvent {
     ServerInfo(Result<ServerInfo, String>),
     FileList(Result<FileList, String>),
     Uploaded(Result<UploadResult, String>),
+    /// Đăng nhập xong (hoặc lỗi).
+    LoggedIn(Result<LoginResponse, String>),
+    /// Kết quả `GET /api/auth/me`: Err(401) = chưa đăng nhập.
+    Me(Result<Me, String>),
+    Projects(Result<ProjectList, String>),
+    ProjectCreated(Result<ProjectInfo, String>),
+    /// Kết quả một thao tác không trả dữ liệu (đăng xuất, xoá file, đổi mật khẩu…): (mô tả, lỗi).
+    Done { what: Action, result: Result<(), String> },
+    AdminUsers(Result<UserList, String>),
+    AdminTeams(Result<TeamList, String>),
+    AdminUser(Result<UserInfo, String>),
     Error(String),
+}
+
+/// Thao tác không trả dữ liệu, để biết làm gì tiếp khi xong.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Logout,
+    DeleteFile(String),
+    DeleteProject(i64),
+    ChangePassword,
+    /// Thao tác quản trị: tải lại danh sách người dùng / nhóm.
+    Admin(String),
 }
 
 #[derive(Clone)]
@@ -132,12 +154,19 @@ fn web_download(name: &str, bytes: &[u8], mime: &str) -> Result<(), wasm_bindgen
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ServerSettings {
     pub base_url: String,
+    /// Token chung (`IFC_AUTH_TOKEN`) hoặc mã phiên đăng nhập (bản desktop; bản web dùng cookie).
     pub token: String,
+    /// Dự án đang chọn (khi server bật tài khoản).
+    #[serde(default)]
+    pub project: i64,
+    /// Server bật tài khoản (biết sau `GET /api/info`).
+    #[serde(skip)]
+    pub accounts: bool,
 }
 
 impl Default for ServerSettings {
     fn default() -> Self {
-        Self { base_url: default_base_url(), token: String::new() }
+        Self { base_url: default_base_url(), token: String::new(), project: 0, accounts: false }
     }
 }
 
@@ -150,16 +179,71 @@ pub fn default_base_url() -> String {
     "http://localhost:8080".into()
 }
 
+/// Khoá ghi nhớ file trên server: `"<dự án>:<đường dẫn>"` khi bật tài khoản (đường dẫn file không
+/// bao giờ chứa `:`), ngược lại chỉ đường dẫn.
+pub fn remote_key(s: &ServerSettings, path: &str) -> String {
+    if s.accounts { format!("{}:{path}", s.project) } else { path.to_owned() }
+}
+
+/// Tách khoá ghi nhớ thành (dự án, đường dẫn).
+pub fn split_remote(key: &str) -> (Option<i64>, &str) {
+    match key.split_once(':') {
+        Some((p, path)) => match p.parse() {
+            Ok(id) => (Some(id), path),
+            Err(_) => (None, key),
+        },
+        None => (None, key),
+    }
+}
+
 impl ServerSettings {
+    /// Bản sao trỏ tới dự án của khoá `key` (để nạp lại file của dự án khác dự án đang chọn).
+    pub fn for_remote<'a>(&self, key: &'a str) -> (ServerSettings, &'a str) {
+        let (project, path) = split_remote(key);
+        let mut s = self.clone();
+        if let Some(p) = project {
+            s.project = p;
+        }
+        (s, path)
+    }
+
     fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url.trim_end_matches('/'), path)
+    }
+
+    /// Đường dẫn API của file: theo dự án khi bật tài khoản, ngược lại `/api/files`.
+    pub fn files_path(&self) -> String {
+        if self.accounts { format!("{}/{}/files", api_types::API_PROJECTS, self.project) } else { api_types::API_FILES.to_owned() }
+    }
+
+    pub fn file_path(&self, rel: &str) -> String {
+        format!("{}/{}", self.files_path(), api_types::encode_path(rel))
+    }
+
+    fn json<T: serde::Serialize>(&self, method: ehttp::Method, path: &str, body: &T) -> ehttp::Request {
+        let mut req = self.request(match method {
+            ehttp::Method::PUT => "PUT",
+            ehttp::Method::PATCH => "PATCH",
+            _ => "POST",
+        }, path, serde_json::to_vec(body).unwrap_or_default());
+        req.headers.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
+        req.headers.insert("Content-Type", "application/json");
+        req
     }
 
     fn request(&self, method: &str, path: &str, body: Vec<u8>) -> ehttp::Request {
         let mut req = match method {
             "PUT" => ehttp::Request::put(self.url(path), body),
+            "POST" => ehttp::Request::post(self.url(path), body),
+            "PATCH" => ehttp::Request::new(ehttp::Method::PATCH, self.url(path), &[("Accept", "*/*")]).with_body(body),
+            "DELETE" => ehttp::Request::delete(&self.url(path)),
             _ => ehttp::Request::get(self.url(path)),
         };
+        // Gửi kèm cookie phiên đăng nhập (mặc định của ehttp là không gửi).
+        #[cfg(target_arch = "wasm32")]
+        {
+            req.credentials = ehttp::Credentials::SameOrigin;
+        }
         if !self.token.trim().is_empty() {
             req.headers.insert(api_types::AUTH_HEADER, format!("Bearer {}", self.token.trim()));
         }
@@ -186,7 +270,7 @@ impl Io {
 
     pub fn fetch_list(&self, s: &ServerSettings) {
         let io = self.clone();
-        ehttp::fetch(s.request("GET", api_types::API_FILES, Vec::new()), move |r| {
+        ehttp::fetch(s.request("GET", &s.files_path(), Vec::new()), move |r| {
             io.send(IoEvent::FileList(parse_json(r)));
         });
     }
@@ -194,11 +278,11 @@ impl Io {
     /// Tải file từ NAS. `add`: thêm vào cảnh đang xem thay vì mở mới.
     pub fn download(&self, s: &ServerSettings, path: &str, add: bool, folder: Option<u64>) {
         let io = self.clone();
-        let remote = path.to_owned();
-        let url_path = format!("{}/{}", api_types::API_FILES, api_types::encode_path(path));
+        let remote = remote_key(s, path);
+        let url_path = s.file_path(path);
         ehttp::fetch(s.request("GET", &url_path, Vec::new()), move |r| match r {
             Ok(r) if r.ok => {
-                let name = remote.rsplit('/').next().unwrap_or(&remote).to_owned();
+                let name = path_name(&remote);
                 io.send(IoEvent::FileOpened { name, bytes: r.bytes, remote: Some(remote), add, folder });
             }
             Ok(r) => io.send(IoEvent::Error(format!("Tải file lỗi: HTTP {} {}", r.status, r.status_text))),
@@ -208,12 +292,147 @@ impl Io {
 
     pub fn upload(&self, s: &ServerSettings, path: &str, bytes: Vec<u8>, overwrite: bool) {
         let io = self.clone();
-        let mut url_path = format!("{}/{}", api_types::API_FILES, api_types::encode_path(path));
+        let mut url_path = s.file_path(path);
         if overwrite {
             url_path.push_str("?overwrite=true");
         }
         ehttp::fetch(s.request("PUT", &url_path, bytes), move |r| {
             io.send(IoEvent::Uploaded(parse_json(r)));
         });
+    }
+}
+
+fn parse_empty(r: Result<ehttp::Response, String>) -> Result<(), String> {
+    let r = r?;
+    if r.ok {
+        return Ok(());
+    }
+    let msg = serde_json::from_slice::<api_types::ApiError>(&r.bytes).map(|e| e.error).unwrap_or(r.status_text);
+    Err(format!("HTTP {}: {msg}", r.status))
+}
+
+/// Tài khoản và dự án.
+impl Io {
+    pub fn login(&self, s: &ServerSettings, username: &str, password: &str) {
+        let io = self.clone();
+        let body = api_types::LoginRequest { username: username.trim().to_owned(), password: password.to_owned() };
+        ehttp::fetch(s.json(ehttp::Method::POST, api_types::API_LOGIN, &body), move |r| io.send(IoEvent::LoggedIn(parse_json(r))));
+    }
+
+    pub fn logout(&self, s: &ServerSettings) {
+        let io = self.clone();
+        ehttp::fetch(s.request("POST", api_types::API_LOGOUT, Vec::new()), move |r| {
+            io.send(IoEvent::Done { what: Action::Logout, result: parse_empty(r) })
+        });
+    }
+
+    pub fn fetch_me(&self, s: &ServerSettings) {
+        let io = self.clone();
+        ehttp::fetch(s.request("GET", api_types::API_ME, Vec::new()), move |r| io.send(IoEvent::Me(parse_json(r))));
+    }
+
+    pub fn change_password(&self, s: &ServerSettings, old: &str, new: &str) {
+        let io = self.clone();
+        let body = api_types::ChangePassword { old_password: old.to_owned(), new_password: new.to_owned() };
+        ehttp::fetch(s.json(ehttp::Method::POST, api_types::API_PASSWORD, &body), move |r| {
+            io.send(IoEvent::Done { what: Action::ChangePassword, result: parse_empty(r) })
+        });
+    }
+
+    pub fn fetch_projects(&self, s: &ServerSettings) {
+        let io = self.clone();
+        ehttp::fetch(s.request("GET", api_types::API_PROJECTS, Vec::new()), move |r| io.send(IoEvent::Projects(parse_json(r))));
+    }
+
+    pub fn create_project(&self, s: &ServerSettings, name: &str, team_id: Option<i64>) {
+        let io = self.clone();
+        let body = api_types::NewProject { name: name.trim().to_owned(), team_id };
+        ehttp::fetch(s.json(ehttp::Method::POST, api_types::API_PROJECTS, &body), move |r| {
+            io.send(IoEvent::ProjectCreated(parse_json(r)))
+        });
+    }
+
+    pub fn delete_project(&self, s: &ServerSettings, id: i64) {
+        let io = self.clone();
+        ehttp::fetch(s.request("DELETE", &format!("{}/{id}", api_types::API_PROJECTS), Vec::new()), move |r| {
+            io.send(IoEvent::Done { what: Action::DeleteProject(id), result: parse_empty(r) })
+        });
+    }
+
+    pub fn delete_file(&self, s: &ServerSettings, path: &str) {
+        let io = self.clone();
+        let p = path.to_owned();
+        ehttp::fetch(s.request("DELETE", &s.file_path(path), Vec::new()), move |r| {
+            io.send(IoEvent::Done { what: Action::DeleteFile(p), result: parse_empty(r) })
+        });
+    }
+
+    // ---- Quản trị ----
+
+    pub fn admin_users(&self, s: &ServerSettings) {
+        let io = self.clone();
+        ehttp::fetch(s.request("GET", api_types::API_ADMIN_USERS, Vec::new()), move |r| io.send(IoEvent::AdminUsers(parse_json(r))));
+    }
+
+    pub fn admin_teams(&self, s: &ServerSettings) {
+        let io = self.clone();
+        ehttp::fetch(s.request("GET", api_types::API_ADMIN_TEAMS, Vec::new()), move |r| io.send(IoEvent::AdminTeams(parse_json(r))));
+    }
+
+    pub fn admin_create_user(&self, s: &ServerSettings, u: &api_types::NewUser) {
+        let io = self.clone();
+        ehttp::fetch(s.json(ehttp::Method::POST, api_types::API_ADMIN_USERS, u), move |r| io.send(IoEvent::AdminUser(parse_json(r))));
+    }
+
+    pub fn admin_update_user(&self, s: &ServerSettings, id: i64, u: &api_types::UpdateUser) {
+        let io = self.clone();
+        let path = format!("{}/{id}", api_types::API_ADMIN_USERS);
+        ehttp::fetch(s.json(ehttp::Method::PATCH, &path, u), move |r| io.send(IoEvent::AdminUser(parse_json(r))));
+    }
+
+    fn admin_done(&self, req: ehttp::Request, what: &str) {
+        let io = self.clone();
+        let what = what.to_owned();
+        ehttp::fetch(req, move |r| io.send(IoEvent::Done { what: Action::Admin(what), result: parse_empty(r) }));
+    }
+
+    pub fn admin_create_team(&self, s: &ServerSettings, name: &str) {
+        let body = api_types::NewTeam { name: name.trim().to_owned() };
+        self.admin_done(s.json(ehttp::Method::POST, api_types::API_ADMIN_TEAMS, &body), "Đã tạo nhóm");
+    }
+
+    pub fn admin_delete_team(&self, s: &ServerSettings, id: i64) {
+        self.admin_done(s.request("DELETE", &format!("{}/{id}", api_types::API_ADMIN_TEAMS), Vec::new()), "Đã xoá nhóm");
+    }
+
+    pub fn admin_set_member(&self, s: &ServerSettings, team: i64, user: i64, role: api_types::Role) {
+        let path = format!("{}/{team}/members/{user}", api_types::API_ADMIN_TEAMS);
+        self.admin_done(s.json(ehttp::Method::PUT, &path, &api_types::SetMember { role }), "Đã cập nhật thành viên");
+    }
+
+    pub fn admin_remove_member(&self, s: &ServerSettings, team: i64, user: i64) {
+        let path = format!("{}/{team}/members/{user}", api_types::API_ADMIN_TEAMS);
+        self.admin_done(s.request("DELETE", &path, Vec::new()), "Đã bỏ thành viên");
+    }
+}
+
+fn path_name(key: &str) -> String {
+    let (_, path) = split_remote(key);
+    path.rsplit('/').next().unwrap_or(path).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_keys_roundtrip() {
+        let mut s = ServerSettings { base_url: String::new(), token: String::new(), project: 7, accounts: true };
+        assert_eq!(remote_key(&s, "a/b.ifc"), "7:a/b.ifc");
+        assert_eq!(split_remote("7:a/b.ifc"), (Some(7), "a/b.ifc"));
+        assert_eq!(path_name("7:a/b.ifc"), "b.ifc");
+        s.accounts = false;
+        assert_eq!(remote_key(&s, "a/b.ifc"), "a/b.ifc");
+        assert_eq!(split_remote("a/b.ifc"), (None, "a/b.ifc"));
     }
 }

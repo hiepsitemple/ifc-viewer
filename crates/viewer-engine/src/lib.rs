@@ -29,6 +29,7 @@ pub mod scene;
 pub mod section;
 pub mod views;
 
+mod admin;
 mod app;
 mod ui;
 

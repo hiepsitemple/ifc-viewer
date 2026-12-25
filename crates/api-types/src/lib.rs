@@ -25,6 +25,9 @@ pub struct ServerInfo {
     pub auth_required: bool,
     /// Dung lượng upload tối đa (byte).
     pub max_upload_bytes: u64,
+    /// Server bật tài khoản: phải đăng nhập, file được quản lý theo dự án.
+    #[serde(default)]
+    pub accounts: bool,
 }
 
 /// Một file `.ifc` trong thư mục dữ liệu của NAS.
@@ -56,6 +59,200 @@ pub struct UploadResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ApiError {
     pub error: String,
+}
+
+// ---------------------------------------------------------------------------
+// Tài khoản, dự án, nhóm (khi server bật tài khoản)
+// ---------------------------------------------------------------------------
+
+/// `POST` [`LoginRequest`] → [`LoginResponse`].
+pub const API_LOGIN: &str = "/api/auth/login";
+/// `POST` → huỷ phiên hiện tại.
+pub const API_LOGOUT: &str = "/api/auth/logout";
+/// `GET` → [`Me`].
+pub const API_ME: &str = "/api/auth/me";
+/// `POST` [`ChangePassword`].
+pub const API_PASSWORD: &str = "/api/auth/password";
+/// `GET` → [`ProjectList`]; `POST` [`NewProject`] → [`ProjectInfo`];
+/// `DELETE /api/projects/{id}`; `GET /api/projects/{id}/files` → [`FileList`];
+/// `GET|PUT|DELETE /api/projects/{id}/files/{path}`.
+pub const API_PROJECTS: &str = "/api/projects";
+/// Quản trị (chỉ admin): `GET|POST /api/admin/users`, `PATCH /api/admin/users/{id}`,
+/// `GET|POST /api/admin/teams`, `DELETE /api/admin/teams/{id}`,
+/// `PUT|DELETE /api/admin/teams/{id}/members/{user_id}`.
+pub const API_ADMIN_USERS: &str = "/api/admin/users";
+pub const API_ADMIN_TEAMS: &str = "/api/admin/teams";
+/// Tên cookie phiên đăng nhập.
+pub const SESSION_COOKIE: &str = "ifc_session";
+/// Id của dự án "Chung" (các file nằm sẵn trong thư mục dữ liệu).
+pub const COMMON_PROJECT: i64 = 0;
+
+/// Quyền trong một dự án hoặc nhóm (tăng dần).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    /// Xem, tải file.
+    Viewer,
+    /// Thêm / xoá file.
+    Editor,
+    /// Quản lý thành viên, xoá dự án.
+    Manager,
+}
+
+impl Role {
+    pub const ALL: [Role; 3] = [Role::Viewer, Role::Editor, Role::Manager];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Role::Viewer => "Xem",
+            Role::Editor => "Sửa",
+            Role::Manager => "Quản lý",
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Viewer => "viewer",
+            Role::Editor => "editor",
+            Role::Manager => "manager",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Role> {
+        Role::ALL.into_iter().find(|r| r.as_str() == s)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginRequest {
+    pub username: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct UserInfo {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub is_admin: bool,
+    #[serde(default)]
+    pub disabled: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TeamMember {
+    pub user_id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TeamInfo {
+    pub id: i64,
+    pub name: String,
+    /// Quyền của người đang đăng nhập trong nhóm (None nếu không là thành viên, ví dụ admin xem).
+    #[serde(default)]
+    pub my_role: Option<Role>,
+    #[serde(default)]
+    pub members: Vec<TeamMember>,
+}
+
+/// Người đang đăng nhập và các nhóm của họ.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Me {
+    pub user: UserInfo,
+    pub teams: Vec<TeamInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LoginResponse {
+    /// Mã phiên: gửi lại bằng `Authorization: Bearer <token>` (server cũng đặt cookie).
+    pub token: String,
+    pub me: Me,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangePassword {
+    pub old_password: String,
+    pub new_password: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectKind {
+    /// Thư mục dữ liệu có sẵn, mọi tài khoản dùng chung.
+    Common,
+    Personal,
+    Team,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectInfo {
+    pub id: i64,
+    pub name: String,
+    pub kind: ProjectKind,
+    /// Tên chủ sở hữu (người hoặc nhóm).
+    pub owner: String,
+    #[serde(default)]
+    pub team_id: Option<i64>,
+    /// Quyền của người đang đăng nhập.
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProjectList {
+    pub projects: Vec<ProjectInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewProject {
+    pub name: String,
+    /// Dự án của nhóm (người tạo phải là Quản lý của nhóm); None = dự án cá nhân.
+    #[serde(default)]
+    pub team_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewUser {
+    pub username: String,
+    pub display_name: String,
+    pub password: String,
+    #[serde(default)]
+    pub is_admin: bool,
+}
+
+/// Sửa tài khoản (admin). Trường None = giữ nguyên.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateUser {
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub is_admin: Option<bool>,
+    #[serde(default)]
+    pub disabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UserList {
+    pub users: Vec<UserInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewTeam {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TeamList {
+    pub teams: Vec<TeamInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetMember {
+    pub role: Role,
 }
 
 /// Mã hoá một đường dẫn tương đối để đặt vào URL (`/` được giữ nguyên).

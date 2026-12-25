@@ -16,6 +16,8 @@ services:
       - "8080:8080"
     environment:
       IFC_AUTH_TOKEN: ""          # thử bật token: đặt ví dụ "abc123"
+      IFC_ADMIN_USER: ""          # thử tài khoản: đặt ví dụ "admin" và mật khẩu bên dưới
+      IFC_ADMIN_PASSWORD: ""
       IFC_ENABLE_UPLOAD: "true"
       IFC_MAX_UPLOAD_MB: "2048"
       IFC_WORKERS: "2"

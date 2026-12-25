@@ -1,6 +1,6 @@
 # Đề xuất: tài khoản, dự án và nhóm (équipe)
 
-Trạng thái: **chờ duyệt**, chưa triển khai.
+Trạng thái: **đợt 1 đã triển khai** (đăng nhập, dự án, nhóm, phân quyền file, cửa sổ quản trị tài khoản / nhóm). Hướng dẫn dùng: [tai-khoan.md](tai-khoan.md). Đợt 2 (ghi chú / view / thư mục lưu trên NAS) chưa làm.
 
 ## Mục tiêu
 

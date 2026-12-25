@@ -4,15 +4,17 @@
 //! - `/api/files`: liệt kê, stream (Range/ETag) và upload file `.ifc` trong `IFC_DATA_DIR`.
 //! - KHÔNG parse IFC: mọi việc nặng chạy ở client.
 
+mod accounts;
 mod api;
 mod config;
+mod db;
 mod paths;
 
 use std::sync::Arc;
 
 use axum::extract::DefaultBodyLimit;
 use axum::http::{header, HeaderValue};
-use axum::routing::get;
+use axum::routing::{get, patch, post, put};
 use axum::{middleware, Router};
 use tower_http::cors::CorsLayer;
 use tower_http::services::{ServeDir, ServeFile};
@@ -21,6 +23,21 @@ use tower_http::trace::TraceLayer;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::Config;
+
+/// Trạng thái dùng chung của server.
+pub struct App {
+    pub cfg: Config,
+    /// Cơ sở dữ liệu tài khoản; None = chạy không tài khoản (như các bản trước).
+    pub db: Option<db::Db>,
+    pub limiter: accounts::Limiter,
+}
+
+impl std::ops::Deref for App {
+    type Target = Config;
+    fn deref(&self) -> &Config {
+        &self.cfg
+    }
+}
 
 fn main() -> anyhow::Result<()> {
     // `ifc-server healthcheck`: dùng cho HEALTHCHECK của Docker (image scratch không có curl).
@@ -65,7 +82,7 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
     if !cfg.data_dir.is_dir() {
         anyhow::bail!("IFC_DATA_DIR không tồn tại: {}", cfg.data_dir.display());
     }
-    if cfg.upload_enabled && cfg.auth_token.is_none() {
+    if cfg.upload_enabled && cfg.auth_token.is_none() && cfg.admin_user.is_none() && !cfg.db_path().exists() {
         tracing::warn!("Upload đang BẬT mà KHÔNG có IFC_AUTH_TOKEN: ai truy cập được server cũng upload được.");
     }
     tracing::info!(
@@ -78,26 +95,58 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
         cfg.addr
     );
 
+    let db = accounts::open_accounts(&cfg)?;
+    if db.is_some() {
+        tracing::info!("chế độ tài khoản: BẬT (đăng nhập bắt buộc, file theo dự án)");
+    }
     let addr = cfg.addr;
-    let app = build_router(Arc::new(cfg));
+    let app = build_router(Arc::new(App { cfg, db, limiter: Default::default() }));
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+        .with_graceful_shutdown(shutdown_signal())
+        .await?;
     tracing::info!("đã dừng");
     Ok(())
 }
 
-pub fn build_router(cfg: Arc<Config>) -> Router {
+pub fn build_router(cfg: Arc<App>) -> Router {
+    use api_types::*;
+    let files_put = if cfg.db.is_some() { put(accounts::put_common_file) } else { put(api::put_file) };
+    let project_file = format!("{API_PROJECTS}/{{id}}/files/{{*path}}");
     let api = Router::new()
-        .route(api_types::API_INFO, get(api::info))
-        .route(api_types::API_FILES, get(api::list_files))
+        .route(API_INFO, get(api::info))
+        .route(API_FILES, get(api::list_files))
         .route(
-            &format!("{}/{{*path}}", api_types::API_FILES),
+            &format!("{API_FILES}/{{*path}}"),
             get(api::get_file)
                 // Upload tự giới hạn dung lượng khi stream, nên tắt giới hạn mặc định 2 MB của axum.
-                .put(api::put_file)
+                .merge(files_put)
                 .layer(DefaultBodyLimit::disable()),
         )
-        .route_layer(middleware::from_fn_with_state(cfg.clone(), api::require_token))
+        // Tài khoản (trả 404 khi server không bật tài khoản)
+        .route(API_LOGIN, post(accounts::login))
+        .route(API_LOGOUT, post(accounts::logout))
+        .route(API_ME, get(accounts::get_me))
+        .route(API_PASSWORD, post(accounts::change_password))
+        .route(API_PROJECTS, get(accounts::list_projects).post(accounts::create_project))
+        .route(&format!("{API_PROJECTS}/{{id}}"), axum::routing::delete(accounts::delete_project))
+        .route(&format!("{API_PROJECTS}/{{id}}/files"), get(accounts::project_files))
+        .route(
+            &project_file,
+            get(accounts::get_project_file)
+                .put(accounts::put_project_file)
+                .delete(accounts::delete_project_file)
+                .layer(DefaultBodyLimit::disable()),
+        )
+        .route(API_ADMIN_USERS, get(accounts::admin_users).post(accounts::admin_create_user))
+        .route(&format!("{API_ADMIN_USERS}/{{id}}"), patch(accounts::admin_update_user))
+        .route(API_ADMIN_TEAMS, get(accounts::admin_teams).post(accounts::admin_create_team))
+        .route(&format!("{API_ADMIN_TEAMS}/{{id}}"), axum::routing::delete(accounts::admin_delete_team))
+        .route(
+            &format!("{API_ADMIN_TEAMS}/{{id}}/members/{{user}}"),
+            put(accounts::admin_set_member).delete(accounts::admin_remove_member),
+        )
+        .route_layer(middleware::from_fn_with_state(cfg.clone(), accounts::require_auth))
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-cache")));
 
     // Web app: file băm tên (trunk) cache lâu dài; index.html luôn được kiểm tra lại.
@@ -143,4 +192,146 @@ async fn shutdown_signal() {
     #[cfg(not(unix))]
     let term = std::future::pending::<()>();
     tokio::select! { _ = ctrl_c => {}, _ = term => {} }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::body::Body;
+    use axum::http::{Method, Request, StatusCode};
+    use tower::ServiceExt;
+
+    fn temp_dir() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("ifc-server-test-{}", db::random_token(6)));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("chung.ifc"), b"ISO-10303-21;").unwrap();
+        d
+    }
+
+    fn app(dir: &std::path::Path) -> Router {
+        let cfg = Config {
+            data_dir: dir.to_path_buf(),
+            web_dir: dir.join("web"),
+            addr: "127.0.0.1:0".parse().unwrap(),
+            auth_token: None,
+            upload_enabled: true,
+            max_upload_bytes: 1 << 20,
+            workers: 1,
+            admin_user: Some("admin".into()),
+            admin_password: Some("mat-khau-admin".into()),
+        };
+        let db = accounts::open_accounts(&cfg).unwrap();
+        build_router(Arc::new(App { cfg, db, limiter: Default::default() }))
+    }
+
+    async fn call(app: &Router, method: Method, uri: &str, token: Option<&str>, body: Option<serde_json::Value>) -> (StatusCode, serde_json::Value) {
+        let mut b = Request::builder().method(method).uri(uri);
+        if let Some(t) = token {
+            b = b.header("authorization", format!("Bearer {t}"));
+        }
+        let req = match body {
+            Some(v) => b.header("content-type", "application/json").body(Body::from(v.to_string())).unwrap(),
+            None => b.body(Body::empty()).unwrap(),
+        };
+        let res = app.clone().oneshot(req).await.unwrap();
+        let code = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        (code, serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null))
+    }
+
+    async fn login(app: &Router, user: &str, pw: &str) -> String {
+        let (code, v) = call(app, Method::POST, "/api/auth/login", None, Some(serde_json::json!({"username": user, "password": pw}))).await;
+        assert_eq!(code, StatusCode::OK, "{v}");
+        v["token"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn accounts_projects_and_permissions() {
+        let dir = temp_dir();
+        let app = app(&dir);
+        use serde_json::json;
+
+        // Chưa đăng nhập: /api/info mở, còn lại 401.
+        let (code, info) = call(&app, Method::GET, "/api/info", None, None).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(info["accounts"], true);
+        assert_eq!(call(&app, Method::GET, "/api/files", None, None).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(&app, Method::GET, "/api/projects", None, None).await.0, StatusCode::UNAUTHORIZED);
+
+        // Sai mật khẩu
+        let (code, _) = call(&app, Method::POST, "/api/auth/login", None, Some(json!({"username":"admin","password":"sai-mat-khau"}))).await;
+        assert_eq!(code, StatusCode::UNAUTHORIZED);
+
+        let admin = login(&app, "admin", "mat-khau-admin").await;
+        // Admin tạo 2 người, 1 nhóm
+        let (code, an) = call(&app, Method::POST, "/api/admin/users", Some(&admin), Some(json!({"username":"an","display_name":"An","password":"mat-khau-an"}))).await;
+        assert_eq!(code, StatusCode::CREATED, "{an}");
+        let (_, binh) = call(&app, Method::POST, "/api/admin/users", Some(&admin), Some(json!({"username":"binh","display_name":"Bình","password":"mat-khau-binh"}))).await;
+        let (_, team) = call(&app, Method::POST, "/api/admin/teams", Some(&admin), Some(json!({"name":"Kết cấu"}))).await;
+        let (tid, an_id, binh_id) = (team["id"].as_i64().unwrap(), an["id"].as_i64().unwrap(), binh["id"].as_i64().unwrap());
+        assert_eq!(call(&app, Method::PUT, &format!("/api/admin/teams/{tid}/members/{an_id}"), Some(&admin), Some(json!({"role":"manager"}))).await.0, StatusCode::NO_CONTENT);
+        call(&app, Method::PUT, &format!("/api/admin/teams/{tid}/members/{binh_id}"), Some(&admin), Some(json!({"role":"viewer"}))).await;
+
+        let an_t = login(&app, "an", "mat-khau-an").await;
+        let binh_t = login(&app, "binh", "mat-khau-binh").await;
+        // Người thường không vào được trang quản trị
+        assert_eq!(call(&app, Method::GET, "/api/admin/users", Some(&an_t), None).await.0, StatusCode::FORBIDDEN);
+
+        // An (Quản lý nhóm) tạo dự án nhóm và dự án cá nhân; Bình (Xem) không tạo được dự án nhóm.
+        let (code, p_team) = call(&app, Method::POST, "/api/projects", Some(&an_t), Some(json!({"name":"Cầu X","team_id":tid}))).await;
+        assert_eq!(code, StatusCode::CREATED, "{p_team}");
+        let (_, p_own) = call(&app, Method::POST, "/api/projects", Some(&an_t), Some(json!({"name":"Nhà riêng"}))).await;
+        assert_eq!(call(&app, Method::POST, "/api/projects", Some(&binh_t), Some(json!({"name":"X","team_id":tid}))).await.0, StatusCode::FORBIDDEN);
+        let (pt, po) = (p_team["id"].as_i64().unwrap(), p_own["id"].as_i64().unwrap());
+
+        // Upload vào dự án nhóm (An: Quản lý)
+        let put = |tok: &str, uri: String| {
+            Request::builder().method(Method::PUT).uri(uri).header("authorization", format!("Bearer {tok}")).body(Body::from("ISO-10303-21;")).unwrap()
+        };
+        let res = app.clone().oneshot(put(&an_t, format!("/api/projects/{pt}/files/KC/dam.ifc"))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::CREATED);
+        // Bình chỉ Xem: không upload được, nhưng liệt kê và tải được
+        let res = app.clone().oneshot(put(&binh_t, format!("/api/projects/{pt}/files/b.ifc"))).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        let (code, list) = call(&app, Method::GET, &format!("/api/projects/{pt}/files"), Some(&binh_t), None).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(list["files"][0]["path"], "KC/dam.ifc");
+        assert_eq!(call(&app, Method::GET, &format!("/api/projects/{pt}/files/KC/dam.ifc"), Some(&binh_t), None).await.0, StatusCode::OK);
+        // Dự án cá nhân của An: Bình không thấy
+        assert_eq!(call(&app, Method::GET, &format!("/api/projects/{po}/files"), Some(&binh_t), None).await.0, StatusCode::NOT_FOUND);
+        let (_, projects) = call(&app, Method::GET, "/api/projects", Some(&binh_t), None).await;
+        let names: Vec<_> = projects["projects"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(names, ["Chung", "Cầu X"]);
+
+        // Dự án Chung: thấy file sẵn có, KHÔNG thấy thư mục _projects
+        let (_, common) = call(&app, Method::GET, "/api/projects/0/files", Some(&binh_t), None).await;
+        let paths: Vec<_> = common["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(paths, ["chung.ifc"]);
+        let folder = std::fs::read_dir(dir.join("_projects")).unwrap().flatten().next().unwrap().file_name();
+        let sneaky = format!("/api/files/_projects/{}/KC/dam.ifc", api_types::encode_path(folder.to_str().unwrap()));
+        assert_eq!(call(&app, Method::GET, &sneaky, Some(&an_t), None).await.0, StatusCode::NOT_FOUND);
+
+        // Xoá file (An), xoá dự án (Bình không được)
+        assert_eq!(call(&app, Method::DELETE, &format!("/api/projects/{pt}/files/KC/dam.ifc"), Some(&an_t), None).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, Method::DELETE, &format!("/api/projects/{pt}"), Some(&binh_t), None).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::DELETE, &format!("/api/projects/{pt}"), Some(&an_t), None).await.0, StatusCode::NO_CONTENT);
+
+        // Đăng xuất huỷ phiên ngay
+        assert_eq!(call(&app, Method::POST, "/api/auth/logout", Some(&binh_t), None).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, Method::GET, "/api/auth/me", Some(&binh_t), None).await.0, StatusCode::UNAUTHORIZED);
+
+        // Sai 5 lần thì bị chặn
+        for _ in 0..5 {
+            call(&app, Method::POST, "/api/auth/login", None, Some(json!({"username":"an","password":"sai-sai-sai"}))).await;
+        }
+        let (code, _) = call(&app, Method::POST, "/api/auth/login", None, Some(json!({"username":"an","password":"mat-khau-an"}))).await;
+        assert_eq!(code, StatusCode::TOO_MANY_REQUESTS);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn dummy_hash_is_valid() {
+        assert!(argon2::password_hash::phc::PasswordHash::new(accounts::DUMMY_HASH).is_ok());
+    }
 }

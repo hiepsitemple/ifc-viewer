@@ -12,7 +12,7 @@ use crate::directory::{DirAction, Directory, Folder, ModelFile};
 use crate::export::{ExportChoice, ExportDialog, Scope};
 use crate::gizmo::{self, Handle};
 use crate::gpu::{Globals, GpuScene};
-use crate::io::{Io, IoEvent, ServerSettings};
+use crate::io::{Action, Io, IoEvent, ServerSettings};
 use crate::loader::{self, LoadJob};
 use crate::plugin::{PluginCtx, ViewerPlugin};
 use crate::scene::Scene;
@@ -59,6 +59,55 @@ pub struct ServerState {
     pub busy: bool,
     pub upload_dir: String,
     pub overwrite: bool,
+    /// Người đang đăng nhập (khi server bật tài khoản).
+    pub me: Option<api_types::Me>,
+    pub projects: Vec<api_types::ProjectInfo>,
+    /// Ô nhập của khung đăng nhập.
+    pub login_user: String,
+    pub login_password: String,
+    pub login_error: String,
+    /// Đã đóng khung đăng nhập bằng "Để sau".
+    pub login_dismissed: bool,
+    /// Đã biết trạng thái đăng nhập (sau `GET /api/auth/me`).
+    pub me_checked: bool,
+    /// File cần mở ngay khi biết dự án (link `?file=`).
+    pub pending_open: Option<String>,
+    pub new_project: String,
+    pub new_project_team: Option<i64>,
+    pub confirm_delete: Option<ConfirmDelete>,
+    pub pw_old: String,
+    pub pw_new: String,
+    pub admin: crate::admin::AdminState,
+}
+
+/// Thao tác xoá đang chờ xác nhận.
+#[derive(Clone, PartialEq, Eq)]
+pub enum ConfirmDelete {
+    File(String),
+    Project(i64, String),
+}
+
+impl ServerState {
+    /// Quyền trong dự án đang chọn (None khi không bật tài khoản).
+    pub fn role(&self) -> Option<api_types::Role> {
+        if !self.settings.accounts {
+            return None;
+        }
+        self.projects.iter().find(|p| p.id == self.settings.project).map(|p| p.role)
+    }
+
+    pub fn project_name(&self) -> String {
+        self.projects.iter().find(|p| p.id == self.settings.project).map(|p| p.name.clone()).unwrap_or_default()
+    }
+
+    /// Được thêm / xoá file: không bật tài khoản, hoặc có quyền Sửa trong dự án.
+    pub fn can_edit(&self) -> bool {
+        !self.settings.accounts || self.role().is_some_and(|r| r >= api_types::Role::Editor)
+    }
+
+    pub fn is_admin(&self) -> bool {
+        self.me.as_ref().is_some_and(|m| m.user.is_admin)
+    }
 }
 
 pub struct ViewerApp {
@@ -226,11 +275,12 @@ impl ViewerApp {
             if let Some(token) = query_param("token") {
                 app.server.settings.token = token;
             }
-            app.connect_server();
-            if let Some(file) = query_param("file") {
-                app.server.busy = true;
-                app.io.download(&app.server.settings, &file, false, None);
+            if let Some(p) = query_param("project").and_then(|p| p.parse().ok()) {
+                app.server.settings.project = p;
             }
+            // Mở file sau khi biết server có bật tài khoản không (để chọn đúng đường dẫn).
+            app.server.pending_open = query_param("file");
+            app.connect_server();
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = std::env::args().nth(1) {
@@ -268,8 +318,40 @@ impl ViewerApp {
     pub(crate) fn connect_server(&mut self) {
         self.server.busy = true;
         self.server.status = "Đang kết nối…".into();
+        self.server.me_checked = false;
         self.io.fetch_info(&self.server.settings);
+    }
+
+    /// Tải lại danh sách file của dự án đang chọn.
+    pub(crate) fn refresh_files(&mut self) {
+        self.server.busy = true;
+        self.server.files.clear();
         self.io.fetch_list(&self.server.settings);
+    }
+
+    pub(crate) fn select_project(&mut self, id: i64) {
+        if self.server.settings.project != id {
+            self.server.settings.project = id;
+            self.server.upload_dir.clear();
+        }
+        self.refresh_files();
+    }
+
+    fn open_pending(&mut self) {
+        if let Some(file) = self.server.pending_open.take() {
+            self.server.busy = true;
+            self.io.download(&self.server.settings, &file, false, None);
+        }
+    }
+
+    pub(crate) fn logged_out(&mut self) {
+        self.server.me = None;
+        self.server.projects.clear();
+        self.server.files.clear();
+        self.server.admin = Default::default();
+        self.server.login_dismissed = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        self.server.settings.token.clear();
     }
 
     /// Đưa file vào hàng đợi nạp. `add`: thêm vào cảnh đang xem; ngược lại mở mới.
@@ -305,6 +387,9 @@ impl ViewerApp {
             match ev {
                 IoEvent::FileOpened { name, bytes, remote, add, folder } => {
                     self.server.busy = false;
+                    if remote.is_some() {
+                        self.server.status.clear();
+                    }
                     self.open_bytes(name, bytes, remote, add, folder, ctx);
                 }
                 IoEvent::UploadPicked { name, bytes } => {
@@ -314,18 +399,143 @@ impl ViewerApp {
                 IoEvent::ServerInfo(r) => match r {
                     Ok(info) => {
                         self.server.status = format!("Đã kết nối {} v{}", info.name, info.version);
+                        self.server.settings.accounts = info.accounts;
+                        let accounts = info.accounts;
                         self.server.info = Some(info);
+                        if accounts {
+                            self.io.fetch_me(&self.server.settings);
+                        } else {
+                            self.server.me = None;
+                            self.refresh_files();
+                            self.open_pending();
+                        }
                     }
                     Err(e) => {
+                        self.server.busy = false;
                         self.server.info = None;
                         self.server.status = format!("Không kết nối được: {e}");
                     }
+                },
+                IoEvent::LoggedIn(r) => {
+                    self.server.busy = false;
+                    match r {
+                        Ok(login) => {
+                            // Bản web dùng cookie HttpOnly; bản desktop giữ mã phiên để gửi kèm.
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                self.server.settings.token = login.token.clone();
+                            }
+                            self.server.login_password.clear();
+                            self.server.login_error.clear();
+                            self.notify(format!("Xin chào {}", login.me.user.display_name), false);
+                            if login.me.user.is_admin {
+                                self.io.admin_teams(&self.server.settings);
+                            }
+                            self.server.me = Some(login.me);
+                            self.server.me_checked = true;
+                            self.io.fetch_projects(&self.server.settings);
+                            self.refresh_files();
+                            self.open_pending();
+                        }
+                        Err(e) => {
+                            self.server.login_error =
+                                e.split_once(": ").map(|(_, m)| m.to_owned()).unwrap_or(e);
+                        }
+                    }
+                }
+                IoEvent::Me(r) => {
+                    self.server.busy = false;
+                    self.server.me_checked = true;
+                    match r {
+                        Ok(me) => {
+                            let first = self.server.me.is_none();
+                            if me.user.is_admin && first {
+                                self.io.admin_teams(&self.server.settings);
+                            }
+                            self.server.me = Some(me);
+                            self.io.fetch_projects(&self.server.settings);
+                            self.refresh_files();
+                            self.open_pending();
+                        }
+                        Err(_) => self.logged_out(),
+                    }
+                }
+                IoEvent::Projects(r) => match r {
+                    Ok(list) => {
+                        self.server.projects = list.projects;
+                        // Dự án đã chọn không còn (bị xoá / mất quyền): về "Chung".
+                        if !self.server.projects.iter().any(|p| p.id == self.server.settings.project) {
+                            self.select_project(api_types::COMMON_PROJECT);
+                        }
+                    }
+                    Err(e) => self.notify(format!("Lỗi tải danh sách dự án: {e}"), true),
+                },
+                IoEvent::ProjectCreated(r) => match r {
+                    Ok(p) => {
+                        self.notify(format!("Đã tạo dự án {}", p.name), false);
+                        self.server.new_project.clear();
+                        let id = p.id;
+                        self.server.projects.push(p);
+                        self.select_project(id);
+                        self.io.fetch_projects(&self.server.settings);
+                    }
+                    Err(e) => self.notify(format!("Không tạo được dự án: {e}"), true),
+                },
+                IoEvent::Done { what, result } => {
+                    self.server.busy = false;
+                    match (what, result) {
+                        (Action::Logout, _) => {
+                            self.logged_out();
+                            self.notify("Đã đăng xuất", false);
+                        }
+                        (Action::DeleteFile(p), Ok(())) => {
+                            self.notify(format!("Đã xoá {p} trên NAS"), false);
+                            self.refresh_files();
+                        }
+                        (Action::DeleteProject(_), Ok(())) => {
+                            self.notify("Đã xoá dự án", false);
+                            self.io.fetch_projects(&self.server.settings);
+                            self.select_project(api_types::COMMON_PROJECT);
+                        }
+                        (Action::ChangePassword, Ok(())) => {
+                            self.server.pw_old.clear();
+                            self.server.pw_new.clear();
+                            self.notify("Đã đổi mật khẩu", false);
+                        }
+                        (Action::Admin(msg), Ok(())) => {
+                            self.notify(msg, false);
+                            self.io.admin_teams(&self.server.settings);
+                            self.io.fetch_me(&self.server.settings);
+                        }
+                        (_, Err(e)) => self.notify(e, true),
+                    }
+                }
+                IoEvent::AdminUsers(r) => match r {
+                    Ok(l) => self.server.admin.users = l.users,
+                    Err(e) => self.notify(e, true),
+                },
+                IoEvent::AdminTeams(r) => match r {
+                    Ok(l) => self.server.admin.teams = l.teams,
+                    Err(e) => self.notify(e, true),
+                },
+                IoEvent::AdminUser(r) => match r {
+                    Ok(u) => {
+                        self.notify(format!("Đã lưu tài khoản {}", u.username), false);
+                        self.server.admin.new_user = Default::default();
+                        self.io.admin_users(&self.server.settings);
+                    }
+                    Err(e) => self.notify(e, true),
                 },
                 IoEvent::FileList(r) => {
                     self.server.busy = false;
                     match r {
                         Ok(list) => self.server.files = list.files,
-                        Err(e) => self.server.status = format!("Lỗi liệt kê file: {e}"),
+                        Err(e) => {
+                            if e.starts_with("HTTP 401") && self.server.settings.accounts {
+                                self.logged_out();
+                            }
+                            self.server.status = format!("Lỗi liệt kê file: {e}");
+                        }
                     }
                 }
                 IoEvent::Uploaded(r) => {
@@ -334,7 +544,7 @@ impl ViewerApp {
                         Ok(u) => {
                             self.notify(format!("Đã tải lên NAS: {}", u.file.path), false);
                             if let Some(f) = self.dir.files.iter_mut().find(|f| f.name == u.file.name && f.remote.is_none()) {
-                                f.remote = Some(u.file.path.clone());
+                                f.remote = Some(crate::io::remote_key(&self.server.settings, &u.file.path));
                                 f.bytes = None;
                             }
                             self.io.fetch_list(&self.server.settings);
@@ -515,7 +725,8 @@ impl ViewerApp {
                         self.open_bytes(name, bytes, None, true, folder, ctx);
                     } else if let Some(remote) = f.remote.clone() {
                         self.server.busy = true;
-                        self.io.download(&self.server.settings, &remote, true, folder);
+                        let (settings, path) = self.server.settings.for_remote(&remote);
+                        self.io.download(&settings, path, true, folder);
                     }
                 }
                 DirAction::Delete(ids) => {
@@ -1326,6 +1537,8 @@ impl eframe::App for ViewerApp {
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewport(ui, frame));
         self.export.show_dialog(ctx, self.scene.as_ref(), &self.io);
+        crate::ui::login_window(self, ctx);
+        crate::admin::admin_window(self, ctx);
         match self.note_editor.ui(ctx, self.scene.as_ref().map(|s| &s.model)) {
             Some(crate::notes::NoteResult::Add(n)) => {
                 let key = self.file_key();
