@@ -155,8 +155,9 @@ fn tree_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         }
         // Nhiều file: mỗi file một nhánh gốc.
         for f in &app.dir.files {
-            let reveal_here = app.reveal.is_some_and(|r| f.part.contains(r));
-            let mut text = RichText::new(format!("📄 {}", f.name)).strong();
+            let Some(part) = &f.part else { continue };
+            let reveal_here = app.reveal.is_some_and(|r| part.contains(r));
+            let mut text = RichText::new(format!("📄 {}", f.display())).strong();
             if !app.dir.is_shown(f) {
                 text = text.color(Color32::from_gray(150));
             }
@@ -165,7 +166,7 @@ fn tree_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 .default_open(true)
                 .open(reveal_here.then_some(true))
                 .show(ui, |ui| {
-                    for &root in scene.model.roots.iter().filter(|r| f.part.contains(**r)) {
+                    for &root in scene.model.roots.iter().filter(|r| part.contains(**r)) {
                         tree_node(ui, scene, root, app.reveal, &reveal_path, &mut actions);
                     }
                 });
@@ -314,6 +315,8 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         return;
     };
     let mut changed = false;
+    let type_colors = &app.type_colors;
+    let mut color_change: Option<(String, Option<[u8; 3]>)> = None;
     egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
         ui.heading("Tầng");
         ui.horizontal(|ui| {
@@ -363,16 +366,35 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 changed = true;
             }
         });
+        ui.weak("🎨: đặt màu hiển thị cho cả loại");
         for (ty, n) in &scene.geometry_types {
-            let mut on = !scene.hidden_types.contains(ty);
-            if ui.checkbox(&mut on, format!("{ty} ({n})")).changed() {
-                if on {
-                    scene.hidden_types.remove(ty);
-                } else {
-                    scene.hidden_types.insert(ty.clone());
+            ui.horizontal(|ui| {
+                let mut on = !scene.hidden_types.contains(ty);
+                if ui.checkbox(&mut on, format!("{ty} ({n})")).changed() {
+                    if on {
+                        scene.hidden_types.remove(ty);
+                    } else {
+                        scene.hidden_types.insert(ty.clone());
+                    }
+                    changed = true;
                 }
-                changed = true;
-            }
+                match type_colors.get(ty) {
+                    Some(c) => {
+                        let mut c = *c;
+                        if ui.color_edit_button_srgb(&mut c).changed() {
+                            color_change = Some((ty.clone(), Some(c)));
+                        }
+                        if ui.small_button("✖").on_hover_text("Bỏ màu (dùng màu gốc)").clicked() {
+                            color_change = Some((ty.clone(), None));
+                        }
+                    }
+                    None => {
+                        if ui.small_button("🎨").on_hover_text("Đặt màu cho tất cả phần tử loại này").clicked() {
+                            color_change = Some((ty.clone(), Some(default_color(ty))));
+                        }
+                    }
+                }
+            });
         }
         if scene.isolated.is_some() {
             ui.add_space(8.0);
@@ -385,6 +407,21 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     if changed {
         scene.touch();
     }
+    if let Some((t, c)) = color_change {
+        match c {
+            Some(c) => app.type_colors.insert(t, c),
+            None => app.type_colors.remove(&t),
+        };
+        app.apply_type_colors();
+    }
+}
+
+/// Màu gợi ý ban đầu cho một loại (ổn định theo tên loại).
+fn default_color(ty: &str) -> [u8; 3] {
+    const PALETTE: [[u8; 3]; 8] =
+        [[231, 76, 60], [52, 152, 219], [46, 204, 113], [241, 196, 15], [155, 89, 182], [230, 126, 34], [26, 188, 156], [149, 165, 166]];
+    let h = ty.bytes().fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+    PALETTE[h as usize % PALETTE.len()]
 }
 
 // ---------------------------------------------------------------------------
@@ -470,7 +507,8 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     if let Some((path, add)) = open {
         app.server.busy = true;
         app.server.status = format!("Đang tải {path}…");
-        app.io.download(&app.server.settings, &path, add);
+        let folder = if add { app.dir.active_folder } else { None };
+        app.io.download(&app.server.settings, &path, add, folder);
         if add {
             app.left_tab = LeftTab::Directory;
         }
@@ -595,6 +633,38 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         ui.weak("Chưa mở mô hình.");
         return;
     };
+    if let (Some(r), Some(f)) = (&scene.selected_range, app.dir.selected_file.and_then(|id| app.dir.file(id))) {
+        ui.label(RichText::new(format!("📄 {}", f.display())).strong());
+        egui::Grid::new("file-attrs").num_columns(2).striped(true).show(ui, |ui| {
+            let mut row = |k: &str, v: String| {
+                ui.label(RichText::new(k).weak());
+                ui.add(egui::Label::new(v).wrap());
+                ui.end_row();
+            };
+            row("Tên file", f.name.clone());
+            row("Dung lượng", format!("{:.1} MB", f.size as f64 / 1e6));
+            row("Phần tử", format!("{}", r.end - r.start));
+            row("Tam giác", format!("{}", f.triangles));
+            if let Some(p) = &f.remote {
+                row("Trên NAS", p.clone());
+            }
+        });
+        ui.add_space(4.0);
+        ui.weak("Đã chọn toàn bộ cấu kiện của file. H: ẩn · I: cô lập · F: phóng tới · Esc: bỏ chọn");
+        let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
+        for e in r.clone() {
+            let el = scene.model.element(e);
+            if el.has_geometry {
+                *counts.entry(el.ifc_type.as_str()).or_insert(0) += 1;
+            }
+        }
+        ui.collapsing(format!("Loại đối tượng ({})", counts.len()), |ui| {
+            for (t, n) in counts {
+                ui.label(format!("{t}: {n}"));
+            }
+        });
+        return;
+    }
     let Some(sel) = scene.selected else {
         ui.weak("Bấm vào một đối tượng trong khung 3D hoặc trong cây để xem thuộc tính.");
         return;
@@ -610,7 +680,7 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         };
         if app.dir.files.len() > 1 {
             if let Some(f) = app.dir.file_of(sel) {
-                row("File", f.name.clone());
+                row("File", f.display().to_owned());
             }
         }
         row("Tên", el.name.clone().unwrap_or_else(|| "—".into()));

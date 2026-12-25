@@ -183,7 +183,7 @@ impl GpuScene {
             transparent,
             transparent_count: geom.transparent_indices.len() as u32,
         });
-        let rows = (element_count as u32).div_ceil(STATE_WIDTH).max(1);
+        let rows = (element_count as u32 * 2).div_ceil(STATE_WIDTH).max(1);
         self.state_tex = create_state_texture(device, rows);
         self.bind_group = create_bind_group(device, &self.layout, &self.uniform, &self.state_tex);
     }
@@ -192,7 +192,8 @@ impl GpuScene {
         self.model = None;
     }
 
-    /// Ghi trạng thái phần tử: 4 byte/phần tử (R: hiện, G: đang chọn), độ dài bội số của `STATE_WIDTH*4`.
+    /// Ghi trạng thái phần tử: 8 byte/phần tử (texel 1: R hiện, G đang chọn; texel 2: màu ghi đè
+    /// RGB + A cờ ghi đè), độ dài bội số của `STATE_WIDTH*4`.
     pub fn write_state(&self, queue: &wgpu::Queue, rgba: &[u8]) {
         let size = self.state_tex.size();
         let needed = (size.width * size.height * 4) as usize;

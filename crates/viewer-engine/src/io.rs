@@ -10,8 +10,8 @@ use api_types::{FileList, ServerInfo, UploadResult};
 pub enum Pick {
     /// Mở mới (thay cảnh đang xem).
     Open,
-    /// Thêm vào cảnh đang xem (chọn được nhiều file).
-    Add,
+    /// Thêm vào cảnh đang xem, vào thư mục đã cho trong tab Directory (chọn được nhiều file).
+    Add(Option<u64>),
     /// Tải lên NAS.
     Upload,
 }
@@ -19,7 +19,8 @@ pub enum Pick {
 pub enum IoEvent {
     /// Đã đọc xong một file (từ máy hoặc từ server). `remote`: đường dẫn trên NAS nếu có.
     /// `add`: thêm vào cảnh đang xem thay vì mở mới.
-    FileOpened { name: String, bytes: Vec<u8>, remote: Option<String>, add: bool },
+    /// `folder`: thư mục trong tab Directory để đặt file vào.
+    FileOpened { name: String, bytes: Vec<u8>, remote: Option<String>, add: bool, folder: Option<u64> },
     /// File chọn để upload.
     UploadPicked { name: String, bytes: Vec<u8> },
     ServerInfo(Result<ServerInfo, String>),
@@ -54,10 +55,10 @@ impl Io {
         let io = self.clone();
         let make = move |name: String, bytes: Vec<u8>| match mode {
             Pick::Upload => IoEvent::UploadPicked { name, bytes },
-            Pick::Open => IoEvent::FileOpened { name, bytes, remote: None, add: false },
-            Pick::Add => IoEvent::FileOpened { name, bytes, remote: None, add: true },
+            Pick::Open => IoEvent::FileOpened { name, bytes, remote: None, add: false, folder: None },
+            Pick::Add(folder) => IoEvent::FileOpened { name, bytes, remote: None, add: true, folder },
         };
-        let many = mode == Pick::Add;
+        let many = matches!(mode, Pick::Add(_));
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(move || {
             let dialog = rfd::FileDialog::new().add_filter("IFC", &["ifc", "IFC"]);
@@ -191,14 +192,14 @@ impl Io {
     }
 
     /// Tải file từ NAS. `add`: thêm vào cảnh đang xem thay vì mở mới.
-    pub fn download(&self, s: &ServerSettings, path: &str, add: bool) {
+    pub fn download(&self, s: &ServerSettings, path: &str, add: bool, folder: Option<u64>) {
         let io = self.clone();
         let remote = path.to_owned();
         let url_path = format!("{}/{}", api_types::API_FILES, api_types::encode_path(path));
         ehttp::fetch(s.request("GET", &url_path, Vec::new()), move |r| match r {
             Ok(r) if r.ok => {
                 let name = remote.rsplit('/').next().unwrap_or(&remote).to_owned();
-                io.send(IoEvent::FileOpened { name, bytes: r.bytes, remote: Some(remote), add });
+                io.send(IoEvent::FileOpened { name, bytes: r.bytes, remote: Some(remote), add, folder });
             }
             Ok(r) => io.send(IoEvent::Error(format!("Tải file lỗi: HTTP {} {}", r.status, r.status_text))),
             Err(e) => io.send(IoEvent::Error(format!("Tải file lỗi: {e}"))),

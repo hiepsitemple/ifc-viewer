@@ -31,4 +31,4 @@ wasm-bindgen-futures = { workspace = true }
 # Ghi file Excel trên web: lấy giờ hệ thống qua JS
 rust_xlsxwriter      = { workspace = true, features = ["wasm"] }
 js-sys               = { workspace = true }
-web-sys = { workspace = true, features = ["Window", "Document", "Element", "Location", "Url", "UrlSearchParams", "Blob", "BlobPropertyBag", "HtmlAnchorElement"] }
+web-sys = { workspace = true, features = ["Window", "Document", "Element", "Location", "Url", "UrlSearchParams", "Blob", "BlobPropertyBag", "HtmlAnchorElement", "DragEvent", "MouseEvent", "EventTarget", "DomRect"] }

@@ -23,6 +23,7 @@ const SETTINGS_KEY: &str = "ifc-viewer/server";
 const VIEWS_KEY: &str = "ifc-viewer/views";
 const EXPORT_KEY: &str = "ifc-viewer/export";
 const FOLDERS_KEY: &str = "ifc-viewer/folders";
+const TYPE_COLORS_KEY: &str = "ifc-viewer/type-colors";
 const HIGHLIGHT: [f32; 4] = [1.0, 0.55, 0.1, 1.0];
 const BACKGROUND: [f64; 4] = [0.93, 0.94, 0.96, 1.0];
 
@@ -41,6 +42,8 @@ pub(crate) struct PendingLoad {
     pub bytes: Arc<Vec<u8>>,
     pub remote: Option<String>,
     pub add: bool,
+    /// Thư mục trong tab Directory để đặt file vào.
+    pub folder: Option<u64>,
 }
 
 /// Trạng thái kết nối NAS.
@@ -81,6 +84,8 @@ pub struct ViewerApp {
     loading_meta: Option<PendingLoad>,
     /// Thao tác từ tab Directory, thực hiện ở đầu khung hình sau (cần GPU).
     pub(crate) dir_actions: Vec<DirAction>,
+    /// Màu tuỳ chỉnh theo loại IFC (lưu lại giữa các lần mở).
+    pub(crate) type_colors: std::collections::BTreeMap<String, [u8; 3]>,
     pending_fit: bool,
     last_viewport: Rect,
     /// Hộp thoại xuất Excel.
@@ -125,6 +130,9 @@ enum Cmd {
     FitAll,
     SectionOff,
     SaveView,
+    ColorElement(ifc_core::ElementIndex, Option<[u8; 3]>),
+    ColorType(String, Option<[u8; 3]>),
+    ClearColors,
 }
 
 impl ViewerApp {
@@ -142,6 +150,9 @@ impl ViewerApp {
             .and_then(|s| eframe::get_value(s, VIEWS_KEY))
             .unwrap_or_default();
         let folders: Vec<Folder> = cc.storage.and_then(|s| eframe::get_value(s, FOLDERS_KEY)).unwrap_or_default();
+        let type_colors = cc.storage.and_then(|s| eframe::get_value(s, TYPE_COLORS_KEY)).unwrap_or_default();
+        #[cfg(target_arch = "wasm32")]
+        web_drag::install();
         let export_choice: ExportChoice = cc.storage.and_then(|s| eframe::get_value(s, EXPORT_KEY)).unwrap_or_default();
 
         egui_extras_style(&cc.egui_ctx);
@@ -166,6 +177,7 @@ impl ViewerApp {
             load_queue: Default::default(),
             loading_meta: None,
             dir_actions: Vec::new(),
+            type_colors,
             pending_fit: false,
             last_viewport: Rect::NOTHING,
             export: ExportDialog::new(export_choice),
@@ -190,7 +202,7 @@ impl ViewerApp {
             app.connect_server();
             if let Some(file) = query_param("file") {
                 app.server.busy = true;
-                app.io.download(&app.server.settings, &file, false);
+                app.io.download(&app.server.settings, &file, false, None);
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -201,7 +213,7 @@ impl ViewerApp {
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
                         .unwrap_or(path);
-                    app.open_bytes(name, bytes, None, false, &cc.egui_ctx);
+                    app.open_bytes(name, bytes, None, false, None, &cc.egui_ctx);
                 }
                 Err(e) => app.notify(format!("Không đọc được {path}: {e}"), true),
             }
@@ -234,11 +246,19 @@ impl ViewerApp {
     }
 
     /// Đưa file vào hàng đợi nạp. `add`: thêm vào cảnh đang xem; ngược lại mở mới.
-    pub(crate) fn open_bytes(&mut self, name: String, bytes: Vec<u8>, remote: Option<String>, add: bool, ctx: &egui::Context) {
+    pub(crate) fn open_bytes(
+        &mut self,
+        name: String,
+        bytes: Vec<u8>,
+        remote: Option<String>,
+        add: bool,
+        folder: Option<u64>,
+        ctx: &egui::Context,
+    ) {
         if !add {
             self.load_queue.clear();
         }
-        self.load_queue.push_back(PendingLoad { name, bytes: Arc::new(bytes), remote, add });
+        self.load_queue.push_back(PendingLoad { name, bytes: Arc::new(bytes), remote, add, folder });
         self.pump_queue(ctx);
     }
 
@@ -256,9 +276,9 @@ impl ViewerApp {
     fn handle_io(&mut self, ctx: &egui::Context) {
         while let Ok(ev) = self.io_rx.try_recv() {
             match ev {
-                IoEvent::FileOpened { name, bytes, remote, add } => {
+                IoEvent::FileOpened { name, bytes, remote, add, folder } => {
                     self.server.busy = false;
-                    self.open_bytes(name, bytes, remote, add, ctx);
+                    self.open_bytes(name, bytes, remote, add, folder, ctx);
                 }
                 IoEvent::UploadPicked { name, bytes } => {
                     let path = join_remote(&self.server.upload_dir, &name);
@@ -330,18 +350,27 @@ impl ViewerApp {
                 let scene = self.scene.get_or_insert_with(|| Scene::empty(String::new()));
                 let part = scene.append(l.model, l.geometry);
                 let remote = meta.as_ref().and_then(|m| m.remote.clone());
-                let id = self.dir.new_id();
-                self.dir.files.push(ModelFile {
-                    id,
-                    name: l.name.clone(),
-                    size: l.bytes.len(),
-                    bytes: if remote.is_none() { Some(l.bytes.clone()) } else { None },
-                    remote,
-                    part,
-                    visible: true,
-                    folder: None,
-                    triangles: tris,
-                });
+                if let Some(f) = self.dir.unloaded_match(&l.name, l.bytes.len()).and_then(|id| self.dir.file_mut(id)) {
+                    // Nạp lại file đã unload: gắn vào mục cũ (giữ tên, thư mục, màu).
+                    f.part = Some(part);
+                    f.triangles = tris;
+                } else {
+                    let id = self.dir.new_id();
+                    let folder = meta.as_ref().and_then(|m| m.folder).filter(|fo| self.dir.folders.iter().any(|x| x.id == *fo));
+                    self.dir.files.push(ModelFile {
+                        id,
+                        name: l.name.clone(),
+                        label: None,
+                        size: l.bytes.len(),
+                        bytes: if remote.is_none() { Some(l.bytes.clone()) } else { None },
+                        remote,
+                        part: Some(part),
+                        visible: true,
+                        folder,
+                        triangles: tris,
+                        color: None,
+                    });
+                }
                 self.after_files_changed(frame);
                 if first {
                     for p in &mut self.plugins {
@@ -371,6 +400,8 @@ impl ViewerApp {
         let Some(scene) = &mut self.scene else { return };
         scene.name = self.dir.title();
         scene.hidden_ranges = self.dir.hidden_ranges();
+        scene.range_colors = self.dir.color_ranges();
+        scene.type_colors = self.type_colors.clone();
         scene.touch();
         if let (Some(gpu), Some(rs)) = (&mut self.gpu, frame.wgpu_render_state()) {
             gpu.upload(rs, &scene.geometry, scene.model.elements.len());
@@ -386,21 +417,50 @@ impl ViewerApp {
         }
     }
 
+    /// Gỡ geometry của một file khỏi cảnh (đã bỏ khỏi `dir` trước đó).
+    fn remove_geometry(&mut self, part: &ifc_core::merge::Part, frame: &eframe::Frame) {
+        if self.dir.loaded().next().is_none() {
+            self.scene = None;
+            self.section = SectionMode::Off;
+            if let (Some(gpu), Some(rs)) = (&mut self.gpu, frame.wgpu_render_state()) {
+                gpu.upload(rs, &ifc_core::ModelGeometry::default(), 0);
+            }
+        } else if let Some(scene) = &mut self.scene {
+            scene.remove_part(part);
+            self.after_files_changed(frame);
+        }
+    }
+
     /// Thực hiện các thao tác từ tab Directory.
-    fn handle_dir_actions(&mut self, frame: &eframe::Frame) {
+    fn handle_dir_actions(&mut self, frame: &eframe::Frame, ctx: &egui::Context) {
         for action in std::mem::take(&mut self.dir_actions) {
             match action {
-                DirAction::VisibilityChanged | DirAction::Solo(_) => {
+                DirAction::VisibilityChanged => {
                     if let Some(scene) = &mut self.scene {
                         scene.hidden_ranges = self.dir.hidden_ranges();
                         scene.touch();
                     }
                 }
-                DirAction::AddFiles => self.io.pick_ifc(crate::io::Pick::Add),
+                DirAction::ColorsChanged => {
+                    if let Some(scene) = &mut self.scene {
+                        scene.range_colors = self.dir.color_ranges();
+                        scene.touch();
+                    }
+                }
+                DirAction::AddFiles(folder) => self.io.pick_ifc(crate::io::Pick::Add(folder)),
+                DirAction::Select(id) => {
+                    let range = id.and_then(|id| self.dir.file(id)).and_then(|f| f.part.as_ref()).map(|p| p.elements.clone());
+                    self.dir.selected_file = id.filter(|_| range.is_some());
+                    if let Some(scene) = &mut self.scene {
+                        scene.select_range(range);
+                    }
+                }
                 DirAction::Fit(id) => {
-                    let (Some(scene), Some(f)) = (&self.scene, self.dir.file(id)) else { continue };
+                    let (Some(scene), Some(part)) = (&self.scene, self.dir.file(id).and_then(|f| f.part.as_ref())) else {
+                        continue;
+                    };
                     let mut b = ifc_core::Aabb::EMPTY;
-                    for e in f.part.elements.clone() {
+                    for e in part.elements.clone() {
                         let eb = &scene.geometry.element_bounds[e as usize];
                         if eb.is_valid() {
                             b.union(eb);
@@ -411,17 +471,27 @@ impl ViewerApp {
                         self.camera.fit(&b, if aspect.is_finite() { aspect } else { 1.5 });
                     }
                 }
-                DirAction::Remove(id) => {
-                    let Some(part) = self.dir.take(id) else { continue };
-                    if self.dir.files.is_empty() {
-                        self.scene = None;
-                        self.section = SectionMode::Off;
-                        if let (Some(gpu), Some(rs)) = (&mut self.gpu, frame.wgpu_render_state()) {
-                            gpu.upload(rs, &ifc_core::ModelGeometry::default(), 0);
+                DirAction::Unload(id) => {
+                    if let Some(part) = self.dir.unload(id) {
+                        self.remove_geometry(&part, frame);
+                    }
+                }
+                DirAction::Reload(id) => {
+                    let Some(f) = self.dir.file(id) else { continue };
+                    let (name, folder) = (f.name.clone(), f.folder);
+                    if let Some(bytes) = &f.bytes {
+                        let bytes = bytes.to_vec();
+                        self.open_bytes(name, bytes, None, true, folder, ctx);
+                    } else if let Some(remote) = f.remote.clone() {
+                        self.server.busy = true;
+                        self.io.download(&self.server.settings, &remote, true, folder);
+                    }
+                }
+                DirAction::Delete(ids) => {
+                    for id in ids {
+                        if let Some(part) = self.dir.take(id) {
+                            self.remove_geometry(&part, frame);
                         }
-                    } else if let Some(scene) = &mut self.scene {
-                        scene.remove_part(&part);
-                        self.after_files_changed(frame);
                     }
                 }
             }
@@ -430,10 +500,7 @@ impl ViewerApp {
 
     pub(crate) fn fit_view(&mut self) {
         if let Some(scene) = &self.scene {
-            let b = match scene.selected {
-                Some(s) => scene.bounds_of(s),
-                None => scene.visible_bounds(),
-            };
+            let b = scene.selection_bounds().unwrap_or_else(|| scene.visible_bounds());
             let aspect = self.last_viewport.aspect_ratio();
             self.camera.scene_radius = Vec3::from(scene.geometry.bounds.size()).length() * 0.5;
             self.camera.fit(&b, if aspect.is_finite() { aspect } else { 1.5 });
@@ -441,13 +508,22 @@ impl ViewerApp {
     }
 
     pub(crate) fn set_selection(&mut self, sel: Option<ifc_core::ElementIndex>) {
+        self.dir.selected_file = None;
         if let Some(scene) = &mut self.scene {
-            if scene.selected != sel {
+            if scene.selected != sel || scene.selected_range.is_some() {
                 scene.select(sel);
                 for p in &mut self.plugins {
                     p.on_selection_changed(scene, sel);
                 }
             }
+        }
+    }
+
+    /// Áp lại màu theo loại IFC vào cảnh.
+    pub(crate) fn apply_type_colors(&mut self) {
+        if let Some(scene) = &mut self.scene {
+            scene.type_colors = self.type_colors.clone();
+            scene.touch();
         }
     }
 
@@ -457,6 +533,14 @@ impl ViewerApp {
         if dropped.is_empty() {
             return;
         }
+        // Thư mục đích: thư mục dưới con trỏ lúc thả (nếu tab Directory đang mở và biết vị trí
+        // chuột), nếu không thì thư mục đang chọn.
+        let dir_open = self.show_left && self.left_tab == LeftTab::Directory;
+        #[cfg(target_arch = "wasm32")]
+        let drop_pos = web_drag::last_pos();
+        #[cfg(not(target_arch = "wasm32"))]
+        let drop_pos = ctx.input(|i| i.pointer.latest_pos());
+        let target = drop_pos.filter(|_| dir_open).and_then(|p| self.dir.folder_at(p)).or(self.dir.active_folder);
         if self.scene.is_some() || !self.load_queue.is_empty() || self.loading.is_some() {
             self.left_tab = LeftTab::Directory;
             self.show_left = true;
@@ -465,7 +549,7 @@ impl ViewerApp {
             let name = f.path().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "model.ifc".into());
             #[cfg(not(target_arch = "wasm32"))]
             match f.bytes() {
-                Ok(bytes) => self.open_bytes(name, bytes, None, true, ctx),
+                Ok(bytes) => self.open_bytes(name, bytes, None, true, target, ctx),
                 Err(e) => self.notify(format!("Không đọc được file: {e}"), true),
             }
             #[cfg(target_arch = "wasm32")]
@@ -473,7 +557,7 @@ impl ViewerApp {
                 let io = self.io.clone();
                 wasm_bindgen_futures::spawn_local(async move {
                     match f.bytes_async().await {
-                        Ok(bytes) => io.emit(IoEvent::FileOpened { name, bytes, remote: None, add: true }),
+                        Ok(bytes) => io.emit(IoEvent::FileOpened { name, bytes, remote: None, add: true, folder: target }),
                         Err(e) => io.emit(IoEvent::Error(format!("Không đọc được file: {e}"))),
                     }
                 });
@@ -510,14 +594,18 @@ impl ViewerApp {
             if h && shift {
                 scene.show_all();
             } else if h {
-                if let Some(s) = scene.selected {
-                    scene.hidden_elements.insert(s);
+                let sel = scene.selection_elements();
+                if !sel.is_empty() {
+                    scene.hidden_elements.extend(sel);
+                    scene.select(None);
                     scene.touch();
                 }
             }
             if i {
-                if let Some(s) = scene.selected {
-                    scene.isolate(s);
+                let sel = scene.selection_elements();
+                if !sel.is_empty() {
+                    scene.isolated = Some(sel.into_iter().collect());
+                    scene.touch();
                 }
             }
         }
@@ -841,6 +929,8 @@ impl ViewerApp {
             return None;
         };
         let target = self.context.unwrap_or(ContextTarget { element: None, point: Vec3::ZERO, normal: Vec3::Z });
+        let mut color_cmd = None;
+        let has_colors = !scene.element_colors.is_empty() || !self.type_colors.is_empty();
         let mut item = |ui: &mut egui::Ui, text: &str, c: Cmd| {
             if ui.button(text).clicked() {
                 cmd = Some(c);
@@ -876,6 +966,18 @@ impl ViewerApp {
             }
             item(ui, "📊 Xuất Excel phần tử này…", Cmd::ExportSelection);
             ui.separator();
+            let own = scene.element_colors.get(&e).copied();
+            if let Some(c) = color_menu(ui, "🎨 Màu phần tử này", own) {
+                color_cmd = Some(Cmd::ColorElement(e, c));
+            }
+            let by_type = self.type_colors.get(&el.ifc_type).copied();
+            if let Some(c) = color_menu(ui, &format!("🎨 Màu cho tất cả {}", el.ifc_type), by_type) {
+                color_cmd = Some(Cmd::ColorType(el.ifc_type.clone(), c));
+            }
+            ui.separator();
+        }
+        if has_colors {
+            item(ui, "🎨 Bỏ màu tuỳ chỉnh (phần tử, loại)", Cmd::ClearColors);
         }
         item(ui, "👁 Hiện tất cả", Cmd::ShowAll);
         item(ui, "🔍 Xem toàn bộ mô hình", Cmd::FitAll);
@@ -883,11 +985,27 @@ impl ViewerApp {
             item(ui, "✂ Tắt mặt cắt", Cmd::SectionOff);
         }
         item(ui, "📷 Lưu view này", Cmd::SaveView);
-        cmd
+        color_cmd.or(cmd)
     }
 
     fn run_cmd(&mut self, cmd: Cmd) {
         match cmd {
+            Cmd::ColorType(t, c) => {
+                match c {
+                    Some(c) => self.type_colors.insert(t, c),
+                    None => self.type_colors.remove(&t),
+                };
+                self.apply_type_colors();
+                return;
+            }
+            Cmd::ClearColors => {
+                self.type_colors.clear();
+                if let Some(scene) = &mut self.scene {
+                    scene.element_colors.clear();
+                }
+                self.apply_type_colors();
+                return;
+            }
             Cmd::Fit(e) => {
                 self.set_selection(Some(e));
                 self.fit_view();
@@ -951,6 +1069,13 @@ impl ViewerApp {
                 }
             }
             Cmd::ShowAll => scene.show_all(),
+            Cmd::ColorElement(e, c) => {
+                match c {
+                    Some(c) => scene.element_colors.insert(e, c),
+                    None => scene.element_colors.remove(&e),
+                };
+                scene.touch();
+            }
             _ => {}
         }
     }
@@ -1025,7 +1150,7 @@ impl eframe::App for ViewerApp {
         let ctx = &ui.ctx().clone();
         self.handle_io(ctx);
         self.handle_loading(frame, ctx);
-        self.handle_dir_actions(frame);
+        self.handle_dir_actions(frame, ctx);
         self.handle_dropped_files(ctx);
         self.handle_shortcuts(ctx);
 
@@ -1050,6 +1175,7 @@ impl eframe::App for ViewerApp {
         eframe::set_value(storage, VIEWS_KEY, &self.views);
         eframe::set_value(storage, EXPORT_KEY, &self.export.choice);
         eframe::set_value(storage, FOLDERS_KEY, &self.dir.folders);
+        eframe::set_value(storage, TYPE_COLORS_KEY, &self.type_colors);
     }
 }
 
@@ -1060,5 +1186,60 @@ pub(crate) fn plugin_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         egui::CollapsingHeader::new(p.name()).default_open(true).show(ui, |ui| {
             p.ui(ui, PluginCtx { scene: app.scene.as_mut(), io: &io });
         });
+    }
+}
+
+/// Menu con chọn màu (bảng chọn màu ngay trong menu). Trả về `Some(Some(màu))` khi đổi màu,
+/// `Some(None)` khi bỏ màu.
+pub(crate) fn color_menu(ui: &mut egui::Ui, label: &str, current: Option<[u8; 3]>) -> Option<Option<[u8; 3]>> {
+    let mut out = None;
+    ui.menu_button(label, |ui| {
+        let mut c = current.map(|c| egui::Color32::from_rgb(c[0], c[1], c[2])).unwrap_or(egui::Color32::from_rgb(200, 120, 60));
+        if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
+            out = Some(Some([c.r(), c.g(), c.b()]));
+        }
+        if current.is_some() && ui.button("Bỏ màu (dùng màu gốc)").clicked() {
+            out = Some(None);
+            ui.close();
+        }
+    });
+    out
+}
+
+/// Theo dõi vị trí chuột khi kéo file từ máy vào trang web (egui không báo vị trí lúc này),
+/// để biết file được thả vào thư mục nào trong tab Directory.
+#[cfg(target_arch = "wasm32")]
+mod web_drag {
+    use std::cell::Cell;
+
+    use wasm_bindgen::prelude::*;
+    use wasm_bindgen::JsCast;
+
+    thread_local! {
+        static POS: Cell<Option<(f32, f32)>> = const { Cell::new(None) };
+    }
+
+    pub fn install() {
+        let Some(window) = web_sys::window() else { return };
+        let cb = Closure::<dyn FnMut(web_sys::DragEvent)>::new(move |e: web_sys::DragEvent| {
+            let (mut x, mut y) = (e.client_x() as f32, e.client_y() as f32);
+            // Đổi sang toạ độ trong canvas (điểm egui = CSS px khi không phóng to).
+            if let Some(c) = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id("ifc_canvas")) {
+                let r = c.get_bounding_client_rect();
+                x -= r.left() as f32;
+                y -= r.top() as f32;
+            }
+            POS.with(|p| p.set(Some((x, y))));
+        });
+        // Bắt ở pha capture: chạy trước trình xử lý của eframe (có thể chặn lan truyền).
+        for ev in ["dragover", "drop"] {
+            let _ = window.add_event_listener_with_callback_and_bool(ev, cb.as_ref().unchecked_ref(), true);
+        }
+        cb.forget();
+    }
+
+    /// Vị trí chuột lần cuối khi đang kéo file vào trang.
+    pub fn last_pos() -> Option<egui::Pos2> {
+        POS.with(|p| p.get()).map(|(x, y)| egui::pos2(x, y))
     }
 }

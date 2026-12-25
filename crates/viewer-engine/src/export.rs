@@ -50,6 +50,10 @@ pub fn scope_elements(scene: &Scene, scope: Scope) -> Vec<ElementIndex> {
     match scope {
         Scope::Visible => (0..n).filter(|&i| m.element(i).has_geometry && scene.is_visible(i)).collect(),
         Scope::All => (0..n).filter(|&i| !m.element(i).is_spatial).collect(),
+        Scope::Selection if scene.selected_range.is_some() => {
+            let r = scene.selected_range.clone().unwrap_or_default();
+            r.filter(|&i| !m.element(i).is_spatial).collect()
+        }
         Scope::Selection => match scene.selected {
             Some(s) => {
                 let d = m.descendants(s);

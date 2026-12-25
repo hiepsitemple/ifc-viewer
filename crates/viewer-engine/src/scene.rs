@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use ifc_core::merge::{self, Part};
 use ifc_core::{ElementIndex, IfcModel, ModelGeometry};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::gpu::STATE_WIDTH;
 use crate::picking::PickIndex;
@@ -26,6 +26,12 @@ pub struct Scene {
     /// Khi có giá trị: chỉ hiện các phần tử này ("cô lập").
     pub isolated: Option<FxHashSet<ElementIndex>>,
     pub selected: Option<ElementIndex>,
+    /// Chọn cả một file (đoạn phần tử của nó), khi bấm tên file trong tab Directory.
+    pub selected_range: Option<Range<u32>>,
+    /// Màu tuỳ chỉnh theo phần tử (ưu tiên cao nhất), theo loại IFC, theo file (đoạn phần tử).
+    pub element_colors: FxHashMap<ElementIndex, [u8; 3]>,
+    pub type_colors: BTreeMap<String, [u8; 3]>,
+    pub range_colors: Vec<(Range<u32>, [u8; 3])>,
     /// Đoạn phần tử của các file đang tắt (con mắt trong tab Directory).
     pub hidden_ranges: Vec<Range<u32>>,
     visible: Vec<bool>,
@@ -46,6 +52,10 @@ impl Scene {
             hidden_elements: Default::default(),
             isolated: None,
             selected: None,
+            selected_range: None,
+            element_colors: Default::default(),
+            type_colors: BTreeMap::new(),
+            range_colors: Vec::new(),
             hidden_ranges: Vec::new(),
             visible: Vec::new(),
             dirty: true,
@@ -84,6 +94,8 @@ impl Scene {
         self.hidden_storeys = self.hidden_storeys.iter().filter_map(|&e| map(e)).collect();
         self.isolated = self.isolated.take().map(|iso| iso.into_iter().filter_map(map).collect());
         self.selected = self.selected.and_then(map);
+        self.selected_range = None;
+        self.element_colors = self.element_colors.iter().filter_map(|(&e, &c)| map(e).map(|e| (e, c))).collect();
         self.refresh();
     }
 
@@ -139,7 +151,18 @@ impl Scene {
         !storey.is_some_and(|s| self.hidden_storeys.contains(&s))
     }
 
-    /// Nếu có thay đổi: tính lại và trả về dữ liệu texture trạng thái (RGBA/phần tử).
+    /// Màu tuỳ chỉnh của phần tử `i` (nếu có): phần tử > loại IFC > file.
+    pub fn custom_color(&self, i: ElementIndex) -> Option<[u8; 3]> {
+        if let Some(c) = self.element_colors.get(&i) {
+            return Some(*c);
+        }
+        if let Some(c) = self.type_colors.get(&self.model.element(i).ifc_type) {
+            return Some(*c);
+        }
+        self.range_colors.iter().find(|(r, _)| r.contains(&i)).map(|(_, c)| *c)
+    }
+
+    /// Nếu có thay đổi: tính lại và trả về dữ liệu texture trạng thái (2 texel RGBA/phần tử).
     pub fn take_state_update(&mut self) -> Option<Vec<u8>> {
         if !self.dirty {
             return None;
@@ -149,22 +172,64 @@ impl Scene {
         for i in 0..n {
             self.visible[i] = self.compute_visible(i as ElementIndex);
         }
-        let rows = (n as u32).div_ceil(STATE_WIDTH).max(1) as usize;
+        let rows = (n as u32 * 2).div_ceil(STATE_WIDTH).max(1) as usize;
         let mut rgba = vec![0u8; rows * STATE_WIDTH as usize * 4];
+        let any_color = !self.element_colors.is_empty() || !self.type_colors.is_empty() || !self.range_colors.is_empty();
         for i in 0..n {
-            rgba[i * 4] = if self.visible[i] { 255 } else { 0 };
+            rgba[i * 8] = if self.visible[i] { 255 } else { 0 };
+            if any_color {
+                if let Some(c) = self.custom_color(i as ElementIndex) {
+                    rgba[i * 8 + 4..i * 8 + 8].copy_from_slice(&[c[0], c[1], c[2], 255]);
+                }
+            }
+        }
+        if let Some(r) = &self.selected_range {
+            for i in r.clone() {
+                if (i as usize) < n {
+                    rgba[i as usize * 8 + 1] = 255;
+                }
+            }
         }
         if let Some(s) = self.selected {
-            rgba[s as usize * 4 + 1] = 255;
+            rgba[s as usize * 8 + 1] = 255;
         }
         Some(rgba)
     }
 
     pub fn select(&mut self, e: Option<ElementIndex>) {
-        if self.selected != e {
+        if self.selected != e || self.selected_range.is_some() {
             self.selected = e;
+            self.selected_range = None;
             self.dirty = true;
         }
+    }
+
+    /// Chọn cả một file (đoạn phần tử).
+    pub fn select_range(&mut self, r: Option<Range<u32>>) {
+        self.selected = None;
+        self.selected_range = r;
+        self.dirty = true;
+    }
+
+    /// Các phần tử đang chọn có hình (để ẩn / cô lập / phóng tới).
+    pub fn selection_elements(&self) -> Vec<ElementIndex> {
+        match (&self.selected_range, self.selected) {
+            (Some(r), _) => r.clone().collect(),
+            (None, Some(s)) => self.model.descendants(s),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Hộp bao phần đang chọn.
+    pub fn selection_bounds(&self) -> Option<ifc_core::Aabb> {
+        let mut b = ifc_core::Aabb::EMPTY;
+        for e in self.selection_elements() {
+            let eb = &self.geometry.element_bounds[e as usize];
+            if eb.is_valid() {
+                b.union(eb);
+            }
+        }
+        b.is_valid().then_some(b)
     }
 
     pub fn show_all(&mut self) {

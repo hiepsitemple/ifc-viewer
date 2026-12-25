@@ -1,6 +1,8 @@
 // Shader mô hình IFC.
 // Chạy được trên WebGPU, WebGL2 (wgpu GLES) và native: không dùng storage buffer,
-// trạng thái từng phần tử (ẩn/hiện, chọn) đọc từ một texture RGBA8.
+// trạng thái từng phần tử đọc từ một texture RGBA8, 2 texel/phần tử:
+//   texel 2i:   R = hiện, G = đang chọn
+//   texel 2i+1: RGB = màu ghi đè (sRGB), A = có ghi đè màu
 
 struct Globals {
     view_proj: mat4x4<f32>,
@@ -36,7 +38,10 @@ struct VertexOut {
 @vertex
 fn vs_main(v: VertexIn) -> VertexOut {
     var out: VertexOut;
-    let st = textureLoad(state_tex, vec2<i32>(i32(v.element % STATE_WIDTH), i32(v.element / STATE_WIDTH)), 0);
+    let k = v.element * 2u;
+    let st = textureLoad(state_tex, vec2<i32>(i32(k % STATE_WIDTH), i32(k / STATE_WIDTH)), 0);
+    let k2 = k + 1u;
+    let custom = textureLoad(state_tex, vec2<i32>(i32(k2 % STATE_WIDTH), i32(k2 / STATE_WIDTH)), 0);
     if (st.r < 0.5) {
         // Ẩn: đẩy đỉnh ra ngoài khối nhìn → tam giác bị loại.
         out.clip = vec4<f32>(2.0, 2.0, 2.0, 1.0);
@@ -50,6 +55,9 @@ fn vs_main(v: VertexIn) -> VertexOut {
     out.world = v.position;
     out.normal = v.normal;
     out.color = v.color;
+    if (custom.a > 0.5) {
+        out.color = vec4<f32>(custom.rgb, v.color.a);
+    }
     out.flags = vec4<f32>(st.g, st.b, 0.0, 0.0);
     return out;
 }
