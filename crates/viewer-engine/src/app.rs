@@ -206,6 +206,7 @@ pub struct ViewerApp {
     pub(crate) type_transparency: std::collections::BTreeMap<String, u8>,
     /// Bộ lọc theo thuộc tính.
     pub(crate) prop_filter: crate::filter::PropFilter,
+    pub(crate) list_filter: crate::elemlist::ListFilter,
     /// X-ray: mọi phần tử trong suốt (trừ phần tử đang chọn); độ đục khi trong suốt.
     pub(crate) view_anim: Option<ViewAnim>,
 }
@@ -325,6 +326,7 @@ impl ViewerApp {
             layout_key: String::new(),
             type_transparency,
             prop_filter: Default::default(),
+            list_filter: Default::default(),
             view_anim: None,
         };
 

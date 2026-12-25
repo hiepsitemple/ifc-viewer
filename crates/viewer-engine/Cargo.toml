@@ -21,6 +21,9 @@ serde     = { workspace = true }
 serde_json = { workspace = true }
 log       = { workspace = true }
 rustc-hash = { workspace = true }
+# Đọc danh sách cấu kiện từ file Excel
+calamine  = { workspace = true }
+encoding_rs = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ifc-core = { workspace = true, features = ["parallel", "json", "xlsx"] }
@@ -32,3 +35,7 @@ wasm-bindgen-futures = { workspace = true }
 rust_xlsxwriter      = { workspace = true, features = ["wasm"] }
 js-sys               = { workspace = true }
 web-sys = { workspace = true, features = ["Window", "Document", "Element", "Location", "Url", "UrlSearchParams", "Blob", "BlobPropertyBag", "HtmlAnchorElement", "DragEvent", "MouseEvent", "EventTarget", "DomRect"] }
+
+[dev-dependencies]
+# Tạo file Excel mẫu để kiểm tra phần đọc danh sách
+rust_xlsxwriter = { workspace = true }

@@ -15,6 +15,7 @@ pub enum Key {
     IfcType,
     ObjectType,
     Tag,
+    GlobalId,
     Description,
     TypeName,
     Storey,
@@ -29,6 +30,7 @@ impl Key {
             Key::IfcType => "Loại IFC".into(),
             Key::ObjectType => "ObjectType".into(),
             Key::Tag => "Tag".into(),
+            Key::GlobalId => "GlobalId".into(),
             Key::Description => "Mô tả".into(),
             Key::TypeName => "Type".into(),
             Key::Storey => "Tầng".into(),
@@ -46,6 +48,7 @@ pub fn value_of(m: &IfcModel, e: ElementIndex, key: &Key) -> Option<String> {
         Key::IfcType => Some(el.ifc_type.clone()),
         Key::ObjectType => non_empty(&el.object_type),
         Key::Tag => non_empty(&el.tag),
+        Key::GlobalId => Some(el.global_id.clone()).filter(|v| !v.is_empty()),
         Key::Description => non_empty(&el.description),
         Key::TypeName => el.type_object.as_ref().and_then(|t| non_empty(&t.name)),
         Key::Storey => el.storey.map(|s| m.element(s).label()),
@@ -87,6 +90,12 @@ pub enum FilterAction {
     Hide(Vec<ElementIndex>),
     GhostOthers(Vec<ElementIndex>),
     Color(Vec<ElementIndex>, [u8; 3]),
+    /// Tô mỗi nhóm một màu.
+    ColorGroups(Vec<(Vec<ElementIndex>, [u8; 3])>),
+    /// Chọn các phần tử (như Ctrl + bấm).
+    Select(Vec<ElementIndex>),
+    /// Bỏ mọi màu đã tô cho từng cấu kiện.
+    ClearColors,
     Reset,
 }
 
@@ -125,7 +134,8 @@ fn geometry_elements(m: &IfcModel) -> impl Iterator<Item = ElementIndex> + '_ {
 }
 
 impl PropFilter {
-    fn keys(&mut self, m: &IfcModel) -> &[(Key, u32)] {
+    /// Mọi thuộc tính có trong mô hình, kèm số phần tử có thuộc tính đó.
+    pub(crate) fn keys(&mut self, m: &IfcModel) -> &[(Key, u32)] {
         let s = stamp(m);
         if self.keys.as_ref().is_none_or(|(k, _)| *k != s) {
             self.values.clear();
@@ -138,6 +148,7 @@ impl PropFilter {
                     (Key::IfcType, true),
                     (Key::ObjectType, el.object_type.is_some()),
                     (Key::Tag, el.tag.is_some()),
+                    (Key::GlobalId, !el.global_id.is_empty()),
                     (Key::Description, el.description.is_some()),
                     (Key::TypeName, el.type_object.as_ref().is_some_and(|t| t.name.is_some())),
                     (Key::Storey, el.storey.is_some()),
@@ -289,35 +300,8 @@ impl PropFilter {
 
     /// Ô chọn thuộc tính, có ô tìm kiếm (mô hình Tekla có thể có hàng trăm thuộc tính).
     fn key_combo(&mut self, ui: &mut egui::Ui, m: &IfcModel, i: usize, id: egui::Id) {
-        let current = self.rules[i].key.label();
-        let mut chosen = None;
-        let search = self.key_search.trim().to_lowercase();
         let keys: Vec<(Key, u32)> = self.keys(m).to_vec();
-        egui::ComboBox::from_id_salt(id.with("key"))
-            .selected_text(RichText::new(current).strong())
-            .width(220.0)
-            .height(320.0)
-            .show_ui(ui, |ui| {
-                ui.add(egui::TextEdit::singleline(&mut self.key_search).hint_text("🔎 tìm thuộc tính (vd: profile, material)"));
-                let mut last_group = String::new();
-                for (k, n) in keys.iter().filter(|(k, _)| search.is_empty() || k.label().to_lowercase().contains(&search)) {
-                    let group = match k {
-                        Key::Prop(p, _) => p.clone(),
-                        _ => "Thuộc tính cơ bản".into(),
-                    };
-                    if group != last_group {
-                        ui.label(RichText::new(&group).small().weak());
-                        last_group = group;
-                    }
-                    let name = match k {
-                        Key::Prop(_, n) => n.clone(),
-                        other => other.label(),
-                    };
-                    if ui.selectable_label(self.rules[i].key == *k, format!("   {name}  ({n})")).clicked() {
-                        chosen = Some(k.clone());
-                    }
-                }
-            });
+        let chosen = key_combo(ui, id.with("key"), &keys, &self.rules[i].key, &mut self.key_search);
         if let Some(k) = chosen {
             let rule = &mut self.rules[i];
             if rule.key != k {
@@ -327,4 +311,37 @@ impl PropFilter {
             }
         }
     }
+}
+
+/// Ô chọn thuộc tính có ô tìm kiếm (mô hình Tekla có thể có hàng trăm thuộc tính).
+/// Trả về thuộc tính vừa chọn (nếu có).
+pub(crate) fn key_combo(ui: &mut egui::Ui, id: egui::Id, keys: &[(Key, u32)], current: &Key, search_text: &mut String) -> Option<Key> {
+    let mut chosen = None;
+    let search = search_text.trim().to_lowercase();
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(RichText::new(current.label()).strong())
+        .width(220.0)
+        .height(320.0)
+        .show_ui(ui, |ui| {
+            ui.add(egui::TextEdit::singleline(search_text).hint_text("🔎 tìm thuộc tính (vd: profile, material)"));
+            let mut last_group = String::new();
+            for (k, n) in keys.iter().filter(|(k, _)| search.is_empty() || k.label().to_lowercase().contains(&search)) {
+                let group = match k {
+                    Key::Prop(p, _) => p.clone(),
+                    _ => "Thuộc tính cơ bản".into(),
+                };
+                if group != last_group {
+                    ui.label(RichText::new(&group).small().weak());
+                    last_group = group;
+                }
+                let name = match k {
+                    Key::Prop(_, n) => n.clone(),
+                    other => other.label(),
+                };
+                if ui.selectable_label(current == k, format!("   {name}  ({n})")).clicked() {
+                    chosen = Some(k.clone());
+                }
+            }
+        });
+    chosen
 }

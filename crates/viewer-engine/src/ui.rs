@@ -370,6 +370,14 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
             ui.weak("Chọn thuộc tính (Tên, Profile, Vật liệu, Pset…), tick giá trị hoặc gõ chữ cần chứa.");
             filter_action = app.prop_filter.ui(ui, &scene.model);
         });
+        ui.add_space(6.0);
+        egui::CollapsingHeader::new(RichText::new("📋 Lọc theo danh sách").heading()).default_open(false).show(ui, |ui| {
+            ui.weak("Dán hoặc mở file Excel/CSV danh sách cấu kiện (Tag, Tên, GlobalId, Profile…), rồi lọc và tô màu theo danh sách. Có cột nhóm thì mỗi nhóm một màu.");
+            let keys = app.prop_filter.keys(&scene.model).to_vec();
+            if let Some(a) = app.list_filter.ui(ui, &scene.model, &keys, &app.io) {
+                filter_action = Some(a);
+            }
+        });
         ui.add_space(8.0);
         ui.heading("Tầng");
         ui.horizontal(|ui| {
@@ -476,6 +484,15 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
                     scene.element_colors.insert(e, c);
                 }
             }
+            FilterAction::ColorGroups(groups) => {
+                for (list, c) in groups {
+                    for e in list {
+                        scene.element_colors.insert(e, c);
+                    }
+                }
+            }
+            FilterAction::Select(list) => scene.select_many(list, false),
+            FilterAction::ClearColors => scene.element_colors.clear(),
             FilterAction::Reset => {
                 scene.show_all();
                 scene.element_transparency.clear();

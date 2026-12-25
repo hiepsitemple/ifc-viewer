@@ -15,6 +15,7 @@
 
 pub mod camera;
 pub mod directory;
+pub mod elemlist;
 pub mod export;
 pub mod filter;
 pub mod measure;

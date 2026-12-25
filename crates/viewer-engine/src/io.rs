@@ -120,6 +120,32 @@ impl Io {
         });
     }
 
+    /// Mở hộp thoại chọn một file bất kỳ (lọc theo đuôi); `done` nhận (tên, nội dung).
+    pub fn pick_file(&self, label: &str, exts: &[&str], done: impl FnOnce(String, Vec<u8>) + Send + 'static) {
+        let ctx = self.ctx.clone();
+        let label = label.to_owned();
+        let exts: Vec<String> = exts.iter().map(|e| e.to_string()).collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(move || {
+            if let Some(path) = rfd::FileDialog::new().add_filter(&label, &exts).pick_file() {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                match std::fs::read(&path) {
+                    Ok(bytes) => done(name, bytes),
+                    Err(e) => log::error!("không đọc được {}: {e}", path.display()),
+                }
+                ctx.request_repaint();
+            }
+        });
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Some(file) = rfd::AsyncFileDialog::new().add_filter(&label, &exts).pick_file().await {
+                let bytes = file.read().await;
+                done(file.file_name(), bytes);
+                ctx.request_repaint();
+            }
+        });
+    }
+
     /// Lưu dữ liệu ra file (native: hộp thoại lưu; web: tải xuống qua trình duyệt).
     pub fn save_file(&self, suggested_name: &str, bytes: Vec<u8>, mime: &str) {
         #[cfg(not(target_arch = "wasm32"))]

@@ -44,6 +44,10 @@ rustc-hash  = "2.1"
 bytemuck    = { version = "1.25", features = ["derive"] }
 rayon       = "1.12"
 rust_xlsxwriter = { version = "0.107", default-features = false }
+# Đọc file Excel (danh sách cấu kiện) — Rust thuần, chạy được trên WASM
+calamine = { version = "0.41", default-features = false }
+# Đọc CSV xuất từ Excel bản Windows (Windows-1252)
+encoding_rs = "0.8"
 
 # Viewer (wgpu lấy theo đúng phiên bản eframe dùng để tránh trùng lặp)
 eframe = { version = "0.38", default-features = false, features = [
