@@ -261,7 +261,7 @@ impl Measure {
                 if pointer.is_some_and(|p| label_rect.expand(14.0).contains(p)) {
                     let x = Rect::from_center_size(label_rect.right_top() + egui::vec2(8.0, 0.0), egui::vec2(16.0, 16.0));
                     painter.circle_filled(x.center(), 8.0, Color32::from_rgb(200, 50, 50));
-                    painter.text(x.center(), egui::Align2::CENTER_CENTER, "✖", egui::FontId::proportional(10.0), Color32::WHITE);
+                    painter.text(x.center(), egui::Align2::CENTER_CENTER, "✖", egui::FontId::proportional(12.0), Color32::WHITE);
                     self.delete_rects.push((i, x));
                 }
             }
@@ -317,7 +317,7 @@ fn dashed(painter: &egui::Painter, a: Pos2, b: Pos2, c: Color32) {
 
 /// Nhãn chữ có nền, tâm tại `at`. Trả về vùng nhãn.
 fn label(painter: &egui::Painter, at: Pos2, text: &str, c: Color32) -> Rect {
-    let galley = painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(13.0), Color32::from_gray(20));
+    let galley = painter.layout_no_wrap(text.to_owned(), egui::FontId::proportional(15.0), Color32::from_gray(20));
     let r = Rect::from_center_size(at, galley.size() + egui::vec2(10.0, 4.0));
     painter.rect(r, 4.0, Color32::from_rgba_unmultiplied(255, 255, 255, 235), Stroke::new(1.2, c), egui::StrokeKind::Inside);
     painter.galley(r.min + egui::vec2(5.0, 2.0), galley, Color32::from_gray(20));
@@ -369,7 +369,7 @@ fn draw_item(painter: &egui::Painter, vp: &Mat4, rect: Rect, item: &Item, z0: f6
             painter.add(egui::Shape::convex_polygon(tri, LEVEL_COLOR, Stroke::new(1.0, Color32::WHITE)));
             painter.line_segment([s + egui::vec2(-12.0, -11.0), s + egui::vec2(70.0, -11.0)], Stroke::new(1.2, LEVEL_COLOR));
             let text = elevation(p.z, z0);
-            let galley = painter.layout_no_wrap(text, egui::FontId::proportional(13.0), Color32::from_gray(15));
+            let galley = painter.layout_no_wrap(text, egui::FontId::proportional(15.0), Color32::from_gray(15));
             let pos = s + egui::vec2(10.0, -13.0 - galley.size().y);
             let r = Rect::from_min_size(pos, galley.size()).expand(2.0);
             painter.rect_filled(r, 2.0, Color32::from_rgba_unmultiplied(255, 255, 255, 220));

@@ -156,7 +156,7 @@ pub fn draw(painter: &egui::Painter, view: &Mat4, r: Rect, hover: Option<IVec3>,
     for (p, label) in [(Vec3::new(0.0, 1.75, -1.0), "B"), (Vec3::new(0.0, -1.75, -1.0), "N"), (Vec3::new(1.75, 0.0, -1.0), "Đ"), (Vec3::new(-1.75, 0.0, -1.0), "T")] {
         let (pos, depth) = project(&rot, r, p);
         let c = if depth > -0.5 { text } else { text.gamma_multiply(0.5) };
-        painter.text(pos, egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(11.0), c);
+        painter.text(pos, egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(12.5), c);
     }
 
     // Mặt hướng về camera, xa vẽ trước.

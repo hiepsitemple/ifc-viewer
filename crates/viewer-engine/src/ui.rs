@@ -13,7 +13,7 @@ use crate::section::{Axis, SectionMode};
 const MAX_ROWS_PER_GROUP: usize = 2000;
 
 pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
-    egui::Panel::top("top").show(root, |ui| {
+    egui::Panel::top("top").frame(crate::theme::bar_frame(true)).show(root, |ui| {
         ui.horizontal(|ui| {
             ui.toggle_value(&mut app.show_left, "📋").on_hover_text("Hiện/ẩn bảng trái");
             if app.server.settings.accounts && app.server.me.is_some() {
@@ -90,7 +90,7 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
 }
 
 pub fn status_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
-    egui::Panel::bottom("status").show(root, |ui| {
+    egui::Panel::bottom("status").frame(crate::theme::bar_frame(false)).show(root, |ui| {
         ui.horizontal(|ui| {
             if let Some(job) = &app.loading {
                 ui.spinner();
@@ -118,18 +118,27 @@ pub fn status_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
             if let Some((msg, err)) = app.messages.last() {
                 ui.separator();
                 let color = if *err { Color32::from_rgb(190, 40, 40) } else { Color32::from_rgb(40, 120, 60) };
-                ui.colored_label(color, msg);
+                ui.add(egui::Label::new(egui::RichText::new(msg).color(color)).truncate());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.weak(format!("GPU: {}", app.backend));
-                ui.weak("Chuột phải: xoay · Giữa/Shift: dời · Lăn: zoom · Trái: chọn, kéo quét vùng (Ctrl: thêm) · F: vừa khung · H: ẩn · I: cô lập");
+                // Gợi ý phím tắt chỉ hiện khi còn chỗ, không đè lên thông báo.
+                const HINT: &str = "Chuột phải: xoay · Giữa/Shift: dời · Lăn: zoom · Trái: chọn, kéo quét vùng (Ctrl: thêm) · F: vừa khung · H: ẩn · I: cô lập";
+                const SHORT: &str = "Chuột phải: xoay · Lăn: zoom · F: vừa khung";
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let fits = |t: &str| ui.fonts_mut(|f| f.layout_no_wrap(t.to_owned(), font.clone(), Color32::GRAY).size().x) + 16.0 < ui.available_width();
+                if fits(HINT) {
+                    ui.weak(HINT);
+                } else if fits(SHORT) {
+                    ui.weak(SHORT).on_hover_text(HINT);
+                }
             });
         });
     });
 }
 
 pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
-    egui::Panel::left("left").default_size(300.0).resizable(true).show(root, |ui| {
+    egui::Panel::left("left-panel").default_size(360.0).min_size(280.0).resizable(true).frame(crate::theme::side_frame()).show(root, |ui| {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut app.left_tab, LeftTab::Tree, "🌳 Cấu trúc");
             ui.selectable_value(&mut app.left_tab, LeftTab::Filters, "⏷ Bộ lọc");
@@ -636,7 +645,7 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
             app.io.logout(&app.server.settings);
         }
     });
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if ui.small_button("👤 Tài khoản").on_hover_text("Tên hiển thị, mật khẩu, tuỳ chỉnh").clicked() {
             app.open_account();
         }
@@ -752,7 +761,7 @@ pub(crate) fn confirm_delete_window(app: &mut ViewerApp, ctx: &egui::Context) {
 // ---------------------------------------------------------------------------
 
 pub fn right_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
-    egui::Panel::right("right").default_size(320.0).resizable(true).show(root, |ui| {
+    egui::Panel::right("right-panel").default_size(340.0).min_size(260.0).resizable(true).frame(crate::theme::side_frame()).show(root, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
             let open = std::mem::take(&mut app.open_section_panel).then_some(true);
             egui::CollapsingHeader::new("✂ Mặt cắt").default_open(false).open(open).show(ui, |ui| section_ui(app, ui));

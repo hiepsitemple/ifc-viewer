@@ -271,7 +271,7 @@ impl ViewerApp {
         web_drag::install();
         let export_choice: ExportChoice = cc.storage.and_then(|s| eframe::get_value(s, EXPORT_KEY)).unwrap_or_default();
 
-        egui_extras_style(&cc.egui_ctx);
+        crate::theme::apply(&cc.egui_ctx);
 
         let mut app = Self {
             gpu,
@@ -1380,7 +1380,7 @@ impl ViewerApp {
             None => self.cut_tool.then(|| "✂ Bấm lên một bề mặt để đặt mặt cắt tại đó · Esc để huỷ".to_owned()),
         };
         if let Some(text) = banner {
-            let galley = painter.layout_no_wrap(text, egui::FontId::proportional(14.0), egui::Color32::WHITE);
+            let galley = painter.layout_no_wrap(text, egui::FontId::proportional(15.0), egui::Color32::WHITE);
             let r = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 22.0), galley.size() + Vec2::new(20.0, 10.0));
             painter.rect_filled(r, 6.0, egui::Color32::from_rgba_unmultiplied(30, 40, 60, 210));
             painter.galley(r.min + Vec2::new(10.0, 5.0), galley, egui::Color32::WHITE);
@@ -1929,16 +1929,10 @@ fn draw_axes(painter: &egui::Painter, rect: Rect, cam: &OrbitCamera, _aspect: f3
         let d = view.transform_vector3(axis);
         let end = origin + Vec2::new(d.x, -d.y) * 28.0;
         painter.line_segment([origin, end], egui::Stroke::new(2.0, color));
-        painter.text(end, egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(12.0), color);
+        painter.text(end, egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(13.0), color);
     }
 }
 
-fn egui_extras_style(ctx: &egui::Context) {
-    ctx.set_visuals(egui::Visuals::light());
-    ctx.all_styles_mut(|s| {
-        s.spacing.item_spacing = Vec2::new(6.0, 4.0);
-    });
-}
 
 pub(crate) fn join_remote(dir: &str, name: &str) -> String {
     let dir = dir.trim().trim_matches('/');

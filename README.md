@@ -110,3 +110,5 @@ Dockerfile có 3 stage: build web WASM bằng trunk + wasm-opt rồi nén sẵn 
 Mã nguồn dự án: **MIT OR Apache-2.0**.
 
 Dự án dùng thư viện [`ifc-lite`](https://github.com/LTplus-AG/ifc-lite) (`ifc-lite-core`, `ifc-lite-geometry`) theo giấy phép **MPL-2.0**. Các crate này được dùng nguyên bản qua crates.io, không sửa đổi.
+
+Font giao diện [Inter](https://github.com/rsms/inter) (`crates/viewer-engine/assets/fonts/Inter.ttf`) theo giấy phép **SIL Open Font License 1.1**, xem `crates/viewer-engine/assets/fonts/OFL-Inter.txt`.

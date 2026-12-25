@@ -37,6 +37,7 @@ mod compare;
 mod account;
 mod quantity;
 mod clash;
+mod theme;
 mod app;
 mod start;
 mod ui;

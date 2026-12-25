@@ -271,17 +271,17 @@ fn project_card(ui: &mut egui::Ui, p: &ProjectInfo) -> egui::Response {
     };
     let text = ui.visuals().text_color();
     let weak = ui.visuals().weak_text_color();
-    painter.text(rect.min + Vec2::new(16.0, 18.0), egui::Align2::LEFT_TOP, icon, egui::FontId::proportional(22.0), text);
-    let name = painter.layout(p.name.clone(), egui::FontId::proportional(16.0), text, rect.width() - 64.0);
+    painter.text(rect.min + Vec2::new(16.0, 18.0), egui::Align2::LEFT_TOP, icon, egui::FontId::proportional(25.0), text);
+    let name = painter.layout(p.name.clone(), egui::FontId::proportional(17.0), text, rect.width() - 64.0);
     painter.galley(rect.min + Vec2::new(50.0, 16.0), name, text);
     let owner = match p.kind {
         ProjectKind::Personal | ProjectKind::Common => format!("Cá nhân · {}", p.owner),
         ProjectKind::Team => format!("Nhóm {}", p.owner),
     };
-    painter.text(Pos2::new(rect.left() + 16.0, rect.bottom() - 14.0), egui::Align2::LEFT_BOTTOM, owner, egui::FontId::proportional(12.0), weak);
+    painter.text(Pos2::new(rect.left() + 16.0, rect.bottom() - 14.0), egui::Align2::LEFT_BOTTOM, owner, egui::FontId::proportional(14.0), weak);
     // Huy hiệu quyền
     let badge = p.role.label();
-    let g = painter.layout_no_wrap(badge.to_owned(), egui::FontId::proportional(11.0), Color32::WHITE);
+    let g = painter.layout_no_wrap(badge.to_owned(), egui::FontId::proportional(13.0), Color32::WHITE);
     let br = Rect::from_min_size(Pos2::new(rect.right() - g.size().x - 26.0, rect.bottom() - 30.0), g.size() + Vec2::new(12.0, 6.0));
     let badge_color = match p.role {
         Role::Viewer => Color32::from_rgb(120, 130, 145),
