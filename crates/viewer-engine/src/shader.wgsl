@@ -1,7 +1,7 @@
 // Shader mô hình IFC.
 // Chạy được trên WebGPU, WebGL2 (wgpu GLES) và native: không dùng storage buffer,
 // trạng thái từng phần tử đọc từ một texture RGBA8, 2 texel/phần tử:
-//   texel 2i:   R = hiện, G = đang chọn, B = trong suốt (nhìn xuyên)
+//   texel 2i:   R = hiện, G = đang chọn, B = trong suốt (nhìn xuyên), A = độ đục khi trong suốt
 //   texel 2i+1: RGB = màu ghi đè (sRGB), A = có ghi đè màu
 
 struct Globals {
@@ -9,7 +9,7 @@ struct Globals {
     eye: vec4<f32>,
     // 6 mặt cắt: giữ phần có dot(n, p) + w >= 0
     planes: array<vec4<f32>, 6>,
-    // x: số mặt cắt, y: độ đục khi trong suốt (0..255), z: X-ray toàn bộ (0/1)
+    // x: số mặt cắt, y, z: chưa dùng
     params: vec4<u32>,
     highlight: vec4<f32>,
 };
@@ -31,7 +31,7 @@ struct VertexOut {
     @location(0) world: vec3<f32>,
     @location(1) normal: vec3<f32>,
     @location(2) color: vec4<f32>,
-    // x: đang chọn (0/1), y: trong suốt (0/1)
+    // x: đang chọn (0/1), y: trong suốt (0/1), z: độ đục khi trong suốt
     @location(3) @interpolate(flat) flags: vec4<f32>,
 };
 
@@ -60,10 +60,10 @@ fn vs_main(v: VertexIn) -> VertexOut {
     }
     // Phần tử đang chọn luôn đục để nổi lên khi các phần khác trong suốt.
     var ghost = 0.0;
-    if (st.g < 0.5 && (st.b > 0.5 || g.params.z == 1u)) {
+    if (st.g < 0.5 && st.b > 0.5) {
         ghost = 1.0;
     }
-    out.flags = vec4<f32>(st.g, ghost, 0.0, 0.0);
+    out.flags = vec4<f32>(st.g, ghost, st.a, 0.0);
     return out;
 }
 
@@ -99,10 +99,6 @@ fn shade(in: VertexOut, front: bool) -> vec4<f32> {
     return vec4<f32>(pow(lit, vec3<f32>(1.0 / 2.2)), alpha);
 }
 
-fn ghost_alpha() -> f32 {
-    return f32(g.params.y) / 255.0;
-}
-
 @fragment
 fn fs_main(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     if (clipped(in.world) || in.flags.y > 0.5) {
@@ -119,7 +115,7 @@ fn fs_transparent(in: VertexOut, @builtin(front_facing) front: bool) -> @locatio
     }
     let c = shade(in, front);
     if (in.flags.y > 0.5) {
-        return vec4<f32>(c.rgb, min(c.a, ghost_alpha()));
+        return vec4<f32>(c.rgb, min(c.a, in.flags.z));
     }
     return c;
 }
@@ -130,6 +126,9 @@ fn fs_ghost(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) v
     if (clipped(in.world) || in.flags.y < 0.5) {
         discard;
     }
+    if (in.flags.z < 0.004) {
+        discard;
+    }
     let c = shade(in, front);
-    return vec4<f32>(c.rgb, ghost_alpha());
+    return vec4<f32>(c.rgb, in.flags.z);
 }

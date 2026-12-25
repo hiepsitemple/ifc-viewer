@@ -75,16 +75,20 @@ pub const API_ME: &str = "/api/auth/me";
 pub const API_PASSWORD: &str = "/api/auth/password";
 /// `GET` → [`ProjectList`]; `POST` [`NewProject`] → [`ProjectInfo`];
 /// `DELETE /api/projects/{id}`; `GET /api/projects/{id}/files` → [`FileList`];
-/// `GET|PUT|DELETE /api/projects/{id}/files/{path}`.
+/// `GET|PUT|DELETE /api/projects/{id}/files/{path}`;
+/// thành viên: `GET|PUT /api/projects/{id}/members` ([`ProjectMembers`] / [`SetProjectMember`]),
+/// `DELETE /api/projects/{id}/members?user=..|team=..` (cần quyền Quản lý dự án).
 pub const API_PROJECTS: &str = "/api/projects";
 /// Quản trị (chỉ admin): `GET|POST /api/admin/users`, `PATCH /api/admin/users/{id}`,
 /// `GET|POST /api/admin/teams`, `DELETE /api/admin/teams/{id}`,
 /// `PUT|DELETE /api/admin/teams/{id}/members/{user_id}`.
 pub const API_ADMIN_USERS: &str = "/api/admin/users";
 pub const API_ADMIN_TEAMS: &str = "/api/admin/teams";
+/// Danh sách người / nhóm (tên) để thêm vào dự án.
+pub const API_PEOPLE: &str = "/api/people";
 /// Tên cookie phiên đăng nhập.
 pub const SESSION_COOKIE: &str = "ifc_session";
-/// Id của dự án "Chung" (các file nằm sẵn trong thư mục dữ liệu).
+/// Id dùng cho thư mục dữ liệu gốc khi server không bật tài khoản.
 pub const COMMON_PROJECT: i64 = 0;
 
 /// Quyền trong một dự án hoặc nhóm (tăng dần).
@@ -198,6 +202,56 @@ pub struct ProjectInfo {
     pub team_id: Option<i64>,
     /// Quyền của người đang đăng nhập.
     pub role: Role,
+}
+
+/// Thành viên của một dự án: một người hoặc cả một nhóm (đúng một trong hai id).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectMember {
+    #[serde(default)]
+    pub user_id: Option<i64>,
+    #[serde(default)]
+    pub team_id: Option<i64>,
+    /// Tên hiển thị (người) hoặc tên nhóm.
+    pub name: String,
+    pub role: Role,
+    /// Chủ dự án cá nhân: luôn là Quản lý, không bỏ được.
+    #[serde(default)]
+    pub fixed: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProjectMembers {
+    pub members: Vec<ProjectMember>,
+}
+
+/// Thêm / đổi quyền thành viên dự án (đúng một trong `user_id`, `team_id`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetProjectMember {
+    #[serde(default)]
+    pub user_id: Option<i64>,
+    #[serde(default)]
+    pub team_id: Option<i64>,
+    pub role: Role,
+}
+
+/// Người / nhóm để chọn khi thêm thành viên dự án.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PersonRef {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TeamRef {
+    pub id: i64,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct People {
+    pub users: Vec<PersonRef>,
+    pub teams: Vec<TeamRef>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

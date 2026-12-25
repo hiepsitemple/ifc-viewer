@@ -37,6 +37,9 @@ pub enum IoEvent {
     AdminUsers(Result<UserList, String>),
     AdminTeams(Result<TeamList, String>),
     AdminUser(Result<UserInfo, String>),
+    /// Thành viên dự án `0` (sau khi tải hoặc sửa).
+    Members(i64, Result<api_types::ProjectMembers, String>),
+    People(Result<api_types::People, String>),
     Error(String),
 }
 
@@ -413,6 +416,36 @@ impl Io {
     pub fn admin_remove_member(&self, s: &ServerSettings, team: i64, user: i64) {
         let path = format!("{}/{team}/members/{user}", api_types::API_ADMIN_TEAMS);
         self.admin_done(s.request("DELETE", &path, Vec::new()), "Đã bỏ thành viên");
+    }
+
+    // ---- Thành viên dự án (Quản lý dự án) ----
+
+    pub fn project_members(&self, s: &ServerSettings, project: i64) {
+        let io = self.clone();
+        let path = format!("{}/{project}/members", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| io.send(IoEvent::Members(project, parse_json(r))));
+    }
+
+    pub fn set_project_member(&self, s: &ServerSettings, project: i64, m: &api_types::SetProjectMember) {
+        let io = self.clone();
+        let path = format!("{}/{project}/members", api_types::API_PROJECTS);
+        ehttp::fetch(s.json(ehttp::Method::PUT, &path, m), move |r| io.send(IoEvent::Members(project, parse_json(r))));
+    }
+
+    pub fn remove_project_member(&self, s: &ServerSettings, project: i64, user: Option<i64>, team: Option<i64>) {
+        let io = self.clone();
+        let q = match (user, team) {
+            (Some(u), _) => format!("user={u}"),
+            (_, Some(t)) => format!("team={t}"),
+            _ => return,
+        };
+        let path = format!("{}/{project}/members?{q}", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("DELETE", &path, Vec::new()), move |r| io.send(IoEvent::Members(project, parse_json(r))));
+    }
+
+    pub fn people(&self, s: &ServerSettings) {
+        let io = self.clone();
+        ehttp::fetch(s.request("GET", api_types::API_PEOPLE, Vec::new()), move |r| io.send(IoEvent::People(parse_json(r))));
     }
 }
 

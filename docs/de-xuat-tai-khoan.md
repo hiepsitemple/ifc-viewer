@@ -42,7 +42,7 @@ Trạng thái: **đợt 1 đã triển khai** (đăng nhập, dự án, nhóm, p
 ### Tương thích
 
 - Chế độ `IFC_AUTH_TOKEN` hiện nay vẫn giữ.
-- Thư mục `/data` đang có trở thành dự án "Chung", mọi tài khoản đều xem được.
+- ~~Thư mục `/data` đang có trở thành dự án "Chung", mọi tài khoản đều xem được.~~ Đã bỏ: khi bật tài khoản, file chỉ nằm trong dự án.
 - Nếu không đặt `IFC_ADMIN_USER` thì server chạy như bây giờ, không có tài khoản.
 
 ## Chia làm 2 đợt

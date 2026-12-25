@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use api_types::{ProjectInfo, ProjectKind, Role, TeamInfo, TeamMember, UserInfo, COMMON_PROJECT};
+use api_types::{People, PersonRef, ProjectInfo, ProjectKind, ProjectMember, Role, TeamInfo, TeamMember, TeamRef, UserInfo};
 use argon2::password_hash::phc::PasswordHash;
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -52,7 +52,21 @@ CREATE TABLE IF NOT EXISTS projects (
     owner_team INTEGER REFERENCES teams(id),
     created    INTEGER NOT NULL
 );
+-- Thành viên dự án: một người (user_id) hoặc cả một nhóm (team_id).
+CREATE TABLE IF NOT EXISTS project_members (
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    user_id    INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    team_id    INTEGER REFERENCES teams(id) ON DELETE CASCADE,
+    role       TEXT NOT NULL,
+    CHECK ((user_id IS NULL) != (team_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS project_members_user ON project_members(project_id, user_id) WHERE user_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS project_members_team ON project_members(project_id, team_id) WHERE team_id IS NOT NULL;
 "#;
+
+/// Phiên bản dữ liệu (PRAGMA user_version).
+/// 1: dự án nhóm không còn mở cho cả nhóm; chỉ thành viên dự án mới thấy.
+const DB_VERSION: i64 = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -167,6 +181,17 @@ impl Db {
         // WAL: đọc không chặn ghi; an toàn khi mất điện giữa chừng.
         let _ = conn.pragma_update(None, "journal_mode", "WAL");
         conn.execute_batch(SCHEMA)?;
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        if version < 1 {
+            // Trước đây mọi thành viên nhóm đều vào được dự án của nhóm: giữ nguyên quyền đó
+            // bằng cách ghi họ thành thành viên dự án.
+            conn.execute(
+                "INSERT OR IGNORE INTO project_members (project_id, user_id, role)
+                 SELECT p.id, m.user_id, m.role FROM projects p JOIN team_members m ON m.team_id = p.owner_team",
+                [],
+            )?;
+        }
+        conn.pragma_update(None, "user_version", DB_VERSION)?;
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -430,29 +455,118 @@ impl Db {
     }
 
     /// Quyền của `user` trong dự án `p`, hoặc None nếu không được xem.
+    ///
+    /// Admin và chủ dự án cá nhân: Quản lý. Còn lại theo bảng thành viên dự án: quyền ghi
+    /// cho chính người đó hoặc cho một nhóm người đó thuộc về (lấy quyền cao nhất). Thuộc
+    /// nhóm chủ dự án thôi thì chưa đủ để thấy dự án.
     pub fn role_in(&self, user: &UserInfo, p: &ProjectRow) -> DbResult<Option<Role>> {
-        if user.is_admin {
+        if user.is_admin || p.owner_user == Some(user.id) {
             return Ok(Some(Role::Manager));
         }
-        if p.owner_user == Some(user.id) {
-            return Ok(Some(Role::Manager));
+        let conn = self.conn();
+        let mut st = conn.prepare_cached(
+            "SELECT role FROM project_members WHERE project_id = ?1
+             AND (user_id = ?2 OR team_id IN (SELECT team_id FROM team_members WHERE user_id = ?2))",
+        )?;
+        let roles = st.query_map(params![p.id, user.id], |r| r.get::<_, String>(0))?;
+        let mut best = None;
+        for r in roles {
+            best = best.max(Role::parse(&r?));
         }
-        match p.owner_team {
-            Some(t) => self.team_role(t, user.id),
-            None => Ok(None),
-        }
+        Ok(best)
     }
 
-    /// Quyền trong dự án `id` (kể cả dự án "Chung": mọi người Sửa, admin Quản lý).
     pub fn role_in_id(&self, user: &UserInfo, id: i64) -> DbResult<Option<Role>> {
-        if id == COMMON_PROJECT {
-            return Ok(Some(if user.is_admin { Role::Manager } else { Role::Editor }));
+        match self.project(id) {
+            Ok(p) => self.role_in(user, &p),
+            Err(DbError::NotFound) => Ok(None),
+            Err(e) => Err(e),
         }
-        let p = self.project(id)?;
-        self.role_in(user, &p)
     }
 
-    /// Các dự án `user` xem được, "Chung" đứng đầu.
+    /// Thành viên dự án (chủ dự án cá nhân đứng đầu, rồi người, rồi nhóm).
+    pub fn project_members(&self, p: &ProjectRow) -> DbResult<Vec<ProjectMember>> {
+        let mut out = Vec::new();
+        if let Some(owner) = p.owner_user {
+            let u = self.user(owner)?;
+            out.push(ProjectMember { user_id: Some(u.id), team_id: None, name: u.display_name, role: Role::Manager, fixed: true });
+        }
+        let conn = self.conn();
+        let mut st = conn.prepare(
+            "SELECT m.user_id, m.team_id, COALESCE(u.display_name || ' (' || u.username || ')', t.name), m.role
+             FROM project_members m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN teams t ON t.id = m.team_id
+             WHERE m.project_id = ?1 ORDER BY m.team_id IS NOT NULL, 3 COLLATE NOCASE",
+        )?;
+        let rows = st.query_map([p.id], |r| {
+            Ok(ProjectMember {
+                user_id: r.get(0)?,
+                team_id: r.get(1)?,
+                name: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                role: Role::parse(&r.get::<_, String>(3)?).unwrap_or(Role::Viewer),
+                fixed: false,
+            })
+        })?;
+        for m in rows {
+            let m = m?;
+            if out.first().is_some_and(|o| o.fixed && o.user_id == m.user_id) {
+                continue;
+            }
+            out.push(m);
+        }
+        Ok(out)
+    }
+
+    /// Thêm hoặc đổi quyền một người / một nhóm trong dự án.
+    pub fn set_project_member(&self, project: i64, user: Option<i64>, team: Option<i64>, role: Role) -> DbResult<()> {
+        match (user, team) {
+            (Some(u), None) => {
+                self.user(u)?;
+                self.conn().execute(
+                    "INSERT INTO project_members (project_id, user_id, role) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(project_id, user_id) WHERE user_id IS NOT NULL DO UPDATE SET role = excluded.role",
+                    params![project, u, role.as_str()],
+                )?;
+            }
+            (None, Some(t)) => {
+                let conn = self.conn();
+                let ok: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM teams WHERE id = ?1)", [t], |r| r.get(0))?;
+                if !ok {
+                    return Err(DbError::NotFound);
+                }
+                conn.execute(
+                    "INSERT INTO project_members (project_id, team_id, role) VALUES (?1, ?2, ?3)
+                     ON CONFLICT(project_id, team_id) WHERE team_id IS NOT NULL DO UPDATE SET role = excluded.role",
+                    params![project, t, role.as_str()],
+                )?;
+            }
+            _ => return invalid("chọn đúng một người hoặc một nhóm"),
+        }
+        Ok(())
+    }
+
+    pub fn remove_project_member(&self, project: i64, user: Option<i64>, team: Option<i64>) -> DbResult<()> {
+        let conn = self.conn();
+        match (user, team) {
+            (Some(u), None) => conn.execute("DELETE FROM project_members WHERE project_id = ?1 AND user_id = ?2", params![project, u])?,
+            (None, Some(t)) => conn.execute("DELETE FROM project_members WHERE project_id = ?1 AND team_id = ?2", params![project, t])?,
+            _ => return invalid("chọn đúng một người hoặc một nhóm"),
+        };
+        Ok(())
+    }
+
+    /// Mọi tài khoản đang hoạt động và mọi nhóm (chỉ tên), để chọn thành viên dự án.
+    pub fn people(&self) -> DbResult<People> {
+        let conn = self.conn();
+        let mut st = conn.prepare("SELECT id, username, display_name FROM users WHERE disabled = 0 ORDER BY username COLLATE NOCASE")?;
+        let users = st
+            .query_map([], |r| Ok(PersonRef { id: r.get(0)?, username: r.get(1)?, display_name: r.get(2)? }))?
+            .collect::<Result<_, _>>()?;
+        let mut st = conn.prepare("SELECT id, name FROM teams ORDER BY name COLLATE NOCASE")?;
+        let teams = st.query_map([], |r| Ok(TeamRef { id: r.get(0)?, name: r.get(1)? }))?.collect::<Result<_, _>>()?;
+        Ok(People { users, teams })
+    }
+
+    /// Các dự án `user` xem được.
     pub fn projects_for(&self, user: &UserInfo) -> DbResult<Vec<ProjectInfo>> {
         let rows: Vec<(ProjectRow, Option<String>, Option<String>)> = {
             let conn = self.conn();
@@ -470,14 +584,7 @@ impl Db {
             })?
             .collect::<Result<_, _>>()?
         };
-        let mut out = vec![ProjectInfo {
-            id: COMMON_PROJECT,
-            name: "Chung".into(),
-            kind: ProjectKind::Common,
-            owner: "Mọi người".into(),
-            team_id: None,
-            role: if user.is_admin { Role::Manager } else { Role::Editor },
-        }];
+        let mut out = Vec::new();
         for (p, user_name, team_name) in rows {
             let Some(role) = self.role_in(user, &p)? else { continue };
             let (kind, owner) = match (p.owner_team, team_name) {
@@ -518,15 +625,27 @@ mod tests {
         assert_eq!(db.role_in(&an, &personal).unwrap(), Some(Role::Manager));
         assert_eq!(db.role_in(&binh, &personal).unwrap(), None);
         assert_eq!(db.role_in(&admin, &personal).unwrap(), Some(Role::Manager));
+        // Thuộc nhóm thôi thì chưa thấy dự án nhóm: phải là thành viên dự án.
+        assert_eq!(db.role_in(&binh, &shared).unwrap(), None);
+        db.set_project_member(shared.id, Some(binh.id), None, Role::Manager).unwrap();
         assert_eq!(db.role_in(&binh, &shared).unwrap(), Some(Role::Manager));
+        assert_eq!(db.role_in(&chi, &shared).unwrap(), None);
+        // Thêm cả nhóm: mọi thành viên nhóm có quyền đó; quyền riêng cao hơn vẫn giữ.
+        db.set_project_member(shared.id, None, Some(team.id), Role::Viewer).unwrap();
         assert_eq!(db.role_in(&chi, &shared).unwrap(), Some(Role::Viewer));
+        assert_eq!(db.role_in(&binh, &shared).unwrap(), Some(Role::Manager));
         assert_eq!(db.role_in(&an, &shared).unwrap(), None);
-        assert_eq!(db.role_in_id(&an, COMMON_PROJECT).unwrap(), Some(Role::Editor));
+        assert_eq!(db.role_in_id(&an, 0).unwrap(), None);
+        assert_eq!(db.project_members(&shared).unwrap().len(), 2);
+        assert!(db.project_members(&personal).unwrap()[0].fixed);
 
         let names = |u: &UserInfo| db.projects_for(u).unwrap().into_iter().map(|p| p.name).collect::<Vec<_>>();
-        assert_eq!(names(&an), ["Chung", "Nhà An"]);
-        assert_eq!(names(&chi), ["Chung", "Cầu X"]);
-        assert_eq!(names(&admin), ["Chung", "Cầu X", "Nhà An"]);
+        assert_eq!(names(&an), ["Nhà An"]);
+        assert_eq!(names(&chi), ["Cầu X"]);
+        assert_eq!(names(&admin), ["Cầu X", "Nhà An"]);
+
+        db.remove_project_member(shared.id, None, Some(team.id)).unwrap();
+        assert_eq!(db.role_in(&chi, &shared).unwrap(), None);
 
         // Nhóm còn dự án thì không xoá được.
         assert!(db.delete_team(team.id).is_err());

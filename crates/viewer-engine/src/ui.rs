@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use egui::{Color32, RichText};
 use ifc_core::{ElementIndex, PropertySetKind};
 
-use crate::app::{join_remote, plugin_ui, LeftTab, ViewerApp};
+use crate::app::{plugin_ui, LeftTab, ViewerApp};
 use crate::io::Pick;
 use crate::section::{Axis, SectionMode};
 
@@ -53,7 +53,6 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
                 app.measure.tool = None;
             }
             measure_menu(app, ui, has_scene);
-            xray_menu(app, ui, has_scene);
             if ui.add_enabled(has_scene, egui::Button::new("📊 Xuất Excel")).on_hover_text("Chọn phần tử và thuộc tính để xuất ra file Excel").clicked() {
                 app.export.open = true;
             }
@@ -102,7 +101,7 @@ pub fn status_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.weak(format!("GPU: {}", app.backend));
-                ui.weak("Chuột trái: xoay · Phải/Shift: dời · Lăn: zoom · F: vừa khung · H: ẩn · I: cô lập");
+                ui.weak("Chuột phải: xoay · Giữa/Shift: dời · Lăn: zoom · Trái: chọn, kéo quét vùng (Ctrl: thêm) · F: vừa khung · H: ẩn · I: cô lập");
             });
         });
     });
@@ -135,7 +134,8 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
                     let more = if rest > 0 { format!(" (còn {rest} file chờ)") } else { String::new() };
                     format!("Đang nạp {}: {}{more}", j.name, j.text)
                 });
-                let actions = crate::directory::directory_ui(ui, &mut app.dir, loading);
+                let can_delete = app.server.settings.accounts && app.server.can_edit();
+                let actions = crate::directory::directory_ui(ui, &mut app.dir, loading, can_delete);
                 app.dir_actions.extend(actions);
             }
             LeftTab::Views => app.views_tab(ui),
@@ -331,7 +331,9 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     };
     let mut changed = false;
     let type_colors = &app.type_colors;
+    let type_alpha = &app.type_transparency;
     let mut color_change: Option<(String, Option<[u8; 3]>)> = None;
+    let mut alpha_change: Option<(String, Option<u8>)> = None;
     let mut filter_action = None;
     egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
         egui::CollapsingHeader::new(RichText::new("🔎 Lọc theo thuộc tính").heading()).default_open(true).show(ui, |ui| {
@@ -399,21 +401,23 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
                     }
                     changed = true;
                 }
-                match type_colors.get(ty) {
-                    Some(c) => {
-                        let mut c = *c;
-                        if ui.color_edit_button_srgb(&mut c).changed() {
-                            color_change = Some((ty.clone(), Some(c)));
-                        }
-                        if ui.small_button("✖").on_hover_text("Bỏ màu (dùng màu gốc)").clicked() {
-                            color_change = Some((ty.clone(), None));
-                        }
-                    }
-                    None => {
-                        if ui.small_button("🎨").on_hover_text("Đặt màu cho tất cả phần tử loại này").clicked() {
-                            color_change = Some((ty.clone(), Some(default_color(ty))));
-                        }
-                    }
+                // Màu + độ trong suốt cho cả loại.
+                let cur = type_colors.get(ty).copied();
+                let alpha = type_alpha.get(ty).copied().filter(|t| *t > 0);
+                if let Some(c) = cur {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                    ui.painter().circle(r.center(), 5.0, Color32::from_rgb(c[0], c[1], c[2]), egui::Stroke::new(1.0, Color32::from_gray(90)));
+                }
+                let label = match alpha {
+                    Some(t) => format!("🎨 ◌{t}%"),
+                    None => "🎨".to_owned(),
+                };
+                let edit = crate::app::color_menu(ui, &label, cur.or(Some(default_color(ty))).filter(|_| cur.is_some()), alpha);
+                if let Some(c) = edit.color {
+                    color_change = Some((ty.clone(), c));
+                }
+                if let Some(t) = edit.transparency {
+                    alpha_change = Some((ty.clone(), t));
                 }
             });
         }
@@ -432,7 +436,10 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
             FilterAction::Hide(list) => scene.hidden_elements.extend(list),
             FilterAction::GhostOthers(list) => {
                 let keep: rustc_hash::FxHashSet<ElementIndex> = list.into_iter().collect();
-                scene.ghosted = (0..scene.model.elements.len() as ElementIndex).filter(|i| !keep.contains(i)).collect();
+                scene.element_transparency = (0..scene.model.elements.len() as ElementIndex)
+                    .filter(|i| !keep.contains(i))
+                    .map(|i| (i, crate::app::GHOST))
+                    .collect();
             }
             FilterAction::Color(list, c) => {
                 for e in list {
@@ -441,8 +448,7 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
             }
             FilterAction::Reset => {
                 scene.show_all();
-                scene.ghosted.clear();
-                app.xray = false;
+                scene.element_transparency.clear();
             }
         }
         changed = true;
@@ -454,6 +460,13 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         match c {
             Some(c) => app.type_colors.insert(t, c),
             None => app.type_colors.remove(&t),
+        };
+        app.apply_type_colors();
+    }
+    if let Some((t, a)) = alpha_change {
+        match a {
+            Some(a) => app.type_transparency.insert(t, a),
+            None => app.type_transparency.remove(&t),
         };
         app.apply_type_colors();
     }
@@ -544,103 +557,36 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     }
 
     let upload_enabled = app.server.info.as_ref().is_some_and(|i| i.upload_enabled) && app.server.can_edit();
-    if accounts && upload_enabled {
+    if app.server.info.is_some() {
         ui.add_space(4.0);
-        let b = egui::Button::new(egui::RichText::new("📥 Import file IFC vào dự án…").size(15.0)).min_size(egui::vec2(ui.available_width(), 30.0));
-        if ui.add(b).on_hover_text("Chọn một hoặc nhiều file .ifc trên máy: tải lên NAS và mở luôn trong khung xem").clicked() {
+        let text = if accounts { "📥 Import file IFC vào dự án…" } else { "📥 Import file IFC lên NAS…" };
+        let b = egui::Button::new(egui::RichText::new(text).size(15.0)).min_size(egui::vec2(ui.available_width(), 30.0));
+        let r = ui.add_enabled(upload_enabled, b);
+        let r = if upload_enabled {
+            r.on_hover_text("Chọn một hoặc nhiều file .ifc trên máy: tải lên NAS và mở luôn trong khung xem")
+        } else if app.server.can_edit() {
+            r.on_disabled_hover_text("Server không bật upload (IFC_ENABLE_UPLOAD=false)")
+        } else {
+            r.on_disabled_hover_text("Bạn chỉ có quyền Xem trong dự án này")
+        };
+        if r.clicked() {
             app.io.pick_ifc(Pick::Upload);
         }
-        if app.server.files.is_empty() && !app.server.busy {
-            ui.weak("Dự án chưa có file nào. Bấm Import để đưa mô hình lên NAS.");
-        }
-    }
-    if app.server.info.is_some() {
-        ui.separator();
-        ui.collapsing("⬆ Tải lên NAS", |ui| {
-            if !upload_enabled {
-                if app.server.can_edit() {
-                    ui.weak("Server không bật upload (IFC_ENABLE_UPLOAD=false).");
-                } else {
-                    ui.weak("Bạn chỉ có quyền Xem trong dự án này.");
+        ui.add_space(4.0);
+        let n = app.server.files.len();
+        ui.horizontal_wrapped(|ui| {
+            if n == 0 && !app.server.busy {
+                ui.weak(if upload_enabled { "Chưa có file nào. Bấm Import để đưa mô hình lên NAS." } else { "Chưa có file nào." });
+            } else {
+                ui.weak(format!("{n} file của dự án nằm trong tab"));
+                if ui.link("📁 Directory").clicked() {
+                    app.left_tab = LeftTab::Directory;
                 }
-                return;
-            }
-            ui.horizontal(|ui| {
-                ui.label("Thư mục");
-                ui.text_edit_singleline(&mut app.server.upload_dir);
-            });
-            ui.checkbox(&mut app.server.overwrite, "Ghi đè nếu đã có");
-            if ui.button("Chọn file trên máy và tải lên…").clicked() {
-                app.io.pick_ifc(Pick::Upload);
-            }
-            let local: Vec<(String, std::sync::Arc<Vec<u8>>)> =
-                app.dir.files.iter().filter_map(|f| f.bytes.clone().map(|b| (f.name.clone(), b))).collect();
-            for (name, bytes) in local {
-                if ui.button(format!("Tải file đang mở ({name}) lên")).clicked() {
-                    let path = join_remote(&app.server.upload_dir, &name);
-                    app.start_upload(path, bytes.to_vec());
-                }
+                ui.weak("(bấm 👁 để nạp).");
             }
         });
     }
-
-    ui.separator();
-    ui.horizontal(|ui| {
-        ui.label("🔍");
-        ui.text_edit_singleline(&mut app.server.filter);
-    });
-    let filter = app.server.filter.to_lowercase();
-    let mut open = None;
-    let mut delete = None;
-    let can_delete = accounts && app.server.can_edit();
-    let has_scene = app.scene.is_some();
-    egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-        if app.server.files.is_empty() {
-            ui.weak("Không có file .ifc nào (hoặc chưa kết nối).");
-        }
-        for f in app.server.files.iter().filter(|f| filter.is_empty() || f.path.to_lowercase().contains(&filter)) {
-            ui.horizontal(|ui| {
-                if has_scene
-                    && ui.small_button("➕").on_hover_text("Thêm vào mô hình đang xem (xem nhiều file cùng lúc)").clicked()
-                {
-                    open = Some((f.path.clone(), true));
-                }
-                let r = ui
-                    .selectable_label(false, format!("📄 {}", f.path))
-                    .on_hover_text(format!("{:.2} MB – bấm để mở (thay mô hình đang xem)", f.size as f64 / 1e6));
-                if r.clicked() {
-                    open = Some((f.path.clone(), false));
-                }
-                r.context_menu(|ui| {
-                    if ui.button("📂 Mở (thay mô hình đang xem)").clicked() {
-                        open = Some((f.path.clone(), false));
-                    }
-                    if ui.button("➕ Thêm vào mô hình đang xem").clicked() {
-                        open = Some((f.path.clone(), true));
-                    }
-                    if can_delete {
-                        ui.separator();
-                        if ui.button("🗑 Xoá file trên NAS…").clicked() {
-                            delete = Some(f.path.clone());
-                        }
-                    }
-                });
-            });
-        }
-    });
-    if let Some(p) = delete {
-        app.server.confirm_delete = Some(crate::app::ConfirmDelete::File(p));
-    }
     confirm_delete_ui(app, ui);
-    if let Some((path, add)) = open {
-        app.server.busy = true;
-        app.server.status = format!("Đang tải {path}…");
-        let folder = if add { app.dir.active_folder } else { None };
-        app.io.download(&app.server.settings, &path, add, folder);
-        if add {
-            app.left_tab = LeftTab::Directory;
-        }
-    }
 }
 
 /// Người đăng nhập, chọn / tạo dự án. Trả về false khi chưa đăng nhập (không hiện danh sách file).
@@ -665,25 +611,16 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
                 format!("\nNhóm: {}", me.teams.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "))
             }
         ));
-        if me.user.is_admin && ui.small_button("⚙ Quản trị").on_hover_text("Tài khoản và nhóm").clicked() {
-            app.open_admin();
-        }
         if ui.small_button("Đăng xuất").clicked() {
             app.io.logout(&app.server.settings);
         }
     });
-    ui.collapsing("🔑 Đổi mật khẩu", |ui| {
-        egui::Grid::new("pw").num_columns(2).show(ui, |ui| {
-            ui.label("Mật khẩu cũ");
-            ui.add(egui::TextEdit::singleline(&mut app.server.pw_old).password(true));
-            ui.end_row();
-            ui.label("Mật khẩu mới");
-            ui.add(egui::TextEdit::singleline(&mut app.server.pw_new).password(true));
-            ui.end_row();
-        });
-        let ok = !app.server.pw_old.is_empty() && app.server.pw_new.chars().count() >= 8;
-        if ui.add_enabled(ok, egui::Button::new("Đổi mật khẩu")).on_disabled_hover_text("Mật khẩu mới tối thiểu 8 ký tự").clicked() {
-            app.io.change_password(&app.server.settings, &app.server.pw_old, &app.server.pw_new);
+    ui.horizontal(|ui| {
+        if ui.small_button("🔑 Đổi mật khẩu").clicked() {
+            app.server.show_password = true;
+        }
+        if me.user.is_admin && ui.small_button("⚙ Quản trị hệ thống").on_hover_text("Tài khoản và nhóm (chỉ admin)").clicked() {
+            app.open_admin();
         }
     });
 
@@ -693,9 +630,8 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     let mut groups: Vec<(String, Vec<&api_types::ProjectInfo>)> = Vec::new();
     for p in &app.server.projects {
         let group = match p.kind {
-            ProjectKind::Common => "Chung".to_owned(),
             ProjectKind::Personal if p.owner == me.user.display_name && p.role == Role::Manager => "Của tôi".to_owned(),
-            ProjectKind::Personal => format!("Của {}", p.owner),
+            ProjectKind::Personal | ProjectKind::Common => format!("Của {}", p.owner),
             ProjectKind::Team => format!("Nhóm {}", p.owner),
         };
         match groups.iter_mut().find(|g| g.0 == group) {
@@ -720,13 +656,22 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
             }
         });
     });
+    let mut members = false;
     if let Some(p) = app.server.projects.iter().find(|p| p.id == current) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.weak(format!("Quyền của bạn: {}", p.role.label()));
-            if p.kind != ProjectKind::Common && p.role == Role::Manager && ui.small_button("🗑 Xoá dự án…").clicked() {
-                delete = Some((p.id, p.name.clone()));
+            if p.role == Role::Manager {
+                if ui.small_button("👥 Thành viên dự án…").on_hover_text("Quản lý ai / nhóm nào được vào dự án này").clicked() {
+                    members = true;
+                }
+                if ui.small_button("🗑 Xoá dự án…").clicked() {
+                    delete = Some((p.id, p.name.clone()));
+                }
             }
         });
+    }
+    if members {
+        app.open_members();
     }
     if let Some(id) = pick {
         app.select_project(id);
@@ -738,6 +683,39 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     true
 }
 
+/// Cửa sổ đổi mật khẩu (mọi tài khoản).
+pub(crate) fn password_window(app: &mut ViewerApp, ctx: &egui::Context) {
+    if !app.server.show_password || app.server.me.is_none() {
+        return;
+    }
+    let mut open = true;
+    egui::Window::new("🔑 Đổi mật khẩu")
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            egui::Grid::new("pw").num_columns(2).show(ui, |ui| {
+                ui.label("Mật khẩu hiện tại");
+                ui.add(egui::TextEdit::singleline(&mut app.server.pw_old).password(true));
+                ui.end_row();
+                ui.label("Mật khẩu mới");
+                ui.add(egui::TextEdit::singleline(&mut app.server.pw_new).password(true));
+                ui.end_row();
+            });
+            ui.weak("Tối thiểu 8 ký tự. Các phiên đăng nhập khác của bạn sẽ bị đăng xuất.");
+            let ok = !app.server.pw_old.is_empty() && app.server.pw_new.chars().count() >= 8;
+            if ui.add_enabled(ok, egui::Button::new("Đổi mật khẩu")).on_disabled_hover_text("Mật khẩu mới tối thiểu 8 ký tự").clicked() {
+                app.io.change_password(&app.server.settings, &app.server.pw_old, &app.server.pw_new);
+            }
+        });
+    if !open {
+        app.server.show_password = false;
+        app.server.pw_old.clear();
+        app.server.pw_new.clear();
+    }
+}
+
 fn confirm_delete_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     confirm_delete_window(app, &ui.ctx().clone());
 }
@@ -746,7 +724,7 @@ pub(crate) fn confirm_delete_window(app: &mut ViewerApp, ctx: &egui::Context) {
     use crate::app::ConfirmDelete;
     let Some(c) = app.server.confirm_delete.clone() else { return };
     let text = match &c {
-        ConfirmDelete::File(p) => format!("Xoá file \"{p}\" khỏi NAS? Không lấy lại được từ viewer."),
+        ConfirmDelete::File(p, _) => format!("Xoá file \"{p}\" khỏi dự án trên NAS? Mọi thành viên dự án sẽ không thấy file này nữa; không lấy lại được từ viewer."),
         ConfirmDelete::Project(_, n) => {
             format!("Xoá dự án \"{n}\"? Dự án biến mất khỏi danh sách của mọi người; thư mục file được chuyển vào _projects/_deleted trên NAS (admin lấy lại được).")
         }
@@ -758,7 +736,12 @@ pub(crate) fn confirm_delete_window(app: &mut ViewerApp, ctx: &egui::Context) {
         ui.horizontal(|ui| {
             if ui.button("🗑 Xoá").clicked() {
                 match &c {
-                    ConfirmDelete::File(p) => app.io.delete_file(&app.server.settings, p),
+                    ConfirmDelete::File(p, id) => {
+                        app.io.delete_file(&app.server.settings, p);
+                        if let Some(id) = id {
+                            app.dir_actions.push(crate::directory::DirAction::Delete(vec![*id]));
+                        }
+                    }
                     ConfirmDelete::Project(id, _) => app.io.delete_project(&app.server.settings, *id),
                 }
                 close = true;
@@ -896,7 +879,8 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         ui.weak("Chưa mở mô hình.");
         return;
     };
-    if let (Some(r), Some(f)) = (&scene.selected_range, app.dir.selected_file.and_then(|id| app.dir.file(id))) {
+    let files: Vec<&crate::directory::ModelFile> = app.dir.selected_files.iter().filter_map(|id| app.dir.file(*id)).collect();
+    if let ([f], [r]) = (files.as_slice(), scene.selected_ranges.as_slice()) {
         ui.label(RichText::new(format!("📄 {}", f.display())).strong());
         egui::Grid::new("file-attrs").num_columns(2).striped(true).show(ui, |ui| {
             let mut row = |k: &str, v: String| {
@@ -928,8 +912,38 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         });
         return;
     }
+    if scene.multi_selection() {
+        // Chọn nhiều (Ctrl + bấm, quét vùng, nhiều file): tóm tắt.
+        let list = scene.selection_elements();
+        let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
+        for &e in &list {
+            let el = scene.model.element(e);
+            if el.has_geometry {
+                *counts.entry(el.ifc_type.as_str()).or_insert(0) += 1;
+            }
+        }
+        let n: u32 = counts.values().sum();
+        ui.label(RichText::new(format!("{n} cấu kiện đang chọn")).strong());
+        for f in &files {
+            ui.label(format!("📄 {}", f.display()));
+        }
+        ui.weak("H: ẩn · I: chỉ hiện · F: phóng tới · Esc: bỏ chọn · chuột phải lên phần đang chọn để thêm thao tác");
+        ui.add_space(4.0);
+        egui::Grid::new("multi-types").num_columns(2).striped(true).show(ui, |ui| {
+            for (t, k) in counts {
+                ui.label(t);
+                ui.label(k.to_string());
+                ui.end_row();
+            }
+        });
+        if let Some(sel) = scene.selected {
+            ui.separator();
+            ui.weak(format!("Phần tử bấm sau cùng: {}", scene.model.element(sel).label()));
+        }
+        return;
+    }
     let Some(sel) = scene.selected else {
-        ui.weak("Bấm vào một đối tượng trong khung 3D hoặc trong cây để xem thuộc tính.");
+        ui.weak("Bấm vào một đối tượng trong khung 3D hoặc trong cây để xem thuộc tính.\nGiữ Ctrl + bấm hoặc kéo chuột trái quét vùng để chọn nhiều.");
         return;
     };
     let m = &scene.model;
@@ -1035,36 +1049,6 @@ fn measure_menu(app: &mut ViewerApp, ui: &mut egui::Ui, has_scene: bool) {
         })
         .response
         .on_hover_text("Đo khoảng cách, khoảng cách tới mặt / cạnh, cao độ điểm");
-    });
-}
-
-fn xray_menu(app: &mut ViewerApp, ui: &mut egui::Ui, has_scene: bool) {
-    let any = app.xray || app.scene.as_ref().is_some_and(|s| s.any_ghost());
-    ui.add_enabled_ui(has_scene, |ui| {
-        let text = if any { RichText::new("👻 Trong suốt ▾").strong().color(Color32::from_rgb(90, 90, 200)) } else { RichText::new("👻 Trong suốt ▾") };
-        ui.menu_button(text, |ui| {
-            if ui.checkbox(&mut app.xray, "X-ray: nhìn xuyên toàn bộ mô hình").changed() {
-                if let Some(s) = &mut app.scene {
-                    s.touch();
-                }
-            }
-            ui.weak("Phần tử đang chọn vẫn hiện đục để dễ so sánh.");
-            ui.add(egui::Slider::new(&mut app.ghost_opacity, 0.05..=0.8).text("độ đục"));
-            ui.separator();
-            ui.weak("Làm trong suốt từng phần: chuột phải lên cấu kiện,\nlên file trong tab Directory, hoặc dùng bộ lọc thuộc tính.");
-            if ui.add_enabled(any, egui::Button::new("Bỏ trong suốt tất cả")).clicked() {
-                app.xray = false;
-                if let Some(s) = &mut app.scene {
-                    s.ghosted.clear();
-                    s.touch();
-                }
-                for f in &mut app.dir.files {
-                    f.ghost = false;
-                }
-                app.dir_actions.push(crate::directory::DirAction::ColorsChanged);
-                ui.close();
-            }
-        });
     });
 }
 

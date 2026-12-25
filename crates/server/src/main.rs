@@ -111,7 +111,6 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
 
 pub fn build_router(cfg: Arc<App>) -> Router {
     use api_types::*;
-    let files_put = if cfg.db.is_some() { put(accounts::put_common_file) } else { put(api::put_file) };
     let project_file = format!("{API_PROJECTS}/{{id}}/files/{{*path}}");
     let api = Router::new()
         .route(API_INFO, get(api::info))
@@ -120,7 +119,7 @@ pub fn build_router(cfg: Arc<App>) -> Router {
             &format!("{API_FILES}/{{*path}}"),
             get(api::get_file)
                 // Upload tự giới hạn dung lượng khi stream, nên tắt giới hạn mặc định 2 MB của axum.
-                .merge(files_put)
+                .put(api::put_file)
                 .layer(DefaultBodyLimit::disable()),
         )
         // Tài khoản (trả 404 khi server không bật tài khoản)
@@ -131,6 +130,11 @@ pub fn build_router(cfg: Arc<App>) -> Router {
         .route(API_PROJECTS, get(accounts::list_projects).post(accounts::create_project))
         .route(&format!("{API_PROJECTS}/{{id}}"), axum::routing::delete(accounts::delete_project))
         .route(&format!("{API_PROJECTS}/{{id}}/files"), get(accounts::project_files))
+        .route(
+            &format!("{API_PROJECTS}/{{id}}/members"),
+            get(accounts::project_members).put(accounts::set_project_member).delete(accounts::remove_project_member),
+        )
+        .route(API_PEOPLE, get(accounts::people))
         .route(
             &project_file,
             get(accounts::get_project_file)
@@ -290,6 +294,19 @@ mod tests {
         };
         let res = app.clone().oneshot(put(&an_t, format!("/api/projects/{pt}/files/KC/dam.ifc"))).await.unwrap();
         assert_eq!(res.status(), StatusCode::CREATED);
+        // Bình thuộc nhóm nhưng chưa là thành viên dự án: không thấy dự án
+        assert_eq!(call(&app, Method::GET, &format!("/api/projects/{pt}/files"), Some(&binh_t), None).await.0, StatusCode::NOT_FOUND);
+        // Bình không phải Quản lý dự án: không sửa thành viên được
+        let add_binh = json!({"user_id": binh_id, "role": "viewer"});
+        assert_eq!(call(&app, Method::PUT, &format!("/api/projects/{pt}/members"), Some(&binh_t), Some(add_binh.clone())).await.0, StatusCode::NOT_FOUND);
+        // An (Quản lý dự án, người tạo) thêm Bình với quyền Xem
+        let (code, members) = call(&app, Method::PUT, &format!("/api/projects/{pt}/members"), Some(&an_t), Some(add_binh)).await;
+        assert_eq!(code, StatusCode::OK, "{members}");
+        assert_eq!(members["members"].as_array().unwrap().len(), 2);
+        // An không tự hạ quyền của mình được
+        let demote = json!({"user_id": an_id, "role": "viewer"});
+        assert_eq!(call(&app, Method::PUT, &format!("/api/projects/{pt}/members"), Some(&an_t), Some(demote)).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call(&app, Method::GET, "/api/people", Some(&binh_t), None).await.0, StatusCode::OK);
         // Bình chỉ Xem: không upload được, nhưng liệt kê và tải được
         let res = app.clone().oneshot(put(&binh_t, format!("/api/projects/{pt}/files/b.ifc"))).await.unwrap();
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
@@ -301,12 +318,12 @@ mod tests {
         assert_eq!(call(&app, Method::GET, &format!("/api/projects/{po}/files"), Some(&binh_t), None).await.0, StatusCode::NOT_FOUND);
         let (_, projects) = call(&app, Method::GET, "/api/projects", Some(&binh_t), None).await;
         let names: Vec<_> = projects["projects"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().to_owned()).collect();
-        assert_eq!(names, ["Chung", "Cầu X"]);
+        assert_eq!(names, ["Cầu X"]);
 
-        // Dự án Chung: thấy file sẵn có, KHÔNG thấy thư mục _projects
-        let (_, common) = call(&app, Method::GET, "/api/projects/0/files", Some(&binh_t), None).await;
-        let paths: Vec<_> = common["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap().to_owned()).collect();
-        assert_eq!(paths, ["chung.ifc"]);
+        // Đã bật tài khoản: thư mục gốc (trước đây là dự án "Chung") không truy cập được nữa
+        assert_eq!(call(&app, Method::GET, "/api/projects/0/files", Some(&binh_t), None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call(&app, Method::GET, "/api/files", Some(&admin), None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(call(&app, Method::GET, "/api/files/chung.ifc", Some(&admin), None).await.0, StatusCode::NOT_FOUND);
         let folder = std::fs::read_dir(dir.join("_projects")).unwrap().flatten().next().unwrap().file_name();
         let sneaky = format!("/api/files/_projects/{}/KC/dam.ifc", api_types::encode_path(folder.to_str().unwrap()));
         assert_eq!(call(&app, Method::GET, &sneaky, Some(&an_t), None).await.0, StatusCode::NOT_FOUND);

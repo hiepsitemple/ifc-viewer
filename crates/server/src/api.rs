@@ -110,7 +110,16 @@ pub async fn info(State(cfg): State<AppState>) -> Json<ServerInfo> {
     })
 }
 
+/// Khi bật tài khoản, file chỉ truy cập qua dự án (`/api/projects/{id}/files`).
+fn no_accounts(cfg: &AppState) -> Result<(), AppError> {
+    if cfg.db.is_some() {
+        return Err(AppError::new(StatusCode::NOT_FOUND, "server đã bật tài khoản: mở file trong một dự án"));
+    }
+    Ok(())
+}
+
 pub async fn list_files(State(cfg): State<AppState>) -> Result<Json<FileList>, AppError> {
+    no_accounts(&cfg)?;
     list_in(cfg.data_dir.clone()).await
 }
 
@@ -187,6 +196,7 @@ pub async fn get_file(
     UrlPath(rel): UrlPath<String>,
     req: Request,
 ) -> Result<Response, AppError> {
+    no_accounts(&cfg)?;
     check_common_path(&rel)?;
     serve_in(&cfg.data_dir, &rel, req).await
 }
@@ -220,6 +230,7 @@ pub async fn put_file(
     Query(q): Query<UploadQuery>,
     body: Body,
 ) -> Result<(StatusCode, Json<UploadResult>), AppError> {
+    no_accounts(&cfg)?;
     check_common_path(&rel)?;
     put_in(&cfg, &cfg.data_dir, rel, q.overwrite, body).await
 }

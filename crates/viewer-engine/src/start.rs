@@ -49,6 +49,7 @@ pub fn show(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         Page::Viewer => {}
     });
     crate::admin::admin_window(app, &ctx);
+    crate::ui::password_window(app, &ctx);
     crate::ui::confirm_delete_window(app, &ctx);
     if app.server.busy {
         ctx.request_repaint();
@@ -146,15 +147,14 @@ fn login(app: &mut ViewerApp, ui: &mut egui::Ui) {
     });
 }
 
-/// Nhóm dự án theo chủ sở hữu, giữ thứ tự: Chung, Của tôi, các nhóm, của người khác.
+/// Nhóm dự án theo chủ sở hữu, giữ thứ tự: Của tôi, các nhóm, của người khác.
 fn grouped<'a>(projects: &'a [ProjectInfo], me_name: &str, filter: &str) -> Vec<(String, Vec<&'a ProjectInfo>)> {
     let mut groups: Vec<(u8, String, Vec<&ProjectInfo>)> = Vec::new();
     for p in projects.iter().filter(|p| filter.is_empty() || p.name.to_lowercase().contains(filter) || p.owner.to_lowercase().contains(filter)) {
         let (rank, name) = match p.kind {
-            ProjectKind::Common => (0, "Chung".to_owned()),
             ProjectKind::Personal if p.owner == me_name && p.role == Role::Manager => (1, "Của tôi".to_owned()),
             ProjectKind::Team => (2, format!("Nhóm {}", p.owner)),
-            ProjectKind::Personal => (3, format!("Của {}", p.owner)),
+            ProjectKind::Personal | ProjectKind::Common => (3, format!("Của {}", p.owner)),
         };
         match groups.iter_mut().find(|g| g.1 == name) {
             Some(g) => g.2.push(p),
@@ -177,7 +177,10 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 if ui.button("Đăng xuất").clicked() {
                     app.io.logout(&app.server.settings);
                 }
-                if me.user.is_admin && ui.button("⚙ Quản trị").on_hover_text("Tài khoản và nhóm").clicked() {
+                if ui.button("🔑 Đổi mật khẩu").clicked() {
+                    app.server.show_password = true;
+                }
+                if me.user.is_admin && ui.button("⚙ Quản trị hệ thống").on_hover_text("Tài khoản và nhóm (chỉ admin)").clicked() {
                     app.open_admin();
                 }
                 ui.label(format!("👤 {}", me.user.display_name));
@@ -259,8 +262,7 @@ fn project_card(ui: &mut egui::Ui, p: &ProjectInfo) -> egui::Response {
     let painter = ui.painter();
     painter.rect(rect, 10.0, fill, Stroke::new(if hovered { 2.0 } else { 1.0 }, border), egui::StrokeKind::Inside);
     let icon = match p.kind {
-        ProjectKind::Common => "🗄",
-        ProjectKind::Personal => "📁",
+        ProjectKind::Personal | ProjectKind::Common => "📁",
         ProjectKind::Team => "👥",
     };
     let text = ui.visuals().text_color();
@@ -269,8 +271,7 @@ fn project_card(ui: &mut egui::Ui, p: &ProjectInfo) -> egui::Response {
     let name = painter.layout(p.name.clone(), egui::FontId::proportional(16.0), text, rect.width() - 64.0);
     painter.galley(rect.min + Vec2::new(50.0, 16.0), name, text);
     let owner = match p.kind {
-        ProjectKind::Common => "Mọi tài khoản".to_owned(),
-        ProjectKind::Personal => format!("Cá nhân · {}", p.owner),
+        ProjectKind::Personal | ProjectKind::Common => format!("Cá nhân · {}", p.owner),
         ProjectKind::Team => format!("Nhóm {}", p.owner),
     };
     painter.text(Pos2::new(rect.left() + 16.0, rect.bottom() - 14.0), egui::Align2::LEFT_BOTTOM, owner, egui::FontId::proportional(12.0), weak);

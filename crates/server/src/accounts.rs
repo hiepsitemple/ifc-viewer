@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use api_types::{
-    ChangePassword, LoginRequest, LoginResponse, Me, NewProject, NewTeam, NewUser, ProjectInfo, ProjectKind, ProjectList, Role,
-    SetMember, TeamList, UpdateUser, UserInfo, UserList, COMMON_PROJECT, SESSION_COOKIE,
+    ChangePassword, LoginRequest, LoginResponse, Me, NewProject, NewTeam, NewUser, People, ProjectInfo, ProjectKind, ProjectList,
+    ProjectMembers, Role, SetMember, SetProjectMember, TeamList, UpdateUser, UserInfo, UserList, SESSION_COOKIE,
 };
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Path as UrlPath, Query, Request, State};
@@ -254,9 +254,6 @@ fn project_dir(app: &AppState, user: &UserInfo, id: i64, need: Role) -> Result<P
     if role < need {
         return Err(AppError::new(StatusCode::FORBIDDEN, format!("cần quyền \"{}\" trong dự án", need.label())));
     }
-    if id == COMMON_PROJECT {
-        return Ok(app.data_dir.clone());
-    }
     Ok(projects_root(app).join(db.project(id)?.folder))
 }
 
@@ -282,6 +279,10 @@ pub async fn create_project(
         None => (Some(u.info.id), None, ProjectKind::Personal, u.info.display_name.clone()),
     };
     let p = db.create_project(&body.name, owner_user, owner_team)?;
+    // Dự án nhóm: người tạo là Quản lý; các thành viên khác do Quản lý dự án thêm vào.
+    if owner_team.is_some() {
+        db.set_project_member(p.id, Some(u.info.id), None, Role::Manager)?;
+    }
     let dir = projects_root(&app).join(&p.folder);
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {
         let _ = db.delete_project(p.id);
@@ -297,9 +298,6 @@ pub async fn delete_project(
     Extension(u): Extension<CurrentUser>,
     UrlPath(id): UrlPath<i64>,
 ) -> Result<StatusCode, AppError> {
-    if id == COMMON_PROJECT {
-        return Err(AppError::new(StatusCode::BAD_REQUEST, "không xoá được dự án Chung"));
-    }
     let dir = project_dir(&app, &u.info, id, Role::Manager)?;
     let db = db(&app)?;
     let p = db.project(id)?;
@@ -328,9 +326,6 @@ pub async fn get_project_file(
     UrlPath((id, rel)): UrlPath<(i64, String)>,
     req: Request,
 ) -> Result<Response, AppError> {
-    if id == COMMON_PROJECT {
-        api::check_common_path(&rel)?;
-    }
     let dir = project_dir(&app, &u.info, id, Role::Viewer)?;
     api::serve_in(&dir, &rel, req).await
 }
@@ -342,9 +337,6 @@ pub async fn put_project_file(
     Query(q): Query<UploadQuery>,
     body: Body,
 ) -> Result<Response, AppError> {
-    if id == COMMON_PROJECT {
-        api::check_common_path(&rel)?;
-    }
     let dir = project_dir(&app, &u.info, id, Role::Editor)?;
     let r = api::put_in(&app, &dir, rel, q.overwrite(), body).await?;
     tracing::info!(user = %u.info.username, project = id, "upload");
@@ -356,23 +348,80 @@ pub async fn delete_project_file(
     Extension(u): Extension<CurrentUser>,
     UrlPath((id, rel)): UrlPath<(i64, String)>,
 ) -> Result<StatusCode, AppError> {
-    if id == COMMON_PROJECT {
-        api::check_common_path(&rel)?;
-    }
     let dir = project_dir(&app, &u.info, id, Role::Editor)?;
     tracing::info!(user = %u.info.username, project = id, file = %rel, "xoá file");
     api::delete_in(&dir, &rel).await
 }
 
-/// `/api/files` khi bật tài khoản = dự án "Chung" (bản client cũ vẫn dùng được).
-pub async fn put_common_file(
+// ---------------------------------------------------------------------------
+// Thành viên dự án (Quản lý dự án)
+// ---------------------------------------------------------------------------
+
+/// Kiểm tra quyền Quản lý trong dự án `id`.
+fn require_project_manager(app: &AppState, u: &CurrentUser, id: i64) -> Result<db::ProjectRow, AppError> {
+    let db = db(app)?;
+    match db.role_in_id(&u.info, id)? {
+        None => Err(AppError::new(StatusCode::NOT_FOUND, "không tìm thấy dự án")),
+        Some(r) if r < Role::Manager => Err(AppError::new(StatusCode::FORBIDDEN, "chỉ Quản lý của dự án mới sửa được thành viên")),
+        Some(_) => Ok(db.project(id)?),
+    }
+}
+
+pub async fn project_members(
     State(app): State<AppState>,
-    UrlPath(rel): UrlPath<String>,
-    Query(q): Query<UploadQuery>,
-    body: Body,
-) -> Result<Response, AppError> {
-    api::check_common_path(&rel)?;
-    Ok(api::put_in(&app, &app.data_dir, rel, q.overwrite(), body).await?.into_response())
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<Json<ProjectMembers>, AppError> {
+    let p = require_project_manager(&app, &u, id)?;
+    Ok(Json(ProjectMembers { members: db(&app)?.project_members(&p)? }))
+}
+
+pub async fn set_project_member(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<SetProjectMember>,
+) -> Result<Json<ProjectMembers>, AppError> {
+    let p = require_project_manager(&app, &u, id)?;
+    if p.owner_user.is_some() && p.owner_user == body.user_id {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "chủ dự án luôn là Quản lý"));
+    }
+    if !u.info.is_admin && body.user_id == Some(u.info.id) && body.role < Role::Manager {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "không tự hạ quyền Quản lý của mình được"));
+    }
+    let db = db(&app)?;
+    db.set_project_member(id, body.user_id, body.team_id, body.role)?;
+    tracing::info!(by = %u.info.username, project = id, "đổi thành viên dự án");
+    Ok(Json(ProjectMembers { members: db.project_members(&p)? }))
+}
+
+#[derive(serde::Deserialize)]
+pub struct MemberQuery {
+    #[serde(default)]
+    user: Option<i64>,
+    #[serde(default)]
+    team: Option<i64>,
+}
+
+pub async fn remove_project_member(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+    Query(q): Query<MemberQuery>,
+) -> Result<Json<ProjectMembers>, AppError> {
+    let p = require_project_manager(&app, &u, id)?;
+    if !u.info.is_admin && q.user == Some(u.info.id) {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "không tự bỏ mình khỏi dự án được"));
+    }
+    let db = db(&app)?;
+    db.remove_project_member(id, q.user, q.team)?;
+    tracing::info!(by = %u.info.username, project = id, "bỏ thành viên dự án");
+    Ok(Json(ProjectMembers { members: db.project_members(&p)? }))
+}
+
+/// Tên mọi tài khoản và nhóm (để Quản lý dự án chọn người thêm vào).
+pub async fn people(State(app): State<AppState>, Extension(_u): Extension<CurrentUser>) -> Result<Json<People>, AppError> {
+    Ok(Json(db(&app)?.people()?))
 }
 
 // ---------------------------------------------------------------------------

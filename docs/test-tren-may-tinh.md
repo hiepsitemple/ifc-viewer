@@ -51,10 +51,10 @@ Mở trình duyệt (Chrome hoặc Edge): **http://localhost:8080**
 
 | Thử | Kết quả mong đợi |
 |---|---|
-| Tab **NAS** bên trái | Thấy danh sách file trong `C:\ifc-viewer\data` |
-| Bấm vào một file | Mô hình hiện ra, cây cấu trúc bên trái có tên tầng |
+| Tab **📁 Directory** bên trái | Thấy danh sách file trong `C:\ifc-viewer\data` (hoặc của dự án) |
+| Bấm 👁 cạnh một file | Mô hình hiện ra, cây cấu trúc bên trái có tên tầng |
 | Click vào một cấu kiện | Bảng **Thuộc tính** bên phải hiện Pset, Qto |
-| **Tải lên NAS** (trong tab NAS) | File xuất hiện trong `C:\ifc-viewer\data` |
+| **📥 Import file IFC** (trong tab NAS / Dự án) | File xuất hiện trong `C:\ifc-viewer\data` (hoặc thư mục dự án) và mở luôn |
 | **Mặt cắt** → Mặt phẳng → bấm tên tầng | Thấy mặt bằng của tầng đó |
 | Mở thẳng `http://localhost:8080/?file=nha-mau-2-tang.ifc` | Tự mở file đó |
 | Thử bằng file IFC thật của bạn | Ghi lại file nào lỗi, hiển thị sai, hoặc mở chậm |

@@ -31,6 +31,7 @@ pub mod viewcube;
 pub mod views;
 
 mod admin;
+mod members;
 mod app;
 mod start;
 mod ui;

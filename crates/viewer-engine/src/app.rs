@@ -22,7 +22,10 @@ use crate::views::{self, SavedView, StripState, ViewAction, ViewStore};
 const SETTINGS_KEY: &str = "ifc-viewer/server";
 const VIEWS_KEY: &str = "ifc-viewer/views";
 const EXPORT_KEY: &str = "ifc-viewer/export";
+/// Thư mục Directory của bản cũ (trước khi có cây thư mục theo dự án).
 const FOLDERS_KEY: &str = "ifc-viewer/folders";
+const LAYOUTS_KEY: &str = "ifc-viewer/layouts";
+const TYPE_ALPHA_KEY: &str = "ifc-viewer/type-transparency";
 const TYPE_COLORS_KEY: &str = "ifc-viewer/type-colors";
 const NOTES_KEY: &str = "ifc-viewer/notes";
 const HIGHLIGHT: [f32; 4] = [1.0, 0.55, 0.1, 1.0];
@@ -62,7 +65,6 @@ pub struct ServerState {
     pub settings: ServerSettings,
     pub info: Option<api_types::ServerInfo>,
     pub files: Vec<api_types::FileEntry>,
-    pub filter: String,
     pub status: String,
     pub busy: bool,
     pub upload_dir: String,
@@ -86,6 +88,10 @@ pub struct ServerState {
     pub pw_old: String,
     pub pw_new: String,
     pub admin: crate::admin::AdminState,
+    /// Cửa sổ thành viên dự án (Quản lý dự án).
+    pub members: crate::members::MembersState,
+    /// Cửa sổ đổi mật khẩu đang mở.
+    pub show_password: bool,
     /// Đã có trả lời của `GET /api/info` (thành công hay lỗi).
     pub info_checked: bool,
     /// Đã chọn dự án và đang ở khung xem 3D (ngược lại: trang danh sách dự án).
@@ -97,7 +103,8 @@ pub struct ServerState {
 /// Thao tác xoá đang chờ xác nhận.
 #[derive(Clone, PartialEq, Eq)]
 pub enum ConfirmDelete {
-    File(String),
+    /// File trên NAS (đường dẫn trong dự án) và mục tương ứng trong tab Directory.
+    File(String, Option<u64>),
     Project(i64, String),
 }
 
@@ -179,11 +186,17 @@ pub struct ViewerApp {
     pub(crate) note_editor: crate::notes::NoteEditor,
     note_hits: crate::notes::NoteHits,
     note_drag: Option<u64>,
+    /// Điểm bắt đầu quét chọn vùng (kéo chuột trái).
+    box_select: Option<Pos2>,
+    /// Cây thư mục Directory của từng dự án (khoá: "p<id>" hoặc "local").
+    layouts: std::collections::BTreeMap<String, crate::directory::Layout>,
+    /// Khoá của cây thư mục đang dùng ("" = chưa gắn với dự án nào).
+    layout_key: String,
+    /// Độ trong suốt theo loại IFC (nhớ giữa các lần mở).
+    pub(crate) type_transparency: std::collections::BTreeMap<String, u8>,
     /// Bộ lọc theo thuộc tính.
     pub(crate) prop_filter: crate::filter::PropFilter,
     /// X-ray: mọi phần tử trong suốt (trừ phần tử đang chọn); độ đục khi trong suốt.
-    pub(crate) xray: bool,
-    pub(crate) ghost_opacity: f32,
     pub(crate) view_anim: Option<ViewAnim>,
 }
 
@@ -210,10 +223,17 @@ enum Cmd {
     SaveView,
     ColorElement(ifc_core::ElementIndex, Option<[u8; 3]>),
     ColorType(String, Option<[u8; 3]>),
+    AlphaElement(ifc_core::ElementIndex, Option<u8>),
+    AlphaType(String, Option<u8>),
     ClearColors,
     Ghost(ifc_core::ElementIndex, bool),
     GhostOthers(ifc_core::ElementIndex),
     ClearGhost,
+    /// Thao tác trên mọi phần tử đang chọn (chọn nhiều).
+    IsolateSelection,
+    HideSelection,
+    FitSelection,
+    GhostSelection,
     AddNote(ifc_core::ElementIndex, Vec3),
 }
 
@@ -233,6 +253,8 @@ impl ViewerApp {
             .unwrap_or_default();
         let folders: Vec<Folder> = cc.storage.and_then(|s| eframe::get_value(s, FOLDERS_KEY)).unwrap_or_default();
         let type_colors = cc.storage.and_then(|s| eframe::get_value(s, TYPE_COLORS_KEY)).unwrap_or_default();
+        let type_transparency = cc.storage.and_then(|s| eframe::get_value(s, TYPE_ALPHA_KEY)).unwrap_or_default();
+        let layouts = cc.storage.and_then(|s| eframe::get_value(s, LAYOUTS_KEY)).unwrap_or_default();
         let notes: crate::notes::NoteStore = cc.storage.and_then(|s| eframe::get_value(s, NOTES_KEY)).unwrap_or_default();
         #[cfg(target_arch = "wasm32")]
         web_drag::install();
@@ -278,9 +300,11 @@ impl ViewerApp {
             note_editor: Default::default(),
             note_hits: Default::default(),
             note_drag: None,
+            box_select: None,
+            layouts,
+            layout_key: String::new(),
+            type_transparency,
             prop_filter: Default::default(),
-            xray: false,
-            ghost_opacity: 0.25,
             view_anim: None,
         };
 
@@ -350,7 +374,32 @@ impl ViewerApp {
             self.server.settings.project = id;
             self.server.upload_dir.clear();
         }
+        self.switch_layout(format!("p{id}"));
         self.refresh_files();
+    }
+
+    /// Đổi cây thư mục Directory theo dự án (lưu cây đang dùng lại).
+    pub(crate) fn switch_layout(&mut self, key: String) {
+        if key == self.layout_key {
+            return;
+        }
+        if self.layout_key.is_empty() && !self.layouts.contains_key(&key) {
+            // Lần đầu: dự án nhận cây thư mục đang có (thư mục của bản cũ).
+            self.layout_key = key;
+            return;
+        }
+        if !self.layout_key.is_empty() {
+            let cur = self.dir.layout();
+            self.layouts.insert(self.layout_key.clone(), cur);
+        }
+        let next = self.layouts.get(&key).cloned().unwrap_or_default();
+        self.dir.set_layout(next);
+        for id in self.dir.files.iter().map(|f| f.id).collect::<Vec<_>>() {
+            self.dir.apply_meta(id);
+        }
+        self.layout_key = key;
+        self.dir_actions.push(DirAction::VisibilityChanged);
+        self.dir_actions.push(DirAction::ColorsChanged);
     }
 
     fn open_pending(&mut self) {
@@ -427,6 +476,7 @@ impl ViewerApp {
                             self.io.fetch_me(&self.server.settings);
                         } else {
                             self.server.me = None;
+                            self.switch_layout("local".into());
                             self.refresh_files();
                             self.open_pending();
                         }
@@ -525,12 +575,14 @@ impl ViewerApp {
                                 let all = self.dir.files.iter().map(|f| f.id).collect();
                                 self.dir_actions.push(DirAction::Delete(all));
                             }
-                            self.select_project(api_types::COMMON_PROJECT);
+                            self.server.settings.project = api_types::COMMON_PROJECT;
+                            self.server.files.clear();
                             self.back_to_projects();
                         }
                         (Action::ChangePassword, Ok(())) => {
                             self.server.pw_old.clear();
                             self.server.pw_new.clear();
+                            self.server.show_password = false;
                             self.notify("Đã đổi mật khẩu", false);
                         }
                         (Action::Admin(msg), Ok(())) => {
@@ -549,6 +601,15 @@ impl ViewerApp {
                     Ok(l) => self.server.admin.teams = l.teams,
                     Err(e) => self.notify(e, true),
                 },
+                IoEvent::Members(project, r) => match r {
+                    Ok(l) if project == self.server.members.project => self.server.members.members = l.members,
+                    Ok(_) => {}
+                    Err(e) => self.notify(e, true),
+                },
+                IoEvent::People(r) => match r {
+                    Ok(p) => self.server.members.people = p,
+                    Err(e) => self.notify(e, true),
+                },
                 IoEvent::AdminUser(r) => match r {
                     Ok(u) => {
                         self.notify(format!("Đã lưu tài khoản {}", u.username), false);
@@ -560,7 +621,18 @@ impl ViewerApp {
                 IoEvent::FileList(r) => {
                     self.server.busy = false;
                     match r {
-                        Ok(list) => self.server.files = list.files,
+                        Ok(list) => {
+                            // File của dự án hiện thẳng trong tab Directory (chưa nạp).
+                            let s = &self.server.settings;
+                            let listed: Vec<(String, String, usize)> =
+                                list.files.iter().map(|f| (crate::io::remote_key(s, &f.path), f.name.clone(), f.size as usize)).collect();
+                            let (accounts, project) = (s.accounts, s.project);
+                            self.dir.sync_remote(&listed, |k| {
+                                let p = crate::io::split_remote(k).0;
+                                if accounts { p == Some(project) } else { p.is_none() }
+                            });
+                            self.server.files = list.files;
+                        }
                         Err(e) => {
                             if e.starts_with("HTTP 401") && self.server.settings.accounts {
                                 self.logged_out();
@@ -608,8 +680,8 @@ impl ViewerApp {
                 let fails = l.geometry.failures.len();
                 let add = meta.as_ref().is_some_and(|m| m.add) && self.scene.is_some();
                 if !add {
-                    // Mở mới: bỏ cảnh và danh sách file cũ (giữ thư mục).
-                    self.dir.files.clear();
+                    // Mở mới: bỏ cảnh; file của dự án quay về trạng thái chưa nạp.
+                    self.dir.reset_for_new_scene();
                     self.scene = None;
                     self.camera = OrbitCamera::default();
                     self.section = SectionMode::Off;
@@ -618,7 +690,7 @@ impl ViewerApp {
                 let scene = self.scene.get_or_insert_with(|| Scene::empty(String::new()));
                 let part = scene.append(l.model, l.geometry);
                 let remote = meta.as_ref().and_then(|m| m.remote.clone());
-                if let Some(f) = self.dir.unloaded_match(&l.name, l.bytes.len()).and_then(|id| self.dir.file_mut(id)) {
+                if let Some(f) = self.dir.unloaded_match(remote.as_deref(), &l.name, l.bytes.len()).and_then(|id| self.dir.file_mut(id)) {
                     // Nạp lại file đã unload: gắn vào mục cũ (giữ tên, thư mục, màu).
                     f.part = Some(part);
                     f.triangles = tris;
@@ -637,8 +709,9 @@ impl ViewerApp {
                         folder,
                         triangles: tris,
                         color: None,
-                        ghost: false,
+                        transparency: None,
                     });
+                    self.dir.apply_meta(id);
                 }
                 self.after_files_changed(frame);
                 if first {
@@ -670,8 +743,9 @@ impl ViewerApp {
         scene.name = self.dir.title();
         scene.hidden_ranges = self.dir.hidden_ranges();
         scene.range_colors = self.dir.color_ranges();
-        scene.ghost_ranges = self.dir.ghost_ranges();
+        scene.range_transparency = self.dir.transparency_ranges();
         scene.type_colors = self.type_colors.clone();
+        scene.type_transparency = self.type_transparency.clone();
         scene.touch();
         self.measure.reset_geometry();
         if let (Some(gpu), Some(rs)) = (&mut self.gpu, frame.wgpu_render_state()) {
@@ -715,16 +789,23 @@ impl ViewerApp {
                 DirAction::ColorsChanged => {
                     if let Some(scene) = &mut self.scene {
                         scene.range_colors = self.dir.color_ranges();
-                        scene.ghost_ranges = self.dir.ghost_ranges();
+                        scene.range_transparency = self.dir.transparency_ranges();
                         scene.touch();
                     }
                 }
                 DirAction::AddFiles(folder) => self.io.pick_ifc(crate::io::Pick::Add(folder)),
-                DirAction::Select(id) => {
-                    let range = id.and_then(|id| self.dir.file(id)).and_then(|f| f.part.as_ref()).map(|p| p.elements.clone());
-                    self.dir.selected_file = id.filter(|_| range.is_some());
+                DirAction::Select(ids) => {
+                    let ids: Vec<u64> = ids.into_iter().filter(|id| self.dir.file(*id).is_some_and(|f| f.part.is_some())).collect();
+                    let ranges = ids.iter().filter_map(|id| self.dir.file(*id)?.part.as_ref().map(|p| p.elements.clone())).collect();
+                    self.dir.selected_files = ids;
                     if let Some(scene) = &mut self.scene {
-                        scene.select_range(range);
+                        scene.select_ranges(ranges);
+                    }
+                }
+                DirAction::DeleteRemote(id) => {
+                    if let Some(key) = self.dir.file(id).and_then(|f| f.remote.clone()) {
+                        let path = crate::io::split_remote(&key).1.to_owned();
+                        self.server.confirm_delete = Some(ConfirmDelete::File(path, Some(id)));
                     }
                 }
                 DirAction::Fit(id) => {
@@ -781,9 +862,9 @@ impl ViewerApp {
     }
 
     pub(crate) fn set_selection(&mut self, sel: Option<ifc_core::ElementIndex>) {
-        self.dir.selected_file = None;
+        self.dir.selected_files.clear();
         if let Some(scene) = &mut self.scene {
-            if scene.selected != sel || scene.selected_range.is_some() {
+            if scene.selected != sel || scene.multi_selection() {
                 scene.select(sel);
                 for p in &mut self.plugins {
                     p.on_selection_changed(scene, sel);
@@ -796,6 +877,7 @@ impl ViewerApp {
     pub(crate) fn apply_type_colors(&mut self) {
         if let Some(scene) = &mut self.scene {
             scene.type_colors = self.type_colors.clone();
+            scene.type_transparency = self.type_transparency.clone();
             scene.touch();
         }
     }
@@ -964,6 +1046,10 @@ impl ViewerApp {
                     self.section_selected = true;
                 }
             }
+            // Không trúng tay nắm / ghi chú: kéo chuột trái = quét chọn vùng.
+            if self.gizmo_drag.is_none() && !self.cut_tool && self.measure.tool.is_none() && self.scene.is_some() {
+                self.box_select = press_origin;
+            }
         }
         let hot = match (self.gizmo_drag, bounds, hover) {
             (Some(h), ..) => Some(h),
@@ -978,23 +1064,43 @@ impl ViewerApp {
                 n.offset[0] += d.x;
                 n.offset[1] += d.y;
             }
-        } else if response.dragged() {
+        } else if response.dragged() && self.box_select.is_none() {
             let d = response.drag_delta();
             match (self.gizmo_drag, bounds) {
                 (Some(h), Some(b)) => gizmo::drag(&mut self.section, h, &b, &vp, rect, d),
                 _ => {
+                    // Chuột phải: xoay · chuột giữa hoặc Shift + kéo: dời.
                     let d = GVec2::new(d.x, d.y);
-                    if secondary || middle || (primary && shift) {
+                    if middle || (shift && (primary || secondary)) {
                         self.camera.pan(d, rect.height());
-                    } else if primary {
+                    } else if secondary {
+                        self.view_anim = None;
                         self.camera.orbit(d);
                     }
                 }
             }
         }
+        // Khung quét chọn đang kéo (trái → phải: chọn phần tử nằm trọn trong khung;
+        // phải → trái: chọn cả phần tử chạm khung).
+        let box_rect = match (self.box_select, response.interact_pointer_pos().or(hover)) {
+            (Some(a), Some(b)) => Some((Rect::from_two_pos(a, b), b.x < a.x)),
+            _ => None,
+        };
         if response.drag_stopped() {
+            if let (Some((r, crossing)), Some(scene)) = (box_rect.filter(|_| self.box_select.is_some()), &mut self.scene) {
+                if r.width() > 3.0 || r.height() > 3.0 {
+                    let list = box_pick(scene, &vp, rect, r, crossing);
+                    let add = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+                    scene.select_many(list, add);
+                    self.dir.selected_files.clear();
+                }
+            }
+            self.box_select = None;
             self.gizmo_drag = None;
             self.note_drag = None;
+        }
+        if !ui.input(|i| i.pointer.primary_down()) && !response.drag_stopped() {
+            self.box_select = None;
         }
         if self.gizmo_drag.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
@@ -1011,8 +1117,8 @@ impl ViewerApp {
             (true, Some(p), Some(scene)) if response.hovered() => {
                 let ndc = ndc_of(p);
                 let ray = self.camera.ray(ndc, aspect);
-                let (camera, section, xray) = (&self.camera, &self.section, self.xray);
-                self.measure.update_hover(p, vp, rect, ray, || pick_scene(scene, camera, section, xray, ndc, aspect), &scene.geometry, &scene.pick)
+                let (camera, section) = (&self.camera, &self.section);
+                self.measure.update_hover(p, vp, rect, ray, || pick_scene(scene, camera, section, ndc, aspect), &scene.geometry, &scene.pick)
             }
             _ => {
                 self.measure.clear_hover();
@@ -1091,7 +1197,16 @@ impl ViewerApp {
                     }
                 } else {
                     let hit = hit.map(|h| h.element);
-                    self.set_selection(hit);
+                    let ctrl = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+                    match (ctrl, hit, &mut self.scene) {
+                        // Giữ Ctrl + bấm: thêm / bỏ phần tử khỏi lựa chọn.
+                        (true, Some(e), Some(scene)) => {
+                            scene.toggle_select(e);
+                            self.dir.selected_files.clear();
+                        }
+                        (true, None, _) => {}
+                        _ => self.set_selection(hit),
+                    }
                     if hit.is_some() {
                         self.reveal = hit;
                     }
@@ -1118,7 +1233,11 @@ impl ViewerApp {
                 normal: hit.map(|h| h.normal).unwrap_or(Vec3::Z),
             });
             if let Some(h) = hit {
-                self.set_selection(Some(h.element));
+                // Bấm phải vào phần tử đang nằm trong lựa chọn nhiều: giữ nguyên lựa chọn.
+                let keep = self.scene.as_ref().is_some_and(|s| s.multi_selection() && s.is_selected(h.element));
+                if !keep {
+                    self.set_selection(Some(h.element));
+                }
                 self.reveal = Some(h.element);
             }
         }
@@ -1131,7 +1250,7 @@ impl ViewerApp {
         // ---- Vẽ ----
         let globals = self.globals(aspect);
         let painter = ui.painter_at(rect);
-        let ghosting = self.xray || self.scene.as_ref().is_some_and(|s| s.any_ghost());
+        let ghosting = self.scene.as_ref().is_some_and(|s| s.any_ghost());
         let (Some(gpu), Some(rs)) = (&mut self.gpu, frame.wgpu_render_state()) else {
             painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Không khởi tạo được GPU", egui::FontId::proportional(16.0), egui::Color32::RED);
             return;
@@ -1151,7 +1270,7 @@ impl ViewerApp {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Kéo thả file .ifc vào đây\nhoặc bấm 📂 Mở file / chọn file trên NAS",
+                "Kéo thả file .ifc vào đây\nhoặc bấm 👁 cạnh file trong tab 📁 Directory",
                 egui::FontId::proportional(16.0),
                 egui::Color32::from_gray(110),
             );
@@ -1195,6 +1314,23 @@ impl ViewerApp {
         }
         draw_axes(&painter, rect, &self.camera, aspect);
         let dark = ui.visuals().dark_mode;
+        if let Some((r, crossing)) = box_rect.filter(|_| self.box_select.is_some()) {
+            // Giống AutoCAD: khung xanh lam (nằm trọn) / xanh lá nét đứt (chạm khung).
+            let (fill, line) = if crossing {
+                (egui::Color32::from_rgba_unmultiplied(60, 180, 80, 40), egui::Color32::from_rgb(40, 150, 60))
+            } else {
+                (egui::Color32::from_rgba_unmultiplied(60, 120, 230, 40), egui::Color32::from_rgb(40, 100, 220))
+            };
+            painter.rect_filled(r, 0.0, fill);
+            if crossing {
+                let pts = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+                for w in pts.windows(2) {
+                    painter.extend(egui::Shape::dashed_line(&[w[0], w[1]], egui::Stroke::new(1.5, line), 6.0, 4.0));
+                }
+            } else {
+                painter.rect_stroke(r, 0.0, egui::Stroke::new(1.5, line), egui::StrokeKind::Inside);
+            }
+        }
         crate::viewcube::draw(&painter, &self.camera.view(), cube_rect, cube_dir, dark);
         crate::viewcube::draw_home(&painter, home_rect, home_hot, dark);
         if home_hot {
@@ -1316,9 +1452,7 @@ impl ViewerApp {
             gpu.write_state(&rs.queue, &state);
         }
         let aspect = views::THUMB.x / views::THUMB.y;
-        let mut g = make_globals(&cam, &section, aspect);
-        g.params[1] = (self.ghost_opacity.clamp(0.02, 1.0) * 255.0) as u32;
-        g.params[2] = self.xray as u32;
+        let g = make_globals(&cam, &section, aspect);
         let size = [(views::THUMB.x * ppp * 1.5) as u32, (views::THUMB.y * ppp * 1.5) as u32];
         let id = gpu.render_thumbnail(rs, size, &g, BACKGROUND);
         // Trả lại trạng thái hiện tại (khung hình chính sẽ ghi lại texture trạng thái).
@@ -1343,6 +1477,17 @@ impl ViewerApp {
                 ui.close();
             }
         };
+        if let Some(e) = target.element.filter(|e| scene.multi_selection() && scene.is_selected(*e)) {
+            let _ = e;
+            let n = scene.selection_elements().len();
+            ui.label(egui::RichText::new(format!("{n} phần tử đang chọn")).strong());
+            item(ui, "🎯 Chỉ hiện các phần tử đang chọn", Cmd::IsolateSelection);
+            item(ui, "🙈 Ẩn các phần tử đang chọn", Cmd::HideSelection);
+            item(ui, "🔍 Phóng tới lựa chọn", Cmd::FitSelection);
+            item(ui, "👻 Làm trong suốt các phần tử đang chọn", Cmd::GhostSelection);
+            item(ui, "📊 Xuất Excel các phần tử đang chọn…", Cmd::ExportSelection);
+            ui.separator();
+        }
         if let Some(e) = target.element {
             let el = scene.model.element(e);
             ui.label(egui::RichText::new(el.label()).strong());
@@ -1381,19 +1526,29 @@ impl ViewerApp {
             item(ui, "📝 Thêm ghi chú…", Cmd::AddNote(e, target.point));
             ui.separator();
             let own = scene.element_colors.get(&e).copied();
-            if let Some(c) = color_menu(ui, "🎨 Màu phần tử này", own) {
+            let own_t = scene.element_transparency.get(&e).copied();
+            let edit = color_menu(ui, "🎨 Màu / trong suốt phần tử này", own, own_t);
+            if let Some(c) = edit.color {
                 color_cmd = Some(Cmd::ColorElement(e, c));
             }
+            if let Some(t) = edit.transparency {
+                color_cmd = Some(Cmd::AlphaElement(e, t));
+            }
             let by_type = self.type_colors.get(&el.ifc_type).copied();
-            if let Some(c) = color_menu(ui, &format!("🎨 Màu cho tất cả {}", el.ifc_type), by_type) {
+            let type_t = self.type_transparency.get(&el.ifc_type).copied();
+            let edit = color_menu(ui, &format!("🎨 Màu / trong suốt cho tất cả {}", el.ifc_type), by_type, type_t);
+            if let Some(c) = edit.color {
                 color_cmd = Some(Cmd::ColorType(el.ifc_type.clone(), c));
+            }
+            if let Some(t) = edit.transparency {
+                color_cmd = Some(Cmd::AlphaType(el.ifc_type.clone(), t));
             }
             ui.separator();
         }
         if has_colors {
             item(ui, "🎨 Bỏ màu tuỳ chỉnh (phần tử, loại)", Cmd::ClearColors);
         }
-        if self.xray || scene.any_ghost() {
+        if scene.any_ghost() {
             item(ui, "👻 Bỏ trong suốt tất cả", Cmd::ClearGhost);
         }
         item(ui, "👁 Hiện tất cả", Cmd::ShowAll);
@@ -1413,6 +1568,18 @@ impl ViewerApp {
                     None => self.type_colors.remove(&t),
                 };
                 self.apply_type_colors();
+                return;
+            }
+            Cmd::AlphaType(t, a) => {
+                match a {
+                    Some(a) => self.type_transparency.insert(t, a),
+                    None => self.type_transparency.remove(&t),
+                };
+                self.apply_type_colors();
+                return;
+            }
+            Cmd::FitSelection => {
+                self.fit_view();
                 return;
             }
             Cmd::ClearColors => {
@@ -1453,13 +1620,15 @@ impl ViewerApp {
                 return;
             }
             Cmd::ClearGhost => {
-                self.xray = false;
+                self.type_transparency.clear();
                 if let Some(scene) = &mut self.scene {
-                    scene.ghosted.clear();
-                    scene.touch();
+                    scene.clear_transparency();
                 }
                 for f in &mut self.dir.files {
-                    f.ghost = false;
+                    f.transparency = None;
+                }
+                for f in &mut self.dir.folders {
+                    f.transparency = None;
                 }
                 self.dir_actions.push(DirAction::ColorsChanged);
                 return;
@@ -1506,9 +1675,9 @@ impl ViewerApp {
                 let targets = scene.model.descendants(e);
                 for t in targets {
                     if on {
-                        scene.ghosted.insert(t);
+                        scene.element_transparency.insert(t, GHOST);
                     } else {
-                        scene.ghosted.remove(&t);
+                        scene.element_transparency.remove(&t);
                     }
                 }
                 if on {
@@ -1518,7 +1687,33 @@ impl ViewerApp {
             }
             Cmd::GhostOthers(e) => {
                 let keep: rustc_hash::FxHashSet<_> = scene.model.descendants(e).into_iter().collect();
-                scene.ghosted = (0..scene.model.elements.len() as u32).filter(|i| !keep.contains(i)).collect();
+                scene.element_transparency =
+                    (0..scene.model.elements.len() as u32).filter(|i| !keep.contains(i)).map(|i| (i, GHOST)).collect();
+                scene.touch();
+            }
+            Cmd::AlphaElement(e, a) => {
+                for t in scene.model.descendants(e) {
+                    match a {
+                        Some(a) => scene.element_transparency.insert(t, a),
+                        None => scene.element_transparency.remove(&t),
+                    };
+                }
+                scene.touch();
+            }
+            Cmd::IsolateSelection => {
+                scene.isolated = Some(scene.selection_elements().into_iter().collect());
+                scene.touch();
+            }
+            Cmd::HideSelection => {
+                scene.hidden_elements.extend(scene.selection_elements());
+                scene.select(None);
+                scene.touch();
+            }
+            Cmd::GhostSelection => {
+                for e in scene.selection_elements() {
+                    scene.element_transparency.insert(e, GHOST);
+                }
+                scene.select(None);
                 scene.touch();
             }
             Cmd::ColorElement(e, c) => {
@@ -1533,13 +1728,11 @@ impl ViewerApp {
     }
 
     fn pick_at(&self, ndc: GVec2, aspect: f32) -> Option<crate::picking::Hit> {
-        pick_scene(self.scene.as_ref()?, &self.camera, &self.section, self.xray, ndc, aspect)
+        pick_scene(self.scene.as_ref()?, &self.camera, &self.section, ndc, aspect)
     }
 
     fn globals(&self, aspect: f32) -> Globals {
-        let mut g = make_globals(&self.camera, &self.section, aspect);
-        g.params[1] = (self.ghost_opacity.clamp(0.02, 1.0) * 255.0) as u32;
-        g.params[2] = self.xray as u32;
+        let g = make_globals(&self.camera, &self.section, aspect);
         g
     }
 
@@ -1551,10 +1744,55 @@ impl ViewerApp {
 
 /// Chọn đối tượng dưới điểm `ndc`. Phần tử trong suốt cho bấm xuyên qua; chỉ trúng chúng khi
 /// phía sau không còn gì.
-fn pick_scene(scene: &Scene, camera: &OrbitCamera, section: &SectionMode, xray: bool, ndc: GVec2, aspect: f32) -> Option<crate::picking::Hit> {
+/// Độ trong suốt khi bấm "Làm trong suốt" (%).
+pub(crate) const GHOST: u8 = 75;
+
+/// Chọn phần tử bằng khung: `crossing` = chạm khung là chọn, ngược lại phải nằm trọn trong
+/// khung (theo hộp bao của phần tử chiếu lên màn hình).
+fn box_pick(scene: &Scene, vp: &glam::Mat4, viewport: Rect, sel: Rect, crossing: bool) -> Vec<ifc_core::ElementIndex> {
+    let to_screen = |p: Vec3| -> Option<Pos2> {
+        let c = *vp * p.extend(1.0);
+        if c.w <= 1e-6 {
+            return None;
+        }
+        let n = c.truncate() / c.w;
+        Some(Pos2::new(
+            viewport.left() + (n.x + 1.0) * 0.5 * viewport.width(),
+            viewport.top() + (1.0 - n.y) * 0.5 * viewport.height(),
+        ))
+    };
+    let mut out = Vec::new();
+    for (i, b) in scene.geometry.element_bounds.iter().enumerate() {
+        let e = i as ifc_core::ElementIndex;
+        if !b.is_valid() || !scene.is_visible(e) || scene.transparency_of(e) >= 50 {
+            continue;
+        }
+        let (lo, hi) = (Vec3::from(b.min), Vec3::from(b.max));
+        let mut r = Rect::NOTHING;
+        let mut behind = false;
+        for k in 0..8 {
+            let p = Vec3::new(
+                if k & 1 == 0 { lo.x } else { hi.x },
+                if k & 2 == 0 { lo.y } else { hi.y },
+                if k & 4 == 0 { lo.z } else { hi.z },
+            );
+            match to_screen(p) {
+                Some(s) => r.extend_with(s),
+                None => behind = true,
+            }
+        }
+        let hit = if crossing { !behind && r.intersects(sel) } else { !behind && sel.contains_rect(r) };
+        if hit {
+            out.push(e);
+        }
+    }
+    out
+}
+
+fn pick_scene(scene: &Scene, camera: &OrbitCamera, section: &SectionMode, ndc: GVec2, aspect: f32) -> Option<crate::picking::Hit> {
     let ray = camera.ray(ndc, aspect);
     let planes = section.planes();
-    let solid = |e| scene.is_visible(e) && (scene.selected == Some(e) || !(xray || scene.is_ghost(e)));
+    let solid = |e| scene.is_visible(e) && (scene.is_selected(e) || scene.transparency_of(e) < 50);
     scene
         .pick
         .pick(&scene.geometry, ray, solid, &planes)
@@ -1638,6 +1876,8 @@ impl eframe::App for ViewerApp {
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewport(ui, frame));
         self.export.show_dialog(ctx, self.scene.as_ref(), &self.io);
         crate::admin::admin_window(self, ctx);
+        crate::members::members_window(self, ctx);
+        crate::ui::password_window(self, ctx);
         match self.note_editor.ui(ctx, self.scene.as_ref().map(|s| &s.model)) {
             Some(crate::notes::NoteResult::Add(n)) => {
                 let key = self.file_key();
@@ -1662,7 +1902,12 @@ impl eframe::App for ViewerApp {
         eframe::set_value(storage, SETTINGS_KEY, &self.server.settings);
         eframe::set_value(storage, VIEWS_KEY, &self.views);
         eframe::set_value(storage, EXPORT_KEY, &self.export.choice);
-        eframe::set_value(storage, FOLDERS_KEY, &self.dir.folders);
+        if !self.layout_key.is_empty() {
+            let l = self.dir.layout();
+            self.layouts.insert(self.layout_key.clone(), l);
+        }
+        eframe::set_value(storage, LAYOUTS_KEY, &self.layouts);
+        eframe::set_value(storage, TYPE_ALPHA_KEY, &self.type_transparency);
         eframe::set_value(storage, TYPE_COLORS_KEY, &self.type_colors);
         eframe::set_value(storage, NOTES_KEY, &self.notes);
     }
@@ -1680,15 +1925,12 @@ pub(crate) fn plugin_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
 
 /// Menu con chọn màu (bảng chọn màu ngay trong menu). Trả về `Some(Some(màu))` khi đổi màu,
 /// `Some(None)` khi bỏ màu.
-pub(crate) fn color_menu(ui: &mut egui::Ui, label: &str, current: Option<[u8; 3]>) -> Option<Option<[u8; 3]>> {
-    let mut out = None;
+/// Menu màu + thanh kéo độ trong suốt (0–100 %).
+pub(crate) fn color_menu(ui: &mut egui::Ui, label: &str, current: Option<[u8; 3]>, transparency: Option<u8>) -> crate::directory::ColorEdit {
+    let mut out = crate::directory::ColorEdit::default();
     ui.menu_button(label, |ui| {
-        let mut c = current.map(|c| egui::Color32::from_rgb(c[0], c[1], c[2])).unwrap_or(egui::Color32::from_rgb(200, 120, 60));
-        if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
-            out = Some(Some([c.r(), c.g(), c.b()]));
-        }
-        if current.is_some() && ui.button("Bỏ màu (dùng màu gốc)").clicked() {
-            out = Some(None);
+        crate::directory::color_transparency_editor(ui, current, transparency, &mut out);
+        if out.close {
             ui.close();
         }
     });

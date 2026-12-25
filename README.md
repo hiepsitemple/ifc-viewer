@@ -13,22 +13,21 @@ Việc parse và dựng hình chạy ở **máy người xem**, nên NAS chỉ p
 | Tính năng | Ghi chú |
 |---|---|
 | Mở file `.ifc` | Nút "Mở file", kéo thả, tham số dòng lệnh, `?file=` trên web, hoặc từ NAS |
-| Điều hướng 3D | Chuột trái: xoay · Phải/Shift: dời · Lăn: zoom về con trỏ · `F`: vừa khung |
+| Điều hướng 3D | Chuột phải kéo: xoay · Chuột giữa hoặc Shift + kéo: dời · Lăn: zoom về con trỏ · `F`: vừa khung |
 | Cây cấu trúc | Project → Site → Building → Storey → phần tử (nhóm theo loại) |
-| Chọn đối tượng | Click trong khung 3D (raycast) hoặc trên cây; xem thuộc tính, Pset, Qto, thuộc tính kế thừa từ Type |
+| Chọn đối tượng | Click trong khung 3D (raycast) hoặc trên cây; xem thuộc tính, Pset, Qto, thuộc tính kế thừa từ Type. **Chọn nhiều**: giữ Ctrl + bấm, hoặc kéo chuột trái quét vùng (trái → phải: phần tử nằm trọn trong khung; phải → trái: chạm khung là chọn, giống AutoCAD) |
 | Ẩn/hiện | Theo tầng, theo loại IFC, từng phần tử (`H`), cô lập (`I`), hiện lại tất cả (`Shift+H`) |
 | Mặt cắt | Mặt phẳng X/Y/Z, hộp cắt, hoặc công cụ ✂ **Kéo cắt**: bấm lên một bề mặt để đặt mặt cắt tại đó; kéo tay nắm tròn trong khung 3D để dịch |
 | Lỗ mở | Cửa đi, cửa sổ được khoét vào tường (CSG) |
-| NAS | Liệt kê, mở, **tải file lên** (có thể tắt); xác thực bằng token, hoặc bằng tài khoản |
+| NAS | File của dự án hiện trong tab Directory (bấm 👁 để nạp), 📥 Import file lên NAS (có thể tắt); xác thực bằng token, hoặc bằng tài khoản |
 | ViewCube | Khối lập phương góc trên phải khung 3D (kiểu AutoCAD): bấm mặt / cạnh / góc để nhìn theo hướng đó, kéo để xoay, 🏠 về góc nhìn mặc định; vòng la bàn B/N/Đ/T |
-| Tài khoản, dự án, nhóm | Màn hình đăng nhập có logo → danh sách dự án (thẻ) → mở dự án; 📥 Import file IFC vào dự án (tải lên NAS và mở luôn); đăng nhập; file quản lý theo dự án cá nhân hoặc dự án của nhóm; quyền Xem / Sửa / Quản lý; admin tạo tài khoản và nhóm trong viewer. Xem [docs/tai-khoan.md](docs/tai-khoan.md) |
+| Tài khoản, dự án, nhóm | Màn hình đăng nhập có logo → danh sách dự án (thẻ) → mở dự án; 📥 Import file IFC vào dự án (tải lên NAS và mở luôn); đăng nhập; file quản lý theo dự án cá nhân hoặc dự án của nhóm; chỉ thành viên dự án (từng người hoặc cả nhóm) mới thấy dự án, Quản lý dự án tự thêm / bỏ thành viên; quyền Xem / Sửa / Quản lý; admin tạo tài khoản và nhóm (quản trị hệ thống); mọi người tự đổi mật khẩu. Xem [docs/tai-khoan.md](docs/tai-khoan.md) |
 | Xuất Excel | Chọn phạm vi (đang hiển thị / tất cả / đang chọn) và tự chọn cột: thuộc tính cơ bản và từng thuộc tính trong Property Set / Quantity. Vẫn xuất được JSON |
 | Menu chuột phải | Chỉ hiện / ẩn / phóng tới phần tử, theo loại hoặc tầng, cắt tại mặt, hộp cắt quanh phần tử, sao chép GlobalId, xuất Excel |
 | View đã lưu | Tab "📷 View đã lưu" ở bảng trái, ảnh thu nhỏ; lưu camera, mặt cắt và trạng thái ẩn/hiện; lưu theo tập file đang mở |
-| Xem nhiều file (Directory) | Kéo thả nhiều file .ifc vào cửa sổ để xem chung một khung; thả lên một thư mục để vào thẳng thư mục đó (hoặc bấm chọn thư mục rồi ➕ Thêm file). Thư mục lồng nhau, kéo thả file và thư mục để xếp lại; con mắt bật/tắt từng file hoặc cả thư mục; chuột phải: đổi tên, unload / nạp lại, xoá file, xoá thư mục (kèm file bên trong); bấm tên file để chọn toàn bộ cấu kiện của file |
-| Màu hiển thị | Đặt màu theo file / thư mục (chuột phải trong Directory), theo loại IFC (🎨 trong tab Bộ lọc) hoặc theo phần tử (chuột phải trong khung 3D); ưu tiên phần tử > loại > file |
+| Xem nhiều file (Directory) | File của dự án hiện sẵn (bấm 👁 để nạp); kéo thả thêm file .ifc từ máy vào cửa sổ để xem chung một khung. Thư mục lồng nhau (riêng cho từng dự án, được nhớ); kéo file / thư mục thả vào bất kỳ đâu trong vùng của thư mục khác để xếp lại; con mắt bật/tắt từng file hoặc cả thư mục; chuột phải: đổi tên, unload / nạp, xoá; bấm tên file để chọn toàn bộ cấu kiện của file, Ctrl + bấm để chọn nhiều file |
+| Màu hiển thị, trong suốt | Bảng chọn màu kèm thanh kéo **Trong suốt 0–100 %**, theo file / thư mục (chuột phải trong Directory → 🎨 Màu hiển thị), theo loại IFC (🎨 trong tab Bộ lọc) hoặc theo phần tử (chuột phải trong khung 3D); ưu tiên phần tử > loại > file. Chuột phải còn có "Làm trong suốt phần tử này / mọi thứ trừ phần tử này"; bấm xuyên qua phần trong suốt từ 50 % |
 | Đo | 📏 Đo: khoảng cách 2 điểm, điểm → mặt phẳng, điểm → đường thẳng (cạnh), cao độ điểm; bắt điểm vào đỉnh / trung điểm / cạnh / mặt; rê chuột lên nhãn để xoá |
-| Trong suốt | 👻 X-ray nhìn xuyên toàn bộ (chỉnh độ đục), hoặc làm trong suốt từng cấu kiện, "mọi thứ trừ cấu kiện này", cả một file (so sánh hai mô hình), phần không khớp bộ lọc; bấm xuyên qua phần trong suốt |
 | Lọc theo thuộc tính | Tab Bộ lọc: chọn thuộc tính bất kỳ (Tên, Tag, Type, Tầng, Pset, Quantity, Vật liệu / Profile từ IfcMaterial…), tick giá trị hoặc gõ chữ cần chứa, nhiều điều kiện VÀ; chỉ hiện / ẩn / tô màu / làm trong suốt phần còn lại |
 | Ghi chú | Chuột phải lên cấu kiện → 📝 Thêm ghi chú: chọn thuộc tính để ghi hoặc tự gõ; nhãn có mũi tên chỉ vào cấu kiện, kéo để dời, bấm đúp để sửa; tab 📝 Ghi chú để xem danh sách; lưu theo tập file |
 

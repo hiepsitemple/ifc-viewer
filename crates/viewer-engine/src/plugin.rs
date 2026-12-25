@@ -59,8 +59,9 @@ impl ViewerPlugin for JsonExportPlugin {
                     .collect();
                 export(Some(only), "-hien-thi");
             }
-            if ui.add_enabled(scene.selected.is_some(), egui::Button::new("Đang chọn")).clicked() {
-                export(scene.selected.map(|s| vec![s]), "-chon");
+            let sel = scene.selection_elements();
+            if ui.add_enabled(!sel.is_empty(), egui::Button::new("Đang chọn")).clicked() {
+                export(Some(sel), "-chon");
             }
         });
     }

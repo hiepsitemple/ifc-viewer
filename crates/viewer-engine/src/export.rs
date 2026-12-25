@@ -50,9 +50,8 @@ pub fn scope_elements(scene: &Scene, scope: Scope) -> Vec<ElementIndex> {
     match scope {
         Scope::Visible => (0..n).filter(|&i| m.element(i).has_geometry && scene.is_visible(i)).collect(),
         Scope::All => (0..n).filter(|&i| !m.element(i).is_spatial).collect(),
-        Scope::Selection if scene.selected_range.is_some() => {
-            let r = scene.selected_range.clone().unwrap_or_default();
-            r.filter(|&i| !m.element(i).is_spatial).collect()
+        Scope::Selection if scene.multi_selection() => {
+            scene.selection_elements().into_iter().filter(|&i| !m.element(i).is_spatial).collect()
         }
         Scope::Selection => match scene.selected {
             Some(s) => {
@@ -99,11 +98,12 @@ impl ExportDialog {
         ui.horizontal_wrapped(|ui| {
             ui.radio_value(&mut self.choice.scope, Scope::Visible, format!("Đang hiển thị ({})", count(Scope::Visible)));
             ui.radio_value(&mut self.choice.scope, Scope::All, format!("Tất cả ({})", count(Scope::All)));
-            ui.add_enabled_ui(scene.selected.is_some(), |ui| {
+            let any = scene.selected.is_some() || scene.multi_selection();
+            ui.add_enabled_ui(any, |ui| {
                 ui.radio_value(&mut self.choice.scope, Scope::Selection, format!("Đang chọn ({})", count(Scope::Selection)));
             });
         });
-        if self.choice.scope == Scope::Selection && scene.selected.is_none() {
+        if self.choice.scope == Scope::Selection && scene.selected.is_none() && !scene.multi_selection() {
             self.choice.scope = Scope::Visible;
         }
         let elements = scope_elements(scene, self.choice.scope);

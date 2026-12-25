@@ -25,16 +25,21 @@ pub struct Scene {
     pub hidden_elements: FxHashSet<ElementIndex>,
     /// Khi có giá trị: chỉ hiện các phần tử này ("cô lập").
     pub isolated: Option<FxHashSet<ElementIndex>>,
+    /// Phần tử chọn chính (hiện thuộc tính).
     pub selected: Option<ElementIndex>,
-    /// Chọn cả một file (đoạn phần tử của nó), khi bấm tên file trong tab Directory.
-    pub selected_range: Option<Range<u32>>,
+    /// Các phần tử chọn thêm (giữ Ctrl, quét vùng), không gồm `selected`.
+    pub multi: FxHashSet<ElementIndex>,
+    /// Chọn cả file (đoạn phần tử), khi bấm tên file trong tab Directory.
+    pub selected_ranges: Vec<Range<u32>>,
     /// Màu tuỳ chỉnh theo phần tử (ưu tiên cao nhất), theo loại IFC, theo file (đoạn phần tử).
     pub element_colors: FxHashMap<ElementIndex, [u8; 3]>,
     pub type_colors: BTreeMap<String, [u8; 3]>,
     pub range_colors: Vec<(Range<u32>, [u8; 3])>,
-    /// Phần tử làm trong suốt (nhìn xuyên qua), và theo file (đoạn phần tử).
-    pub ghosted: FxHashSet<ElementIndex>,
-    pub ghost_ranges: Vec<Range<u32>>,
+    /// Độ trong suốt 1–100 % (0/không có = đục): theo phần tử (ưu tiên cao nhất), theo loại
+    /// IFC, theo file (đoạn phần tử).
+    pub element_transparency: FxHashMap<ElementIndex, u8>,
+    pub type_transparency: BTreeMap<String, u8>,
+    pub range_transparency: Vec<(Range<u32>, u8)>,
     /// Đoạn phần tử của các file đang tắt (con mắt trong tab Directory).
     pub hidden_ranges: Vec<Range<u32>>,
     visible: Vec<bool>,
@@ -55,12 +60,14 @@ impl Scene {
             hidden_elements: Default::default(),
             isolated: None,
             selected: None,
-            selected_range: None,
+            multi: Default::default(),
+            selected_ranges: Vec::new(),
             element_colors: Default::default(),
             type_colors: BTreeMap::new(),
             range_colors: Vec::new(),
-            ghosted: FxHashSet::default(),
-            ghost_ranges: Vec::new(),
+            element_transparency: Default::default(),
+            type_transparency: BTreeMap::new(),
+            range_transparency: Vec::new(),
             hidden_ranges: Vec::new(),
             visible: Vec::new(),
             dirty: true,
@@ -99,9 +106,10 @@ impl Scene {
         self.hidden_storeys = self.hidden_storeys.iter().filter_map(|&e| map(e)).collect();
         self.isolated = self.isolated.take().map(|iso| iso.into_iter().filter_map(map).collect());
         self.selected = self.selected.and_then(map);
-        self.selected_range = None;
+        self.multi = self.multi.iter().filter_map(|&e| map(e)).collect();
+        self.selected_ranges.clear();
         self.element_colors = self.element_colors.iter().filter_map(|(&e, &c)| map(e).map(|e| (e, c))).collect();
-        self.ghosted = self.ghosted.iter().filter_map(|&e| map(e)).collect();
+        self.element_transparency = self.element_transparency.iter().filter_map(|(&e, &t)| map(e).map(|e| (e, t))).collect();
         self.refresh();
     }
 
@@ -168,14 +176,36 @@ impl Scene {
         self.range_colors.iter().find(|(r, _)| r.contains(&i)).map(|(_, c)| *c)
     }
 
-    /// Phần tử có đang trong suốt không (không tính chế độ X-ray toàn bộ).
+    /// Độ trong suốt (0–100 %) của phần tử `i`: phần tử > loại IFC > file.
+    pub fn transparency_of(&self, i: ElementIndex) -> u8 {
+        if let Some(t) = self.element_transparency.get(&i) {
+            return *t;
+        }
+        if !self.type_transparency.is_empty() {
+            if let Some(t) = self.type_transparency.get(&self.model.element(i).ifc_type) {
+                return *t;
+            }
+        }
+        self.range_transparency.iter().find(|(r, _)| r.contains(&i)).map(|(_, t)| *t).unwrap_or(0)
+    }
+
+    /// Phần tử có đang trong suốt không.
     pub fn is_ghost(&self, i: ElementIndex) -> bool {
-        self.ghosted.contains(&i) || self.ghost_ranges.iter().any(|r| r.contains(&i))
+        self.transparency_of(i) > 0
     }
 
     /// Có phần tử nào đang trong suốt không.
     pub fn any_ghost(&self) -> bool {
-        !self.ghosted.is_empty() || !self.ghost_ranges.is_empty()
+        self.element_transparency.values().any(|t| *t > 0)
+            || self.type_transparency.values().any(|t| *t > 0)
+            || self.range_transparency.iter().any(|(_, t)| *t > 0)
+    }
+
+    /// Bỏ mọi độ trong suốt theo phần tử và theo loại.
+    pub fn clear_transparency(&mut self) {
+        self.element_transparency.clear();
+        self.type_transparency.clear();
+        self.dirty = true;
     }
 
     /// Nếu có thay đổi: tính lại và trả về dữ liệu texture trạng thái (2 texel RGBA/phần tử).
@@ -194,8 +224,13 @@ impl Scene {
         let any_ghost = self.any_ghost();
         for i in 0..n {
             rgba[i * 8] = if self.visible[i] { 255 } else { 0 };
-            if any_ghost && self.is_ghost(i as ElementIndex) {
-                rgba[i * 8 + 2] = 255;
+            if any_ghost {
+                let t = self.transparency_of(i as ElementIndex).min(100);
+                if t > 0 {
+                    rgba[i * 8 + 2] = 255;
+                    // A = độ đục (100 % trong suốt → gần như vô hình).
+                    rgba[i * 8 + 3] = ((100 - t) as u32 * 255 / 100) as u8;
+                }
             }
             if any_color {
                 if let Some(c) = self.custom_color(i as ElementIndex) {
@@ -203,41 +238,95 @@ impl Scene {
                 }
             }
         }
-        if let Some(r) = &self.selected_range {
+        for r in &self.selected_ranges {
             for i in r.clone() {
                 if (i as usize) < n {
                     rgba[i as usize * 8 + 1] = 255;
                 }
             }
         }
-        if let Some(s) = self.selected {
-            rgba[s as usize * 8 + 1] = 255;
+        for &s in self.selected.iter().chain(self.multi.iter()) {
+            if (s as usize) < n {
+                rgba[s as usize * 8 + 1] = 255;
+            }
         }
         Some(rgba)
     }
 
+    /// Chọn một phần tử (bỏ mọi lựa chọn khác).
     pub fn select(&mut self, e: Option<ElementIndex>) {
-        if self.selected != e || self.selected_range.is_some() {
+        if self.selected != e || !self.multi.is_empty() || !self.selected_ranges.is_empty() {
             self.selected = e;
-            self.selected_range = None;
+            self.multi.clear();
+            self.selected_ranges.clear();
             self.dirty = true;
         }
     }
 
-    /// Chọn cả một file (đoạn phần tử).
-    pub fn select_range(&mut self, r: Option<Range<u32>>) {
-        self.selected = None;
-        self.selected_range = r;
+    /// Giữ Ctrl + bấm: thêm vào hoặc bỏ khỏi lựa chọn.
+    pub fn toggle_select(&mut self, e: ElementIndex) {
+        self.selected_ranges.clear();
+        if self.selected == Some(e) {
+            self.selected = self.multi.iter().next().copied();
+            if let Some(s) = self.selected {
+                self.multi.remove(&s);
+            }
+        } else if !self.multi.remove(&e) {
+            if let Some(old) = self.selected.replace(e) {
+                self.multi.insert(old);
+            }
+        }
         self.dirty = true;
+    }
+
+    /// Chọn nhiều phần tử (quét vùng). `add`: thêm vào lựa chọn hiện có.
+    pub fn select_many(&mut self, list: Vec<ElementIndex>, add: bool) {
+        if !add {
+            self.selected = None;
+            self.multi.clear();
+            self.selected_ranges.clear();
+        }
+        for e in list {
+            if self.selected.is_none() {
+                self.selected = Some(e);
+            } else if self.selected != Some(e) {
+                self.multi.insert(e);
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// Chọn cả các file (đoạn phần tử).
+    pub fn select_ranges(&mut self, r: Vec<Range<u32>>) {
+        self.selected = None;
+        self.multi.clear();
+        self.selected_ranges = r;
+        self.dirty = true;
+    }
+
+    pub fn is_selected(&self, e: ElementIndex) -> bool {
+        self.selected == Some(e) || self.multi.contains(&e) || self.selected_ranges.iter().any(|r| r.contains(&e))
+    }
+
+    /// Đang chọn nhiều hơn một phần tử.
+    pub fn multi_selection(&self) -> bool {
+        !self.multi.is_empty() || !self.selected_ranges.is_empty()
     }
 
     /// Các phần tử đang chọn có hình (để ẩn / cô lập / phóng tới).
     pub fn selection_elements(&self) -> Vec<ElementIndex> {
-        match (&self.selected_range, self.selected) {
-            (Some(r), _) => r.clone().collect(),
-            (None, Some(s)) => self.model.descendants(s),
-            _ => Vec::new(),
+        let mut out: Vec<ElementIndex> = self.selected_ranges.iter().flat_map(|r| r.clone()).collect();
+        if let Some(s) = self.selected {
+            out.extend(self.model.descendants(s));
         }
+        for &m in &self.multi {
+            out.extend(self.model.descendants(m));
+        }
+        if self.multi.len() + self.selected_ranges.len() > 0 {
+            out.sort_unstable();
+            out.dedup();
+        }
+        out
     }
 
     /// Hộp bao phần đang chọn.

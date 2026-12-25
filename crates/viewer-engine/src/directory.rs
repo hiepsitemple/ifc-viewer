@@ -1,6 +1,8 @@
-//! Tab "Directory": các file đang xem cùng lúc, xếp theo cây thư mục (kiến trúc, kết cấu,
-//! điện nước…), bật/tắt từng file hoặc cả thư mục, kéo thả file và thư mục, tô màu.
+//! Tab "Directory": các file của dự án và các file đang xem cùng lúc, xếp theo cây thư mục
+//! (kiến trúc, kết cấu, điện nước…), bật/tắt từng file hoặc cả thư mục, kéo thả file và thư
+//! mục, tô màu, chỉnh độ trong suốt.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -9,7 +11,7 @@ use ifc_core::merge::Part;
 use ifc_core::ElementIndex;
 use serde::{Deserialize, Serialize};
 
-/// Một file trong tab Directory (đang nạp vào cảnh, hoặc đã unload).
+/// Một file trong tab Directory (đang nạp vào cảnh, hoặc chưa nạp / đã unload).
 pub struct ModelFile {
     pub id: u64,
     /// Tên file gốc (dùng để nhận diện, lưu view).
@@ -17,18 +19,18 @@ pub struct ModelFile {
     /// Tên hiển thị do người dùng đặt lại.
     pub label: Option<String>,
     pub size: usize,
-    /// Đường dẫn trên NAS nếu mở từ NAS.
+    /// Khoá file trên NAS (dự án + đường dẫn) nếu file nằm trên NAS.
     pub remote: Option<String>,
-    /// Nội dung file (chỉ giữ với file mở từ máy: để tải lại sau khi unload, hoặc tải lên NAS).
+    /// Nội dung file (chỉ giữ với file mở từ máy: để tải lại sau khi unload).
     pub bytes: Option<Arc<Vec<u8>>>,
-    /// Vị trí của file trong mô hình chung; `None` khi đã unload.
+    /// Vị trí của file trong mô hình chung; `None` khi chưa nạp / đã unload.
     pub part: Option<Part>,
     pub visible: bool,
     pub folder: Option<u64>,
     pub triangles: usize,
     pub color: Option<[u8; 3]>,
-    /// Làm trong suốt cả file (để so sánh hai mô hình chồng lên nhau).
-    pub ghost: bool,
+    /// Độ trong suốt riêng của file (0–100 %).
+    pub transparency: Option<u8>,
 }
 
 impl ModelFile {
@@ -39,9 +41,27 @@ impl ModelFile {
     pub fn contains(&self, e: ElementIndex) -> bool {
         self.part.as_ref().is_some_and(|p| p.contains(e))
     }
+
+    /// Mục mới cho một file trên NAS chưa nạp.
+    pub fn remote_unloaded(id: u64, key: String, name: String, size: usize) -> Self {
+        Self {
+            id,
+            name,
+            label: None,
+            size,
+            remote: Some(key),
+            bytes: None,
+            part: None,
+            visible: true,
+            folder: None,
+            triangles: 0,
+            color: None,
+            transparency: None,
+        }
+    }
 }
 
-/// Thư mục để xếp file (lưu lại giữa các lần mở trình duyệt).
+/// Thư mục để xếp file.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Folder {
     pub id: u64,
@@ -53,10 +73,34 @@ pub struct Folder {
     pub parent: Option<u64>,
     #[serde(default)]
     pub color: Option<[u8; 3]>,
+    #[serde(default)]
+    pub transparency: Option<u8>,
 }
 
 fn yes() -> bool {
     true
+}
+
+/// Cách xếp một file trên NAS (nhớ giữa các lần mở).
+#[derive(Clone, Default, Serialize, Deserialize, PartialEq, Eq, Debug)]
+pub struct FileMeta {
+    #[serde(default)]
+    pub folder: Option<u64>,
+    #[serde(default)]
+    pub label: Option<String>,
+    #[serde(default)]
+    pub color: Option<[u8; 3]>,
+    #[serde(default)]
+    pub transparency: Option<u8>,
+}
+
+/// Cây thư mục và cách xếp file của một dự án (lưu trong trình duyệt).
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Layout {
+    #[serde(default)]
+    pub folders: Vec<Folder>,
+    #[serde(default)]
+    pub files: BTreeMap<String, FileMeta>,
 }
 
 /// Một mục kéo thả được.
@@ -70,14 +114,16 @@ pub enum Item {
 pub struct Directory {
     pub files: Vec<ModelFile>,
     pub folders: Vec<Folder>,
+    /// Cách xếp các file trên NAS (theo khoá file).
+    pub meta: BTreeMap<String, FileMeta>,
     next_id: u64,
     /// Mục đang đổi tên và chữ đang gõ.
     renaming: Option<(Item, String)>,
     /// Thư mục đang chọn: file thêm mới / thả vào cửa sổ sẽ vào đây.
     pub active_folder: Option<u64>,
-    /// File đang chọn (bấm tên file).
-    pub selected_file: Option<u64>,
-    /// Vùng màn hình của từng thư mục ở khung hình trước (để biết file từ máy được thả vào đâu).
+    /// Các file đang chọn (bấm tên file; giữ Ctrl để chọn nhiều).
+    pub selected_files: Vec<u64>,
+    /// Vùng màn hình của từng thư mục ở khung hình trước (để biết file được thả vào đâu).
     folder_rects: Vec<(u64, Rect)>,
 }
 
@@ -85,26 +131,29 @@ pub struct Directory {
 pub enum DirAction {
     /// Bật/tắt hoặc xếp lại: áp lại phần bị ẩn vào cảnh.
     VisibilityChanged,
-    /// Đổi màu file/thư mục.
+    /// Đổi màu / độ trong suốt file, thư mục.
     ColorsChanged,
     /// Chọn file trên máy để thêm vào thư mục (None = ngoài cùng).
     AddFiles(Option<u64>),
     /// Bỏ file khỏi cảnh nhưng giữ trong danh sách.
     Unload(u64),
-    /// Nạp lại file đã unload.
+    /// Nạp file chưa nạp / đã unload.
     Reload(u64),
     /// Xoá file khỏi danh sách (và khỏi cảnh).
     Delete(Vec<u64>),
+    /// Xoá file khỏi dự án trên NAS (hỏi lại trước).
+    DeleteRemote(u64),
     /// Phóng camera tới file.
     Fit(u64),
-    /// Chọn toàn bộ cấu kiện của file (None: bỏ chọn).
-    Select(Option<u64>),
+    /// Chọn toàn bộ cấu kiện của các file (rỗng: bỏ chọn).
+    Select(Vec<u64>),
 }
 
 impl Directory {
     pub fn with_folders(folders: Vec<Folder>) -> Self {
-        let next_id = folders.iter().map(|f| f.id + 1).max().unwrap_or(1);
-        Self { folders, next_id, ..Default::default() }
+        let mut d = Self::default();
+        d.set_layout(Layout { folders, files: BTreeMap::new() });
+        d
     }
 
     pub fn new_id(&mut self) -> u64 {
@@ -112,6 +161,67 @@ impl Directory {
         let id = self.next_id;
         self.next_id += 1;
         id
+    }
+
+    /// Ghi lại cách xếp hiện tại của các file trên NAS vào `meta`.
+    pub fn remember(&mut self) {
+        for f in &self.files {
+            if let Some(key) = &f.remote {
+                let m = FileMeta { folder: f.folder, label: f.label.clone(), color: f.color, transparency: f.transparency };
+                if m == FileMeta::default() {
+                    self.meta.remove(key);
+                } else {
+                    self.meta.insert(key.clone(), m);
+                }
+            }
+        }
+    }
+
+    /// Cây thư mục + cách xếp hiện tại (để lưu).
+    pub fn layout(&mut self) -> Layout {
+        self.remember();
+        Layout { folders: self.folders.clone(), files: self.meta.clone() }
+    }
+
+    /// Thay cây thư mục (khi đổi dự án). Không đụng tới danh sách file.
+    pub fn set_layout(&mut self, l: Layout) {
+        self.folders = l.folders;
+        self.meta = l.files;
+        let max_folder = self.folders.iter().map(|f| f.id + 1).max().unwrap_or(1);
+        let max_file = self.files.iter().map(|f| f.id + 1).max().unwrap_or(1);
+        self.next_id = self.next_id.max(max_folder).max(max_file);
+        self.active_folder = None;
+        self.renaming = None;
+    }
+
+    /// Áp cách xếp đã nhớ cho file `id` (thư mục chỉ dùng nếu còn tồn tại).
+    pub fn apply_meta(&mut self, id: u64) {
+        let Some(key) = self.file(id).and_then(|f| f.remote.clone()) else { return };
+        let Some(m) = self.meta.get(&key).cloned() else { return };
+        let folder = m.folder.filter(|fo| self.folders.iter().any(|x| x.id == *fo));
+        if let Some(f) = self.file_mut(id) {
+            f.folder = folder.or(f.folder);
+            f.label = m.label;
+            f.color = m.color;
+            f.transparency = m.transparency;
+        }
+    }
+
+    /// Đồng bộ với danh sách file của dự án trên NAS: thêm mục (chưa nạp) cho file mới,
+    /// bỏ mục chưa nạp của file không còn trên NAS. `listed`: (khoá, tên, dung lượng);
+    /// `in_project`: khoá có thuộc dự án đang xem không.
+    pub fn sync_remote(&mut self, listed: &[(String, String, usize)], in_project: impl Fn(&str) -> bool) {
+        self.files.retain(|f| {
+            f.part.is_some() || f.remote.as_deref().is_none_or(|k| !in_project(k) || listed.iter().any(|(l, _, _)| l == k))
+        });
+        for (key, name, size) in listed {
+            if self.files.iter().any(|f| f.remote.as_deref() == Some(key)) {
+                continue;
+            }
+            let id = self.new_id();
+            self.files.push(ModelFile::remote_unloaded(id, key.clone(), name.clone(), *size));
+            self.apply_meta(id);
+        }
     }
 
     fn folder(&self, id: u64) -> Option<&Folder> {
@@ -133,22 +243,32 @@ impl Directory {
         true
     }
 
-    /// Màu áp cho file: màu riêng, hoặc màu của thư mục gần nhất có đặt màu.
-    fn file_color(&self, f: &ModelFile) -> Option<[u8; 3]> {
-        if f.color.is_some() {
-            return f.color;
+    /// Giá trị đặt riêng cho file, hoặc của thư mục gần nhất có đặt.
+    fn inherited<T: Copy>(&self, own: Option<T>, folder: Option<u64>, get: impl Fn(&Folder) -> Option<T>) -> Option<T> {
+        if own.is_some() {
+            return own;
         }
-        let mut cur = f.folder;
+        let mut cur = folder;
         let mut guard = 0;
         while let (Some(i), true) = (cur, guard < 64) {
             let fo = self.folder(i)?;
-            if fo.color.is_some() {
-                return fo.color;
+            if let Some(v) = get(fo) {
+                return Some(v);
             }
             cur = fo.parent;
             guard += 1;
         }
         None
+    }
+
+    /// Màu áp cho file: màu riêng, hoặc màu của thư mục gần nhất có đặt màu.
+    fn file_color(&self, f: &ModelFile) -> Option<[u8; 3]> {
+        self.inherited(f.color, f.folder, |fo| fo.color)
+    }
+
+    /// Độ trong suốt áp cho file (riêng, hoặc theo thư mục).
+    fn file_transparency(&self, f: &ModelFile) -> Option<u8> {
+        self.inherited(f.transparency, f.folder, |fo| fo.transparency).filter(|t| *t > 0)
     }
 
     /// File có đang hiện không (tính cả con mắt của các thư mục chứa nó).
@@ -170,9 +290,9 @@ impl Directory {
         self.loaded().filter_map(|f| Some((f.part.as_ref()?.elements.clone(), self.file_color(f)?))).collect()
     }
 
-    /// Đoạn phần tử của các file đang làm trong suốt.
-    pub fn ghost_ranges(&self) -> Vec<Range<u32>> {
-        self.loaded().filter(|f| f.ghost).filter_map(|f| f.part.as_ref().map(|p| p.elements.clone())).collect()
+    /// Độ trong suốt theo file (đoạn phần tử, %).
+    pub fn transparency_ranges(&self) -> Vec<(Range<u32>, u8)> {
+        self.loaded().filter_map(|f| Some((f.part.as_ref()?.elements.clone(), self.file_transparency(f)?))).collect()
     }
 
     /// File chứa phần tử `e`.
@@ -220,6 +340,15 @@ impl Directory {
         Some(removed)
     }
 
+    /// Mở mới (thay cảnh): bỏ file mở từ máy, file trên NAS trở về trạng thái chưa nạp.
+    pub fn reset_for_new_scene(&mut self) {
+        self.files.retain(|f| f.remote.is_some());
+        for f in &mut self.files {
+            f.part = None;
+        }
+        self.selected_files.clear();
+    }
+
     fn shift_after(&mut self, removed: &Part) {
         for f in &mut self.files {
             if let Some(p) = &mut f.part {
@@ -228,14 +357,18 @@ impl Directory {
                 }
             }
         }
-        if self.selected_file.is_some_and(|s| self.file(s).is_none_or(|f| f.part.is_none())) {
-            self.selected_file = None;
-        }
+        let files = &self.files;
+        self.selected_files.retain(|s| files.iter().any(|f| f.id == *s && f.part.is_some()));
     }
 
-    /// File đã unload có cùng tên và kích thước (để gắn lại khi nạp lại).
-    pub fn unloaded_match(&self, name: &str, size: usize) -> Option<u64> {
-        self.files.iter().find(|f| f.part.is_none() && f.name == name && f.size == size).map(|f| f.id)
+    /// File chưa nạp ứng với file vừa nạp xong: cùng khoá NAS, hoặc (file từ máy) cùng tên và
+    /// kích thước.
+    pub fn unloaded_match(&self, remote: Option<&str>, name: &str, size: usize) -> Option<u64> {
+        let f = match remote {
+            Some(k) => self.files.iter().find(|f| f.part.is_none() && f.remote.as_deref() == Some(k)),
+            None => self.files.iter().find(|f| f.part.is_none() && f.remote.is_none() && f.name == name && f.size == size),
+        };
+        f.map(|f| f.id)
     }
 
     /// `ancestor` có phải là `id` hoặc thư mục cha (các cấp) của `id` không.
@@ -280,13 +413,16 @@ enum Cmd {
     NewFolder(Option<u64>),
     DeleteFolder(u64),
     SetColor(Item, Option<[u8; 3]>),
-    ToggleGhost(u64),
+    SetTransparency(Item, Option<u8>),
+    /// Bấm tên file; `add`: giữ Ctrl (thêm / bỏ khỏi lựa chọn).
+    ClickFile(u64, bool),
     Solo(u64),
     Action(DirAction),
 }
 
-/// Vẽ tab Directory. `loading`: mô tả việc đang nạp (nếu có).
-pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<String>) -> Vec<DirAction> {
+/// Vẽ tab Directory. `loading`: mô tả việc đang nạp (nếu có); `can_delete_remote`: được xoá
+/// file của dự án trên NAS.
+pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<String>, can_delete_remote: bool) -> Vec<DirAction> {
     let mut cmds: Vec<Cmd> = Vec::new();
     let mut renaming = dir.renaming.take();
     let mut rects: Vec<(u64, Rect)> = Vec::new();
@@ -295,7 +431,7 @@ pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<Stri
         let into = dir.active_folder;
         if ui
             .button("➕ Thêm file")
-            .on_hover_text(format!("Chọn một hoặc nhiều file .ifc, thêm vào: {}", dir.folder_name(into)))
+            .on_hover_text(format!("Chọn một hoặc nhiều file .ifc trên máy để xem cùng, thêm vào: {}", dir.folder_name(into)))
             .clicked()
         {
             cmds.push(Cmd::Action(DirAction::AddFiles(into)));
@@ -304,7 +440,7 @@ pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<Stri
             cmds.push(Cmd::NewFolder(None));
         }
     });
-    ui.weak("Kéo thả file .ifc vào cửa sổ để thêm; thả lên một thư mục để vào thẳng thư mục đó. Kéo tên file / thư mục để xếp lại.");
+    ui.weak("👁 bật/tắt hoặc nạp file · Ctrl + bấm: chọn nhiều · kéo file / thư mục thả vào vùng của thư mục khác để xếp lại.");
     if let Some(a) = dir.active_folder {
         ui.horizontal(|ui| {
             ui.label(RichText::new(format!("➜ File mới sẽ vào: 📁 {}", dir.folder_name(Some(a)))).color(Color32::from_rgb(30, 100, 200)));
@@ -321,29 +457,38 @@ pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<Stri
     }
     ui.separator();
 
-    egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-        folder_children(ui, dir, None, &mut renaming, &mut cmds, &mut rects);
+    let ctx = ui.ctx().clone();
+    let area = egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+        folder_children(ui, dir, None, can_delete_remote, &mut renaming, &mut cmds, &mut rects);
         if dir.files.is_empty() {
             ui.add_space(8.0);
             ui.weak("Chưa có file nào.");
         }
-        // Vùng thả để đưa file / thư mục ra ngoài cùng.
-        if !dir.folders.is_empty() {
-            ui.add_space(6.0);
-            let (_, payload) = ui.dnd_drop_zone::<Item, ()>(egui::Frame::group(ui.style()), |ui| {
-                ui.set_min_width(ui.available_width());
-                ui.weak("Thả vào đây để đưa ra ngoài cùng");
-            });
-            if let Some(item) = payload {
-                cmds.push(Cmd::Move(*item, None));
-            }
-        }
         // Bấm vào chỗ trống: bỏ chọn file.
         let rest = ui.allocate_response(ui.available_size().max(egui::vec2(0.0, 40.0)), Sense::click());
         if rest.clicked() {
-            cmds.push(Cmd::Action(DirAction::Select(None)));
+            cmds.push(Cmd::Action(DirAction::Select(Vec::new())));
         }
     });
+
+    // Kéo thả trong danh sách: thả vào bất kỳ đâu trong vùng của một thư mục (dòng tên hoặc
+    // nội dung) là vào thư mục đó; thả vào chỗ trống ngoài mọi thư mục là ra ngoài cùng.
+    let area_rect = area.inner_rect;
+    if let (Some(item), Some(p)) = (egui::DragAndDrop::payload::<Item>(&ctx), ctx.pointer_latest_pos()) {
+        if area_rect.contains(p) {
+            let target = rects.iter().rev().find(|(_, r)| r.contains(p)).map(|(id, r)| (*id, *r));
+            let stroke = egui::Stroke::new(2.0, Color32::from_rgb(40, 120, 220));
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("dir-drop")));
+            match target {
+                Some((_, r)) => painter.rect_stroke(r.expand(1.0), 4.0, stroke, egui::StrokeKind::Outside),
+                None => painter.rect_stroke(area_rect.shrink(1.0), 4.0, stroke, egui::StrokeKind::Inside),
+            };
+            if ctx.input(|i| i.pointer.any_released()) {
+                egui::DragAndDrop::clear_payload(&ctx);
+                cmds.push(Cmd::Move(*item, target.map(|(id, _)| id)));
+            }
+        }
+    }
 
     dir.folder_rects = rects;
     dir.renaming = renaming;
@@ -355,15 +500,16 @@ fn folder_children(
     ui: &mut egui::Ui,
     dir: &Directory,
     parent: Option<u64>,
+    can_delete_remote: bool,
     renaming: &mut Option<(Item, String)>,
     cmds: &mut Vec<Cmd>,
     rects: &mut Vec<(u64, Rect)>,
 ) {
     for folder in dir.folders.iter().filter(|f| f.parent == parent) {
-        folder_block(ui, dir, folder, renaming, cmds, rects);
+        folder_block(ui, dir, folder, can_delete_remote, renaming, cmds, rects);
     }
     for f in dir.files.iter().filter(|f| f.folder == parent) {
-        file_row(ui, dir, f, renaming, cmds);
+        file_row(ui, dir, f, can_delete_remote, renaming, cmds);
     }
 }
 
@@ -371,6 +517,7 @@ fn folder_block(
     ui: &mut egui::Ui,
     dir: &Directory,
     folder: &Folder,
+    can_delete_remote: bool,
     renaming: &mut Option<(Item, String)>,
     cmds: &mut Vec<Cmd>,
     rects: &mut Vec<(u64, Rect)>,
@@ -394,7 +541,12 @@ fn folder_block(
                 return;
             }
         }
-        let mut text = RichText::new(format!("📁 {}  ({n_files})", folder.name)).strong();
+        let mut text = RichText::new(format!(
+            "📁 {}  ({n_files}){}",
+            folder.name,
+            folder.transparency.filter(|t| *t > 0).map(|t| format!("  ◌{t}%")).unwrap_or_default()
+        ))
+        .strong();
         if active {
             text = text.color(Color32::from_rgb(30, 100, 200));
         } else if !shown {
@@ -415,31 +567,20 @@ fn folder_block(
 
     let body = state.show_body_indented(&header.response, ui, |ui| {
         let before = cmds.len();
-        folder_children(ui, dir, Some(folder.id), renaming, cmds, rects);
+        folder_children(ui, dir, Some(folder.id), can_delete_remote, renaming, cmds, rects);
         let empty = !dir.folders.iter().any(|f| f.parent == Some(folder.id)) && n_files == 0;
         if empty && cmds.len() == before {
             ui.weak("(trống – kéo file vào đây)");
         }
     });
 
-    // Cả khối thư mục (dòng tên + nội dung) là đích thả.
+    // Cả khối thư mục (dòng tên + nội dung, hết chiều ngang) là đích thả.
     let mut block = header.response.rect;
     if let Some(b) = &body {
         block = block.union(b.response.rect);
     }
+    block.max.x = block.max.x.max(ui.max_rect().right());
     rects.push((folder.id, block));
-    let zone = ui.interact(header.response.rect, id.with("drop"), Sense::hover());
-    if let Some(item) = zone.dnd_release_payload::<Item>() {
-        cmds.push(Cmd::Move(*item, Some(folder.id)));
-    }
-    if zone.dnd_hover_payload::<Item>().is_some() {
-        ui.painter().rect_stroke(
-            header.response.rect,
-            4.0,
-            egui::Stroke::new(2.0, Color32::from_rgb(40, 120, 220)),
-            egui::StrokeKind::Inside,
-        );
-    }
 }
 
 fn folder_menu(ui: &mut egui::Ui, dir: &Directory, folder: &Folder, cmds: &mut Vec<Cmd>) {
@@ -455,12 +596,20 @@ fn folder_menu(ui: &mut egui::Ui, dir: &Directory, folder: &Folder, cmds: &mut V
         cmds.push(Cmd::StartRename(Item::Folder(folder.id)));
         ui.close();
     }
-    color_menu(ui, Item::Folder(folder.id), folder.color, cmds);
+    color_menu(ui, Item::Folder(folder.id), folder.color, folder.transparency, cmds);
     ui.separator();
-    let files = dir.subtree(folder.id);
-    let n = dir.files.iter().filter(|f| f.folder.is_some_and(|fo| files.contains(&fo))).count();
+    let sub = dir.subtree(folder.id);
+    let inside = |f: &&ModelFile| f.folder.is_some_and(|fo| sub.contains(&fo));
+    let n_local = dir.files.iter().filter(inside).filter(|f| f.remote.is_none()).count();
+    let n_remote = dir.files.iter().filter(inside).filter(|f| f.remote.is_some()).count();
     ui.menu_button("🗑 Xoá thư mục…", |ui| {
-        ui.label(format!("Xoá \"{}\", các thư mục con và {n} file bên trong?", folder.name));
+        ui.label(format!("Xoá \"{}\" và các thư mục con?", folder.name));
+        if n_local > 0 {
+            ui.label(format!("{n_local} file mở từ máy bên trong bị bỏ khỏi danh sách."));
+        }
+        if n_remote > 0 {
+            ui.label(format!("{n_remote} file của dự án được đưa ra ngoài cùng (vẫn còn trên NAS)."));
+        }
         if ui.button(RichText::new("Xoá").color(Color32::from_rgb(190, 40, 40))).clicked() {
             cmds.push(Cmd::DeleteFolder(folder.id));
             ui.close();
@@ -468,7 +617,14 @@ fn folder_menu(ui: &mut egui::Ui, dir: &Directory, folder: &Folder, cmds: &mut V
     });
 }
 
-fn file_row(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, renaming: &mut Option<(Item, String)>, cmds: &mut Vec<Cmd>) {
+fn file_row(
+    ui: &mut egui::Ui,
+    dir: &Directory,
+    f: &ModelFile,
+    can_delete_remote: bool,
+    renaming: &mut Option<(Item, String)>,
+    cmds: &mut Vec<Cmd>,
+) {
     ui.horizontal(|ui| {
         let loaded = f.part.is_some();
         if loaded {
@@ -476,7 +632,10 @@ fn file_row(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, renaming: &mut Op
                 cmds.push(Cmd::ToggleFile(f.id));
             }
         } else {
-            ui.add_enabled(false, egui::Button::new("👁").frame(false)).on_disabled_hover_text("Đã unload");
+            let text = RichText::new("👁").color(Color32::from_gray(200));
+            if ui.add(egui::Button::new(text).frame(false)).on_hover_text("Chưa nạp – bấm để nạp vào mô hình").clicked() {
+                cmds.push(Cmd::Action(DirAction::Reload(f.id)));
+            }
         }
         if let Some(c) = dir.file_color(f) {
             color_dot(ui, c);
@@ -487,39 +646,46 @@ fn file_row(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, renaming: &mut Op
                 return;
             }
         }
-        let selected = dir.selected_file == Some(f.id);
-        let mut text = RichText::new(format!("📄 {}{}", f.display(), if f.ghost { "  👻" } else { "" }));
+        let selected = dir.selected_files.contains(&f.id);
+        let ghost = dir.file_transparency(f).map(|t| format!("  ◌{t}%")).unwrap_or_default();
+        let mut text = RichText::new(format!("📄 {}{ghost}", f.display()));
         if !loaded {
-            text = RichText::new(format!("📄 {}  (đã unload)", f.display())).italics().color(Color32::from_gray(150));
+            text = RichText::new(format!("📄 {}", f.display())).color(Color32::from_gray(150));
         } else if !dir.is_shown(f) {
             text = text.color(Color32::from_gray(150));
         }
         let r = ui
             .add(egui::Button::selectable(selected, text).sense(Sense::click_and_drag()))
             .on_hover_text(format!(
-                "{}\n{:.1} MB · {} tam giác{}{}\nBấm: chọn toàn bộ cấu kiện · bấm đúp: phóng tới · kéo vào thư mục để xếp",
+                "{}\n{:.1} MB{}{}{}\n{}",
                 f.name,
                 f.size as f64 / 1e6,
-                f.triangles,
+                if loaded { format!(" · {} tam giác", f.triangles) } else { " · chưa nạp".to_owned() },
                 f.part.as_ref().map(|p| format!(" · {} phần tử", p.elements.end - p.elements.start)).unwrap_or_default(),
                 f.remote.as_ref().map(|r| format!("\nTrên NAS: {}", crate::io::split_remote(r).1)).unwrap_or_default(),
+                if loaded {
+                    "Bấm: chọn toàn bộ cấu kiện (Ctrl: chọn nhiều file) · bấm đúp: phóng tới · kéo vào thư mục để xếp"
+                } else {
+                    "Bấm 👁 hoặc bấm đúp để nạp · kéo vào thư mục để xếp"
+                },
             ));
         r.dnd_set_drag_payload(Item::File(f.id));
         if r.clicked() && loaded {
-            cmds.push(Cmd::Action(DirAction::Select(if selected { None } else { Some(f.id) })));
+            let add = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
+            cmds.push(Cmd::ClickFile(f.id, add));
         }
-        if r.double_clicked() && loaded {
-            cmds.push(Cmd::Action(DirAction::Fit(f.id)));
+        if r.double_clicked() {
+            cmds.push(Cmd::Action(if loaded { DirAction::Fit(f.id) } else { DirAction::Reload(f.id) }));
         }
-        r.context_menu(|ui| file_menu(ui, dir, f, cmds));
+        r.context_menu(|ui| file_menu(ui, dir, f, can_delete_remote, cmds));
     });
 }
 
-fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, cmds: &mut Vec<Cmd>) {
+fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, can_delete_remote: bool, cmds: &mut Vec<Cmd>) {
     let loaded = f.part.is_some();
     if loaded {
         if ui.button("☑ Chọn toàn bộ cấu kiện").clicked() {
-            cmds.push(Cmd::Action(DirAction::Select(Some(f.id))));
+            cmds.push(Cmd::ClickFile(f.id, false));
             ui.close();
         }
         if ui.button("🔍 Phóng tới file này").clicked() {
@@ -530,19 +696,18 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, cmds: &mut Vec<C
             cmds.push(Cmd::Solo(f.id));
             ui.close();
         }
+    } else {
+        let can = f.bytes.is_some() || f.remote.is_some();
+        if ui.add_enabled(can, egui::Button::new("⟳ Nạp vào mô hình")).clicked() {
+            cmds.push(Cmd::Action(DirAction::Reload(f.id)));
+            ui.close();
+        }
     }
     if ui.button("✏ Đổi tên").clicked() {
         cmds.push(Cmd::StartRename(Item::File(f.id)));
         ui.close();
     }
-    color_menu(ui, Item::File(f.id), f.color, cmds);
-    if loaded {
-        let text = if f.ghost { "👻 Bỏ trong suốt file này" } else { "👻 Làm trong suốt file này (để so sánh)" };
-        if ui.button(text).clicked() {
-            cmds.push(Cmd::ToggleGhost(f.id));
-            ui.close();
-        }
-    }
+    color_menu(ui, Item::File(f.id), f.color, f.transparency, cmds);
     if !dir.folders.is_empty() {
         ui.menu_button("📁 Chuyển vào thư mục", |ui| {
             for fo in &dir.folders {
@@ -558,35 +723,76 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, cmds: &mut Vec<C
         });
     }
     ui.separator();
-    if loaded {
-        if ui.button("⏏ Unload (bỏ khỏi mô hình, giữ trong danh sách)").clicked() {
-            cmds.push(Cmd::Action(DirAction::Unload(f.id)));
-            ui.close();
-        }
-    } else {
-        let can = f.bytes.is_some() || f.remote.is_some();
-        if ui.add_enabled(can, egui::Button::new("⟳ Nạp lại")).clicked() {
-            cmds.push(Cmd::Action(DirAction::Reload(f.id)));
-            ui.close();
-        }
+    if loaded && ui.button("⏏ Unload (bỏ khỏi mô hình, giữ trong danh sách)").clicked() {
+        cmds.push(Cmd::Action(DirAction::Unload(f.id)));
+        ui.close();
     }
-    if ui.button(RichText::new("🗑 Xoá file khỏi danh sách").color(Color32::from_rgb(190, 40, 40))).clicked() {
+    let red = |t: &str| RichText::new(t).color(Color32::from_rgb(190, 40, 40));
+    if f.remote.is_some() {
+        if can_delete_remote && ui.button(red("🗑 Xoá file khỏi dự án (trên NAS)…")).clicked() {
+            cmds.push(Cmd::Action(DirAction::DeleteRemote(f.id)));
+            ui.close();
+        }
+    } else if ui.button(red("🗑 Xoá file khỏi danh sách")).clicked() {
         cmds.push(Cmd::Action(DirAction::Delete(vec![f.id])));
         ui.close();
     }
 }
 
-/// Menu chọn màu (bảng chọn màu ngay trong menu).
-fn color_menu(ui: &mut egui::Ui, item: Item, current: Option<[u8; 3]>, cmds: &mut Vec<Cmd>) {
+/// Menu màu: bảng chọn màu, bên cạnh là thanh kéo độ trong suốt 0–100 %.
+fn color_menu(ui: &mut egui::Ui, item: Item, current: Option<[u8; 3]>, transparency: Option<u8>, cmds: &mut Vec<Cmd>) {
     ui.menu_button("🎨 Màu hiển thị", |ui| {
-        let mut c = current.map(|c| Color32::from_rgb(c[0], c[1], c[2])).unwrap_or(Color32::from_rgb(200, 120, 60));
-        if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
-            cmds.push(Cmd::SetColor(item, Some([c.r(), c.g(), c.b()])));
+        let mut out = ColorEdit::default();
+        color_transparency_editor(ui, current, transparency, &mut out);
+        if let Some(c) = out.color {
+            cmds.push(Cmd::SetColor(item, c));
         }
-        if current.is_some() && ui.button("Bỏ màu (dùng màu gốc)").clicked() {
-            cmds.push(Cmd::SetColor(item, None));
+        if let Some(t) = out.transparency {
+            cmds.push(Cmd::SetTransparency(item, t));
+        }
+        if out.close {
             ui.close();
         }
+    });
+}
+
+/// Kết quả của [`color_transparency_editor`]: `Some(None)` = bỏ giá trị riêng.
+#[derive(Default)]
+pub struct ColorEdit {
+    pub color: Option<Option<[u8; 3]>>,
+    pub transparency: Option<Option<u8>>,
+    pub close: bool,
+}
+
+/// Bảng chọn màu + thanh kéo dọc "Trong suốt" 0–100 % (dùng chung cho file, thư mục, loại
+/// IFC, phần tử).
+pub fn color_transparency_editor(ui: &mut egui::Ui, current: Option<[u8; 3]>, transparency: Option<u8>, out: &mut ColorEdit) {
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| {
+            let mut c = current.map(|c| Color32::from_rgb(c[0], c[1], c[2])).unwrap_or(Color32::from_rgb(200, 120, 60));
+            if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
+                out.color = Some(Some([c.r(), c.g(), c.b()]));
+            }
+            if current.is_some() && ui.button("Bỏ màu (dùng màu gốc)").clicked() {
+                out.color = Some(None);
+                out.close = true;
+            }
+        });
+        ui.separator();
+        ui.vertical(|ui| {
+            ui.label("Trong suốt");
+            let mut t = transparency.unwrap_or(0) as f32;
+            // Thanh dọc dài bằng bảng chọn màu (độ dài thanh trượt lấy theo slider_width).
+            ui.spacing_mut().slider_width = 150.0;
+            let slider = egui::Slider::new(&mut t, 0.0..=100.0).vertical().suffix(" %").integer();
+            if ui.add(slider).changed() {
+                let t = t.round() as u8;
+                out.transparency = Some((t > 0).then_some(t));
+            }
+            if transparency.is_some_and(|t| t > 0) && ui.small_button("0 %").on_hover_text("Bỏ trong suốt").clicked() {
+                out.transparency = Some(None);
+            }
+        });
     });
 }
 
@@ -653,9 +859,28 @@ fn apply(dir: &mut Directory, cmds: Vec<Cmd>) -> Vec<DirAction> {
                     }
                 }
             }
+            Cmd::ClickFile(id, add) => {
+                let sel = &mut dir.selected_files;
+                if add {
+                    if let Some(i) = sel.iter().position(|s| *s == id) {
+                        sel.remove(i);
+                    } else {
+                        sel.push(id);
+                    }
+                } else if sel.as_slice() == [id] {
+                    sel.clear();
+                } else {
+                    *sel = vec![id];
+                }
+                out.push(DirAction::Select(sel.clone()));
+            }
             Cmd::Move(Item::File(id), target) => {
-                if let Some(f) = dir.file_mut(id) {
-                    f.folder = target;
+                // Kéo một file đang nằm trong lựa chọn: chuyển cả các file đang chọn.
+                let ids = if dir.selected_files.contains(&id) { dir.selected_files.clone() } else { vec![id] };
+                for id in ids {
+                    if let Some(f) = dir.file_mut(id) {
+                        f.folder = target;
+                    }
                 }
                 out.push(DirAction::VisibilityChanged);
                 out.push(DirAction::ColorsChanged);
@@ -675,21 +900,26 @@ fn apply(dir: &mut Directory, cmds: Vec<Cmd>) -> Vec<DirAction> {
             Cmd::NewFolder(parent) => {
                 let id = dir.new_id();
                 let name = (1..).map(|k| format!("Thư mục {k}")).find(|n| !dir.folders.iter().any(|f| &f.name == n)).unwrap();
-                dir.folders.push(Folder { id, name: name.clone(), visible: true, parent, color: None });
+                dir.folders.push(Folder { id, name: name.clone(), visible: true, parent, color: None, transparency: None });
                 dir.renaming = Some((Item::Folder(id), name));
             }
             Cmd::DeleteFolder(id) => {
                 let gone = dir.subtree(id);
-                let files: Vec<u64> =
-                    dir.files.iter().filter(|f| f.folder.is_some_and(|fo| gone.contains(&fo))).map(|f| f.id).collect();
+                let inside = |f: &ModelFile| f.folder.is_some_and(|fo| gone.contains(&fo));
+                // File từ máy: bỏ khỏi danh sách. File của dự án: ra ngoài cùng (vẫn trên NAS).
+                let local: Vec<u64> = dir.files.iter().filter(|f| inside(f) && f.remote.is_none()).map(|f| f.id).collect();
+                for f in dir.files.iter_mut().filter(|f| f.remote.is_some() && f.folder.is_some_and(|fo| gone.contains(&fo))) {
+                    f.folder = None;
+                }
                 dir.folders.retain(|f| !gone.contains(&f.id));
                 if dir.active_folder.is_some_and(|a| gone.contains(&a)) {
                     dir.active_folder = None;
                 }
-                if !files.is_empty() {
-                    out.push(DirAction::Delete(files));
+                if !local.is_empty() {
+                    out.push(DirAction::Delete(local));
                 }
                 out.push(DirAction::VisibilityChanged);
+                out.push(DirAction::ColorsChanged);
             }
             Cmd::SetColor(Item::File(id), c) => {
                 if let Some(f) = dir.file_mut(id) {
@@ -703,9 +933,15 @@ fn apply(dir: &mut Directory, cmds: Vec<Cmd>) -> Vec<DirAction> {
                 }
                 out.push(DirAction::ColorsChanged);
             }
-            Cmd::ToggleGhost(id) => {
+            Cmd::SetTransparency(Item::File(id), t) => {
                 if let Some(f) = dir.file_mut(id) {
-                    f.ghost = !f.ghost;
+                    f.transparency = t;
+                }
+                out.push(DirAction::ColorsChanged);
+            }
+            Cmd::SetTransparency(Item::Folder(id), t) => {
+                if let Some(f) = dir.folders.iter_mut().find(|f| f.id == id) {
+                    f.transparency = t;
                 }
                 out.push(DirAction::ColorsChanged);
             }
@@ -730,4 +966,41 @@ fn apply(dir: &mut Directory, cmds: Vec<Cmd>) -> Vec<DirAction> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_keeps_layout_and_loaded_files() {
+        let mut d = Directory::with_folders(vec![Folder {
+            id: 5,
+            name: "STR".into(),
+            visible: true,
+            parent: None,
+            color: None,
+            transparency: Some(40),
+        }]);
+        d.meta.insert("1:a.ifc".into(), FileMeta { folder: Some(5), label: Some("Móng".into()), ..Default::default() });
+        let listed = vec![("1:a.ifc".to_owned(), "a.ifc".to_owned(), 10), ("1:b.ifc".to_owned(), "b.ifc".to_owned(), 20)];
+        d.sync_remote(&listed, |k| k.starts_with("1:"));
+        assert_eq!(d.files.len(), 2);
+        let a = d.files.iter().find(|f| f.name == "a.ifc").unwrap();
+        assert_eq!((a.folder, a.display()), (Some(5), "Móng"));
+        // Thư mục trong suốt 40 % → file bên trong kế thừa.
+        assert_eq!(d.file_transparency(a), Some(40));
+
+        // b.ifc bị xoá trên NAS: mục chưa nạp biến mất; mục của dự án khác giữ nguyên.
+        d.files.push(ModelFile::remote_unloaded(99, "2:x.ifc".into(), "x.ifc".into(), 1));
+        d.sync_remote(&listed[..1], |k| k.starts_with("1:"));
+        let names: Vec<_> = d.files.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["a.ifc", "x.ifc"]);
+
+        // Đổi thư mục rồi ghi nhớ.
+        d.files[0].folder = None;
+        let l = d.layout();
+        assert_eq!(l.files["1:a.ifc"].folder, None);
+        assert_eq!(l.files["1:a.ifc"].label.as_deref(), Some("Móng"));
+    }
 }
