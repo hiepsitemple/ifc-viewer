@@ -43,6 +43,35 @@ services:
     mem_limit: 128m
     cpus: 1.0
 
+    # Cho phép Watchtower (bên dưới) tự cập nhật container này
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "3"
+
+  # Tự cập nhật: mỗi đêm 3:00 kiểm tra image mới trên ghcr.io; có bản mới thì tải về,
+  # khởi động lại ifc-viewer với cấu hình cũ và xoá image cũ. Chỉ đụng tới container có
+  # nhãn watchtower.enable ở trên, không động vào các container khác trên NAS.
+  # Không muốn tự cập nhật: xoá cả khối này.
+  watchtower:
+    # Bản fork còn được bảo trì (containrrr/watchtower đã ngừng phát triển)
+    image: nickfedor/watchtower:latest
+    container_name: ifc-viewer-watchtower
+    restart: unless-stopped
+    environment:
+      WATCHTOWER_SCHEDULE: "0 0 3 * * *"   # giây phút giờ ngày tháng thứ
+      WATCHTOWER_LABEL_ENABLE: "true"
+      WATCHTOWER_CLEANUP: "true"
+      TZ: "Asia/Ho_Chi_Minh"
+    volumes:
+      # Cần quyền điều khiển Docker để tải image và tạo lại container
+      - /var/run/docker.sock:/var/run/docker.sock
+    mem_limit: 64m
+    cpus: 0.5
     logging:
       driver: json-file
       options:

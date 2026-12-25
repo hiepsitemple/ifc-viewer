@@ -38,7 +38,15 @@ Không nên mở thẳng cổng 8080 ra internet. Dùng Reverse Proxy của DSM:
 
 ## 4. Cập nhật phiên bản mới
 
-**Container Manager → Project → ifc-viewer → Action → Build** (tải lại image `latest`), hoặc qua SSH:
+**Tự động (mặc định):** `docker-compose.yml` có sẵn container **Watchtower** (`ifc-viewer-watchtower`). Mỗi đêm lúc 3:00 nó kiểm tra `ghcr.io/hiepsitemple/ifc-viewer:latest`; có bản mới thì tải về, khởi động lại `ifc-viewer` với cấu hình cũ và xoá image cũ. Dữ liệu trong thư mục `data` (file IFC, tài khoản) không bị ảnh hưởng.
+
+- Đổi giờ: sửa `WATCHTOWER_SCHEDULE` (6 trường: giây phút giờ ngày tháng thứ), ví dụ `"0 30 2 * * 0"` = 2:30 sáng Chủ nhật.
+- Xem nó đã làm gì: **Container Manager → Container → ifc-viewer-watchtower → Log**.
+- Watchtower chỉ cập nhật container có nhãn `com.centurylinklabs.watchtower.enable`, không động vào container khác trên NAS.
+- Watchtower cần mount `/var/run/docker.sock`, tức là có quyền điều khiển Docker trên NAS. Đây là cách làm chuẩn của Watchtower; nếu không muốn cấp quyền này, xoá khối `watchtower:` trong compose và cập nhật tay như dưới.
+- Sau khi Watchtower tạo lại container, Container Manager có thể báo project "khác với cấu hình"; vẫn chạy bình thường.
+
+**Cập nhật tay:** **Container Manager → Project → ifc-viewer → Action → Build** (tải lại image `latest`), hoặc qua SSH:
 
 ```bash
 cd /volume1/docker/ifc-viewer
