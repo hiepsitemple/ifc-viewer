@@ -34,6 +34,18 @@ impl PickIndex {
         Self { ranges_of }
     }
 
+    /// Các tam giác của phần tử `e` (toạ độ cảnh).
+    pub fn triangles(&self, geom: &ModelGeometry, e: ElementIndex) -> Vec<[Vec3; 3]> {
+        let mut out = Vec::new();
+        for &(transparent, start, count) in self.ranges_of.get(e as usize).map(|v| v.as_slice()).unwrap_or(&[]) {
+            let idx = if transparent { &geom.transparent_indices } else { &geom.opaque_indices };
+            for tri in idx[start as usize..(start + count) as usize].chunks_exact(3) {
+                out.push(std::array::from_fn(|k| Vec3::from(geom.vertices[tri[k] as usize].position)));
+            }
+        }
+        out
+    }
+
     pub fn pick(
         &self,
         geom: &ModelGeometry,

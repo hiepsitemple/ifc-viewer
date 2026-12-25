@@ -32,6 +32,9 @@ pub struct Scene {
     pub element_colors: FxHashMap<ElementIndex, [u8; 3]>,
     pub type_colors: BTreeMap<String, [u8; 3]>,
     pub range_colors: Vec<(Range<u32>, [u8; 3])>,
+    /// Phần tử làm trong suốt (nhìn xuyên qua), và theo file (đoạn phần tử).
+    pub ghosted: FxHashSet<ElementIndex>,
+    pub ghost_ranges: Vec<Range<u32>>,
     /// Đoạn phần tử của các file đang tắt (con mắt trong tab Directory).
     pub hidden_ranges: Vec<Range<u32>>,
     visible: Vec<bool>,
@@ -56,6 +59,8 @@ impl Scene {
             element_colors: Default::default(),
             type_colors: BTreeMap::new(),
             range_colors: Vec::new(),
+            ghosted: FxHashSet::default(),
+            ghost_ranges: Vec::new(),
             hidden_ranges: Vec::new(),
             visible: Vec::new(),
             dirty: true,
@@ -96,6 +101,7 @@ impl Scene {
         self.selected = self.selected.and_then(map);
         self.selected_range = None;
         self.element_colors = self.element_colors.iter().filter_map(|(&e, &c)| map(e).map(|e| (e, c))).collect();
+        self.ghosted = self.ghosted.iter().filter_map(|&e| map(e)).collect();
         self.refresh();
     }
 
@@ -162,6 +168,16 @@ impl Scene {
         self.range_colors.iter().find(|(r, _)| r.contains(&i)).map(|(_, c)| *c)
     }
 
+    /// Phần tử có đang trong suốt không (không tính chế độ X-ray toàn bộ).
+    pub fn is_ghost(&self, i: ElementIndex) -> bool {
+        self.ghosted.contains(&i) || self.ghost_ranges.iter().any(|r| r.contains(&i))
+    }
+
+    /// Có phần tử nào đang trong suốt không.
+    pub fn any_ghost(&self) -> bool {
+        !self.ghosted.is_empty() || !self.ghost_ranges.is_empty()
+    }
+
     /// Nếu có thay đổi: tính lại và trả về dữ liệu texture trạng thái (2 texel RGBA/phần tử).
     pub fn take_state_update(&mut self) -> Option<Vec<u8>> {
         if !self.dirty {
@@ -175,8 +191,12 @@ impl Scene {
         let rows = (n as u32 * 2).div_ceil(STATE_WIDTH).max(1) as usize;
         let mut rgba = vec![0u8; rows * STATE_WIDTH as usize * 4];
         let any_color = !self.element_colors.is_empty() || !self.type_colors.is_empty() || !self.range_colors.is_empty();
+        let any_ghost = self.any_ghost();
         for i in 0..n {
             rgba[i * 8] = if self.visible[i] { 255 } else { 0 };
+            if any_ghost && self.is_ghost(i as ElementIndex) {
+                rgba[i * 8 + 2] = 255;
+            }
             if any_color {
                 if let Some(c) = self.custom_color(i as ElementIndex) {
                     rgba[i * 8 + 4..i * 8 + 8].copy_from_slice(&[c[0], c[1], c[2], 255]);

@@ -185,3 +185,37 @@ fn merge_three_then_remove_middle() {
     }
     assert!(g.opaque_indices.iter().all(|&i| (i as usize) < g.vertices.len()));
 }
+
+#[test]
+fn materials_become_property_set() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/nha-mau-2-tang.ifc");
+    let text = std::fs::read_to_string(path).unwrap();
+    // Thêm vật liệu cho tường #82 (IfcMaterial) và #100 (bộ profile có tên profile).
+    let extra = "#99001=IFCMATERIAL('Beton C30/37',$,$);\n\
+#99002=IFCRELASSOCIATESMATERIAL('0aaaaaaaaaaaaaaaaaaaaa',$,$,$,(#82),#99001);\n\
+#99003=IFCMATERIAL('S355',$,$);\n\
+#99004=IFCISHAPEPROFILEDEF(.AREA.,'HEA200',$,0.2,0.19,0.0065,0.01,$,$,$);\n\
+#99005=IFCMATERIALPROFILE($,$,#99003,#99004,$,$);\n\
+#99006=IFCMATERIALPROFILESET('Thep hinh',$,(#99005),$);\n\
+#99007=IFCRELASSOCIATESMATERIAL('0bbbbbbbbbbbbbbbbbbbbb',$,$,$,(#100),#99006);\n";
+    let at = text.rfind("ENDSEC;").unwrap();
+    let patched = format!("{}{}{}", &text[..at], extra, &text[at..]);
+    let l = load(patched.as_bytes(), &|_| {}).expect("load");
+    let m = l.model;
+    let value = |e: u32, name: &str| {
+        m.element(e)
+            .property_sets
+            .iter()
+            .map(|&p| &m.property_sets[p as usize])
+            .filter(|p| p.name == "Material (IFC)")
+            .flat_map(|p| p.properties.iter())
+            .find(|p| p.name == name)
+            .map(|p| p.value.to_string())
+    };
+    let a = m.by_express_id(82).unwrap();
+    let b = m.by_express_id(100).unwrap();
+    assert_eq!(value(a, "Vật liệu").as_deref(), Some("Beton C30/37"));
+    assert_eq!(value(b, "Vật liệu").as_deref(), Some("S355"));
+    assert_eq!(value(b, "Profile").as_deref(), Some("HEA200"));
+    assert_eq!(value(b, "Bộ vật liệu").as_deref(), Some("Thep hinh"));
+}

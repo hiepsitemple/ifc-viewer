@@ -27,6 +27,8 @@ pub struct ModelFile {
     pub folder: Option<u64>,
     pub triangles: usize,
     pub color: Option<[u8; 3]>,
+    /// Làm trong suốt cả file (để so sánh hai mô hình chồng lên nhau).
+    pub ghost: bool,
 }
 
 impl ModelFile {
@@ -168,6 +170,11 @@ impl Directory {
         self.loaded().filter_map(|f| Some((f.part.as_ref()?.elements.clone(), self.file_color(f)?))).collect()
     }
 
+    /// Đoạn phần tử của các file đang làm trong suốt.
+    pub fn ghost_ranges(&self) -> Vec<Range<u32>> {
+        self.loaded().filter(|f| f.ghost).filter_map(|f| f.part.as_ref().map(|p| p.elements.clone())).collect()
+    }
+
     /// File chứa phần tử `e`.
     pub fn file_of(&self, e: ElementIndex) -> Option<&ModelFile> {
         self.files.iter().find(|f| f.contains(e))
@@ -273,6 +280,7 @@ enum Cmd {
     NewFolder(Option<u64>),
     DeleteFolder(u64),
     SetColor(Item, Option<[u8; 3]>),
+    ToggleGhost(u64),
     Solo(u64),
     Action(DirAction),
 }
@@ -480,7 +488,7 @@ fn file_row(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, renaming: &mut Op
             }
         }
         let selected = dir.selected_file == Some(f.id);
-        let mut text = RichText::new(format!("📄 {}", f.display()));
+        let mut text = RichText::new(format!("📄 {}{}", f.display(), if f.ghost { "  👻" } else { "" }));
         if !loaded {
             text = RichText::new(format!("📄 {}  (đã unload)", f.display())).italics().color(Color32::from_gray(150));
         } else if !dir.is_shown(f) {
@@ -528,6 +536,13 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, cmds: &mut Vec<C
         ui.close();
     }
     color_menu(ui, Item::File(f.id), f.color, cmds);
+    if loaded {
+        let text = if f.ghost { "👻 Bỏ trong suốt file này" } else { "👻 Làm trong suốt file này (để so sánh)" };
+        if ui.button(text).clicked() {
+            cmds.push(Cmd::ToggleGhost(f.id));
+            ui.close();
+        }
+    }
     if !dir.folders.is_empty() {
         ui.menu_button("📁 Chuyển vào thư mục", |ui| {
             for fo in &dir.folders {
@@ -685,6 +700,12 @@ fn apply(dir: &mut Directory, cmds: Vec<Cmd>) -> Vec<DirAction> {
             Cmd::SetColor(Item::Folder(id), c) => {
                 if let Some(f) = dir.folders.iter_mut().find(|f| f.id == id) {
                     f.color = c;
+                }
+                out.push(DirAction::ColorsChanged);
+            }
+            Cmd::ToggleGhost(id) => {
+                if let Some(f) = dir.file_mut(id) {
+                    f.ghost = !f.ghost;
                 }
                 out.push(DirAction::ColorsChanged);
             }

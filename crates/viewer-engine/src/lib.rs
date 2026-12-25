@@ -16,6 +16,9 @@
 pub mod camera;
 pub mod directory;
 pub mod export;
+pub mod filter;
+pub mod measure;
+pub mod notes;
 pub mod gizmo;
 pub mod gpu;
 pub mod io;

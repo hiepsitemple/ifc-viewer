@@ -43,6 +43,7 @@ struct ModelBuffers {
 pub struct GpuScene {
     opaque_pipeline: wgpu::RenderPipeline,
     transparent_pipeline: wgpu::RenderPipeline,
+    ghost_pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
     uniform: wgpu::Buffer,
@@ -51,6 +52,8 @@ pub struct GpuScene {
     targets: Option<Targets>,
     texture_id: Option<egui::TextureId>,
     sample_count: u32,
+    /// Có phần tử nào đang trong suốt không (để bỏ lượt vẽ thừa).
+    pub ghosting: bool,
 }
 
 impl GpuScene {
@@ -140,6 +143,7 @@ impl GpuScene {
         };
         let opaque_pipeline = make("ifc-opaque", "fs_main", false);
         let transparent_pipeline = make("ifc-transparent", "fs_transparent", true);
+        let ghost_pipeline = make("ifc-ghost", "fs_ghost", true);
 
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ifc-globals"),
@@ -153,6 +157,7 @@ impl GpuScene {
         Self {
             opaque_pipeline,
             transparent_pipeline,
+            ghost_pipeline,
             layout,
             bind_group,
             uniform,
@@ -161,6 +166,7 @@ impl GpuScene {
             targets: None,
             texture_id: None,
             sample_count,
+            ghosting: false,
         }
     }
 
@@ -286,6 +292,12 @@ impl GpuScene {
                 pass.set_pipeline(&self.transparent_pipeline);
                 pass.set_index_buffer(m.transparent.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..m.transparent_count, 0, 0..1);
+            }
+            // Phần tử đục đang được làm trong suốt (shader bỏ qua phần còn lại).
+            if m.opaque_count > 0 && self.ghosting {
+                pass.set_pipeline(&self.ghost_pipeline);
+                pass.set_index_buffer(m.opaque.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..m.opaque_count, 0, 0..1);
             }
         }
     }

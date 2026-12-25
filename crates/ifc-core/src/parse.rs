@@ -47,6 +47,7 @@ pub fn parse_model(content: &[u8]) -> Result<ParsedModel, Error> {
     let mut contained = Vec::new();
     let mut by_props = Vec::new();
     let mut by_type = Vec::new();
+    let mut by_material = Vec::new();
 
     let mut scanner = EntityScanner::new(content);
     while let Some((id, type_name, start, end)) = scanner.next_entity() {
@@ -58,6 +59,8 @@ pub fn parse_model(content: &[u8]) -> Result<ParsedModel, Error> {
             by_props.push((start, end));
         } else if keyword_eq(type_name, "IFCRELDEFINESBYTYPE") {
             by_type.push((start, end));
+        } else if keyword_eq(type_name, "IFCRELASSOCIATESMATERIAL") {
+            by_material.push((start, end));
         } else if keyword_eq(type_name, "IFCPROJECT") {
             objects.push((id, start, end, false));
         } else if has_geometry_by_name(type_name) || is_representationless_spatial_container_by_name(type_name) {
@@ -145,6 +148,34 @@ pub fn parse_model(content: &[u8]) -> Result<ParsedModel, Error> {
                 let el = &mut model.elements[t as usize];
                 el.type_object = Some(type_object.clone());
                 el.property_sets.extend(type_psets.iter().copied());
+            }
+        }
+    }
+
+    // ---- 5. Vật liệu (IfcRelAssociatesMaterial) → nhóm thuộc tính "Material (IFC)" ----
+    let mut material_memo: FxHashMap<u32, Option<u32>> = FxHashMap::default();
+    for &(start, end) in &by_material {
+        let Ok(rel) = decoder.decode_at(start, end) else { continue };
+        let Some(mat_id) = rel.get_ref(5) else { continue };
+        let pset = *material_memo.entry(mat_id).or_insert_with(|| {
+            let mut info = MaterialInfo::default();
+            collect_material(&mut decoder, mat_id, &mut info, 0);
+            info.into_pset(mat_id).map(|p| {
+                model.property_sets.push(p);
+                (model.property_sets.len() - 1) as u32
+            })
+        });
+        let Some(pset) = pset else { continue };
+        for id in refs(&rel, 4) {
+            if let Some(t) = model.by_express_id(id) {
+                model.elements[t as usize].property_sets.push(pset);
+            } else {
+                // Vật liệu gán cho Type: áp cho mọi phần tử thuộc type đó.
+                for el in model.elements.iter_mut().filter(|e| e.type_object.as_ref().is_some_and(|t| t.express_id == id)) {
+                    if !el.property_sets.contains(&pset) {
+                        el.property_sets.push(pset);
+                    }
+                }
             }
         }
     }
@@ -306,3 +337,123 @@ fn read_file_schema(content: &[u8]) -> Option<String> {
     Some(String::from_utf8_lossy(&rest[q1..q2]).to_uppercase())
 }
 
+
+/// Tên vật liệu, profile, lớp… gom từ các kiểu gán vật liệu của IFC.
+#[derive(Default)]
+struct MaterialInfo {
+    materials: Vec<String>,
+    profiles: Vec<String>,
+    set_name: Option<String>,
+    layers: Vec<String>,
+}
+
+impl MaterialInfo {
+    fn push(list: &mut Vec<String>, v: Option<String>) {
+        if let Some(v) = v.filter(|v| !v.trim().is_empty()) {
+            if !list.contains(&v) {
+                list.push(v);
+            }
+        }
+    }
+
+    fn into_pset(self, id: u32) -> Option<PropertySet> {
+        let mut properties = Vec::new();
+        let mut add = |name: &str, v: String| properties.push(Property { name: name.into(), value: PropertyValue::Text(v), unit: None });
+        if !self.materials.is_empty() {
+            add("Vật liệu", self.materials.join(", "));
+        }
+        if !self.profiles.is_empty() {
+            add("Profile", self.profiles.join(", "));
+        }
+        if let Some(n) = self.set_name {
+            add("Bộ vật liệu", n);
+        }
+        if !self.layers.is_empty() {
+            add("Các lớp", self.layers.join(" | "));
+        }
+        (!properties.is_empty()).then(|| PropertySet {
+            express_id: id,
+            name: "Material (IFC)".into(),
+            kind: PropertySetKind::Properties,
+            from_type: false,
+            properties,
+        })
+    }
+}
+
+/// Đọc đệ quy các kiểu vật liệu: IfcMaterial, …LayerSet(Usage), …ProfileSet(Usage),
+/// …ConstituentSet, IfcMaterialList.
+fn collect_material(decoder: &mut EntityDecoder, id: u32, info: &mut MaterialInfo, depth: u32) {
+    if depth > 6 {
+        return;
+    }
+    let Ok(e) = decoder.decode_by_id(id) else { return };
+    match e.ifc_type.as_str() {
+        "IFCMATERIAL" => MaterialInfo::push(&mut info.materials, text(&e, 0)),
+        "IFCMATERIALLIST" => {
+            for m in refs(&e, 0) {
+                collect_material(decoder, m, info, depth + 1);
+            }
+        }
+        "IFCMATERIALLAYERSETUSAGE" | "IFCMATERIALPROFILESETUSAGE" | "IFCMATERIALPROFILESETUSAGETAPERING" => {
+            if let Some(set) = e.get_ref(0) {
+                collect_material(decoder, set, info, depth + 1);
+            }
+        }
+        "IFCMATERIALLAYERSET" => {
+            if info.set_name.is_none() {
+                info.set_name = text(&e, 1);
+            }
+            for layer in refs(&e, 0) {
+                collect_material(decoder, layer, info, depth + 1);
+            }
+        }
+        "IFCMATERIALLAYER" | "IFCMATERIALLAYERWITHOFFSETS" => {
+            let thickness = e.get(1).map(to_property_value);
+            if let Some(m) = e.get_ref(0) {
+                let before = info.materials.len();
+                collect_material(decoder, m, info, depth + 1);
+                let name = info.materials.get(before).cloned().or_else(|| text(&e, 3)).unwrap_or_else(|| "?".into());
+                info.layers.push(match thickness {
+                    Some(t) if t != PropertyValue::Null => format!("{name} ({t})"),
+                    _ => name,
+                });
+            }
+        }
+        "IFCMATERIALPROFILESET" => {
+            if info.set_name.is_none() {
+                info.set_name = text(&e, 0);
+            }
+            for p in refs(&e, 2) {
+                collect_material(decoder, p, info, depth + 1);
+            }
+        }
+        "IFCMATERIALPROFILE" | "IFCMATERIALPROFILEWITHOFFSETS" => {
+            if let Some(m) = e.get_ref(2) {
+                collect_material(decoder, m, info, depth + 1);
+            }
+            if let Some(profile) = e.get_ref(3) {
+                if let Ok(p) = decoder.decode_by_id(profile) {
+                    MaterialInfo::push(&mut info.profiles, text(&p, 1));
+                }
+            }
+            if info.profiles.is_empty() {
+                MaterialInfo::push(&mut info.profiles, text(&e, 0));
+            }
+        }
+        "IFCMATERIALCONSTITUENTSET" => {
+            if info.set_name.is_none() {
+                info.set_name = text(&e, 0);
+            }
+            for c in refs(&e, 2) {
+                collect_material(decoder, c, info, depth + 1);
+            }
+        }
+        "IFCMATERIALCONSTITUENT" => {
+            if let Some(m) = e.get_ref(2) {
+                collect_material(decoder, m, info, depth + 1);
+            }
+        }
+        _ => {}
+    }
+}

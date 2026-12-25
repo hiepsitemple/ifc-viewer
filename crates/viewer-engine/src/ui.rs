@@ -43,7 +43,10 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
                 .clicked()
             {
                 app.cut_tool = !app.cut_tool;
+                app.measure.tool = None;
             }
+            measure_menu(app, ui, has_scene);
+            xray_menu(app, ui, has_scene);
             if ui.add_enabled(has_scene, egui::Button::new("📊 Xuất Excel")).on_hover_text("Chọn phần tử và thuộc tính để xuất ra file Excel").clicked() {
                 app.export.open = true;
             }
@@ -109,6 +112,9 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
             ui.selectable_value(&mut app.left_tab, LeftTab::Directory, dir_label)
                 .on_hover_text("Xem nhiều file cùng lúc, xếp theo thư mục");
             ui.selectable_value(&mut app.left_tab, LeftTab::Views, "📷 View đã lưu");
+            let nn = app.notes.list(&app.dir.key()).len();
+            let notes_label = if nn > 0 { format!("📝 Ghi chú ({nn})") } else { "📝 Ghi chú".to_owned() };
+            ui.selectable_value(&mut app.left_tab, LeftTab::Notes, notes_label);
         });
         ui.separator();
         match app.left_tab {
@@ -125,6 +131,7 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
                 app.dir_actions.extend(actions);
             }
             LeftTab::Views => app.views_tab(ui),
+            LeftTab::Notes => notes_tab(app, ui),
         }
     });
 }
@@ -317,7 +324,13 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let mut changed = false;
     let type_colors = &app.type_colors;
     let mut color_change: Option<(String, Option<[u8; 3]>)> = None;
+    let mut filter_action = None;
     egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new("🔎 Lọc theo thuộc tính").heading()).default_open(true).show(ui, |ui| {
+            ui.weak("Chọn thuộc tính (Tên, Profile, Vật liệu, Pset…), tick giá trị hoặc gõ chữ cần chứa.");
+            filter_action = app.prop_filter.ui(ui, &scene.model);
+        });
+        ui.add_space(8.0);
         ui.heading("Tầng");
         ui.horizontal(|ui| {
             if ui.small_button("Hiện tất cả").clicked() {
@@ -404,6 +417,28 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
             }
         }
     });
+    if let Some(a) = filter_action {
+        use crate::filter::FilterAction;
+        match a {
+            FilterAction::Isolate(list) => scene.isolated = Some(list.into_iter().collect()),
+            FilterAction::Hide(list) => scene.hidden_elements.extend(list),
+            FilterAction::GhostOthers(list) => {
+                let keep: rustc_hash::FxHashSet<ElementIndex> = list.into_iter().collect();
+                scene.ghosted = (0..scene.model.elements.len() as ElementIndex).filter(|i| !keep.contains(i)).collect();
+            }
+            FilterAction::Color(list, c) => {
+                for e in list {
+                    scene.element_colors.insert(e, c);
+                }
+            }
+            FilterAction::Reset => {
+                scene.show_all();
+                scene.ghosted.clear();
+                app.xray = false;
+            }
+        }
+        changed = true;
+    }
     if changed {
         scene.touch();
     }
@@ -524,6 +559,10 @@ pub fn right_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
         egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
             let open = std::mem::take(&mut app.open_section_panel).then_some(true);
             egui::CollapsingHeader::new("✂ Mặt cắt").default_open(false).open(open).show(ui, |ui| section_ui(app, ui));
+            if !app.measure.items.is_empty() {
+                let n = app.measure.items.len();
+                egui::CollapsingHeader::new(format!("📏 Phép đo ({n})")).default_open(true).show(ui, |ui| measure_list(app, ui));
+            }
             ui.separator();
             properties_ui(app, ui);
             ui.separator();
@@ -546,6 +585,7 @@ fn section_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let cut = egui::Button::selectable(app.cut_tool, "✂ Kéo cắt: bấm lên bề mặt để đặt mặt cắt");
     if ui.add(cut).clicked() {
         app.cut_tool = !app.cut_tool;
+        app.measure.tool = None;
     }
     ui.horizontal(|ui| {
         ui.radio_value(&mut kind, 0, "Tắt");
@@ -740,5 +780,133 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     if let Some(s) = go_storey {
         app.set_selection(Some(s));
         app.reveal = Some(s);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Đo, X-ray, ghi chú
+// ---------------------------------------------------------------------------
+
+fn measure_menu(app: &mut ViewerApp, ui: &mut egui::Ui, has_scene: bool) {
+    let active = app.measure.tool.is_some();
+    ui.add_enabled_ui(has_scene, |ui| {
+        let text = if active { RichText::new("📏 Đo ▾").strong().color(Color32::from_rgb(230, 110, 20)) } else { RichText::new("📏 Đo ▾") };
+        ui.menu_button(text, |ui| {
+            for t in crate::measure::Tool::ALL {
+                if ui.add(egui::Button::selectable(app.measure.tool == Some(t), t.label())).clicked() {
+                    app.measure.start(t);
+                    app.cut_tool = false;
+                    ui.close();
+                }
+            }
+            ui.separator();
+            ui.weak("Bắt điểm: □ đỉnh · △ trung điểm · ✕ cạnh · ○ mặt");
+            if active && ui.button("Thoát công cụ đo (Esc)").clicked() {
+                app.measure.tool = None;
+                ui.close();
+            }
+            if ui.add_enabled(!app.measure.items.is_empty(), egui::Button::new("🗑 Xoá tất cả phép đo")).clicked() {
+                app.measure.clear();
+                ui.close();
+            }
+        })
+        .response
+        .on_hover_text("Đo khoảng cách, khoảng cách tới mặt / cạnh, cao độ điểm");
+    });
+}
+
+fn xray_menu(app: &mut ViewerApp, ui: &mut egui::Ui, has_scene: bool) {
+    let any = app.xray || app.scene.as_ref().is_some_and(|s| s.any_ghost());
+    ui.add_enabled_ui(has_scene, |ui| {
+        let text = if any { RichText::new("👻 Trong suốt ▾").strong().color(Color32::from_rgb(90, 90, 200)) } else { RichText::new("👻 Trong suốt ▾") };
+        ui.menu_button(text, |ui| {
+            if ui.checkbox(&mut app.xray, "X-ray: nhìn xuyên toàn bộ mô hình").changed() {
+                if let Some(s) = &mut app.scene {
+                    s.touch();
+                }
+            }
+            ui.weak("Phần tử đang chọn vẫn hiện đục để dễ so sánh.");
+            ui.add(egui::Slider::new(&mut app.ghost_opacity, 0.05..=0.8).text("độ đục"));
+            ui.separator();
+            ui.weak("Làm trong suốt từng phần: chuột phải lên cấu kiện,\nlên file trong tab Directory, hoặc dùng bộ lọc thuộc tính.");
+            if ui.add_enabled(any, egui::Button::new("Bỏ trong suốt tất cả")).clicked() {
+                app.xray = false;
+                if let Some(s) = &mut app.scene {
+                    s.ghosted.clear();
+                    s.touch();
+                }
+                for f in &mut app.dir.files {
+                    f.ghost = false;
+                }
+                app.dir_actions.push(crate::directory::DirAction::ColorsChanged);
+                ui.close();
+            }
+        });
+    });
+}
+
+fn measure_list(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    let z0 = app.scene.as_ref().map_or(0.0, |s| s.geometry.origin[2]);
+    let mut remove = None;
+    for (i, it) in app.measure.items.iter().enumerate() {
+        ui.horizontal_top(|ui| {
+            if ui.small_button("✖").on_hover_text("Xoá phép đo").clicked() {
+                remove = Some(i);
+            }
+            ui.add(egui::Label::new(it.describe(z0)).wrap());
+        });
+    }
+    if let Some(i) = remove {
+        app.measure.items.remove(i);
+    }
+    if ui.small_button("🗑 Xoá tất cả").clicked() {
+        app.measure.clear();
+    }
+}
+
+fn notes_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    if app.scene.is_none() {
+        ui.weak("Chưa mở mô hình.");
+        return;
+    }
+    ui.checkbox(&mut app.notes.visible, "Hiện ghi chú trong khung nhìn");
+    ui.weak("Thêm ghi chú: chuột phải lên cấu kiện → 📝 Thêm ghi chú. Kéo nhãn để dời, bấm đúp để sửa.");
+    ui.separator();
+    let key = app.dir.key();
+    let list = app.notes.list(&key).to_vec();
+    if list.is_empty() {
+        ui.weak("Chưa có ghi chú nào cho tập file này.");
+        return;
+    }
+    let mut remove = None;
+    let mut focus = None;
+    egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+        for n in &list {
+            egui::Frame::group(ui.style()).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                if let Some(l) = &n.element_label {
+                    ui.label(RichText::new(l).small().weak());
+                }
+                ui.label(&n.text);
+                ui.horizontal(|ui| {
+                    if ui.small_button("🎯 Tới").on_hover_text("Quay camera về ghi chú").clicked() {
+                        focus = Some(n.anchor);
+                    }
+                    if ui.small_button("✏ Sửa").clicked() {
+                        app.note_editor.edit(n);
+                    }
+                    if ui.small_button("🗑 Xoá").clicked() {
+                        remove = Some(n.id);
+                    }
+                });
+            });
+        }
+    });
+    if let Some(id) = remove {
+        app.notes.remove(&key, id);
+    }
+    if let Some(a) = focus {
+        app.camera.target = glam::Vec3::from(a);
+        app.notes.visible = true;
     }
 }

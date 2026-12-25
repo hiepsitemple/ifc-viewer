@@ -25,6 +25,10 @@ Việc parse và dựng hình chạy ở **máy người xem**, nên NAS chỉ p
 | View đã lưu | Tab "📷 View đã lưu" ở bảng trái, ảnh thu nhỏ; lưu camera, mặt cắt và trạng thái ẩn/hiện; lưu theo tập file đang mở |
 | Xem nhiều file (Directory) | Kéo thả nhiều file .ifc vào cửa sổ để xem chung một khung; thả lên một thư mục để vào thẳng thư mục đó (hoặc bấm chọn thư mục rồi ➕ Thêm file). Thư mục lồng nhau, kéo thả file và thư mục để xếp lại; con mắt bật/tắt từng file hoặc cả thư mục; chuột phải: đổi tên, unload / nạp lại, xoá file, xoá thư mục (kèm file bên trong); bấm tên file để chọn toàn bộ cấu kiện của file |
 | Màu hiển thị | Đặt màu theo file / thư mục (chuột phải trong Directory), theo loại IFC (🎨 trong tab Bộ lọc) hoặc theo phần tử (chuột phải trong khung 3D); ưu tiên phần tử > loại > file |
+| Đo | 📏 Đo: khoảng cách 2 điểm, điểm → mặt phẳng, điểm → đường thẳng (cạnh), cao độ điểm; bắt điểm vào đỉnh / trung điểm / cạnh / mặt; rê chuột lên nhãn để xoá |
+| Trong suốt | 👻 X-ray nhìn xuyên toàn bộ (chỉnh độ đục), hoặc làm trong suốt từng cấu kiện, "mọi thứ trừ cấu kiện này", cả một file (so sánh hai mô hình), phần không khớp bộ lọc; bấm xuyên qua phần trong suốt |
+| Lọc theo thuộc tính | Tab Bộ lọc: chọn thuộc tính bất kỳ (Tên, Tag, Type, Tầng, Pset, Quantity, Vật liệu / Profile từ IfcMaterial…), tick giá trị hoặc gõ chữ cần chứa, nhiều điều kiện VÀ; chỉ hiện / ẩn / tô màu / làm trong suốt phần còn lại |
+| Ghi chú | Chuột phải lên cấu kiện → 📝 Thêm ghi chú: chọn thuộc tính để ghi hoặc tự gõ; nhãn có mũi tên chỉ vào cấu kiện, kéo để dời, bấm đúp để sửa; tab 📝 Ghi chú để xem danh sách; lưu theo tập file |
 
 ## Cấu trúc
 

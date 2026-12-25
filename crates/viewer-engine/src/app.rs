@@ -24,6 +24,7 @@ const VIEWS_KEY: &str = "ifc-viewer/views";
 const EXPORT_KEY: &str = "ifc-viewer/export";
 const FOLDERS_KEY: &str = "ifc-viewer/folders";
 const TYPE_COLORS_KEY: &str = "ifc-viewer/type-colors";
+const NOTES_KEY: &str = "ifc-viewer/notes";
 const HIGHLIGHT: [f32; 4] = [1.0, 0.55, 0.1, 1.0];
 const BACKGROUND: [f64; 4] = [0.93, 0.94, 0.96, 1.0];
 
@@ -34,6 +35,7 @@ pub enum LeftTab {
     Server,
     Directory,
     Views,
+    Notes,
 }
 
 /// File chờ nạp. `add`: thêm vào cảnh đang xem (false: mở mới, thay cảnh cũ).
@@ -107,6 +109,18 @@ pub struct ViewerApp {
     context: Option<ContextTarget>,
     /// Bộ nhớ đệm bề mặt dưới chuột khi dùng công cụ kéo cắt: (vị trí, kết quả, ma trận camera).
     cut_hover: Option<(Pos2, Option<crate::picking::Hit>, glam::Mat4)>,
+    /// Công cụ đo và các phép đo.
+    pub(crate) measure: crate::measure::Measure,
+    /// Ghi chú gắn vào cấu kiện, hộp thoại ghi chú, vùng nhãn ở khung hình trước, nhãn đang kéo.
+    pub(crate) notes: crate::notes::NoteStore,
+    pub(crate) note_editor: crate::notes::NoteEditor,
+    note_hits: crate::notes::NoteHits,
+    note_drag: Option<u64>,
+    /// Bộ lọc theo thuộc tính.
+    pub(crate) prop_filter: crate::filter::PropFilter,
+    /// X-ray: mọi phần tử trong suốt (trừ phần tử đang chọn); độ đục khi trong suốt.
+    pub(crate) xray: bool,
+    pub(crate) ghost_opacity: f32,
 }
 
 #[derive(Clone, Copy)]
@@ -133,6 +147,10 @@ enum Cmd {
     ColorElement(ifc_core::ElementIndex, Option<[u8; 3]>),
     ColorType(String, Option<[u8; 3]>),
     ClearColors,
+    Ghost(ifc_core::ElementIndex, bool),
+    GhostOthers(ifc_core::ElementIndex),
+    ClearGhost,
+    AddNote(ifc_core::ElementIndex, Vec3),
 }
 
 impl ViewerApp {
@@ -151,6 +169,7 @@ impl ViewerApp {
             .unwrap_or_default();
         let folders: Vec<Folder> = cc.storage.and_then(|s| eframe::get_value(s, FOLDERS_KEY)).unwrap_or_default();
         let type_colors = cc.storage.and_then(|s| eframe::get_value(s, TYPE_COLORS_KEY)).unwrap_or_default();
+        let notes: crate::notes::NoteStore = cc.storage.and_then(|s| eframe::get_value(s, NOTES_KEY)).unwrap_or_default();
         #[cfg(target_arch = "wasm32")]
         web_drag::install();
         let export_choice: ExportChoice = cc.storage.and_then(|s| eframe::get_value(s, EXPORT_KEY)).unwrap_or_default();
@@ -190,6 +209,14 @@ impl ViewerApp {
             open_section_panel: false,
             context: None,
             cut_hover: None,
+            measure: Default::default(),
+            notes,
+            note_editor: Default::default(),
+            note_hits: Default::default(),
+            note_drag: None,
+            prop_filter: Default::default(),
+            xray: false,
+            ghost_opacity: 0.25,
         };
 
         // Bản web do server NAS phục vụ: tự kết nối, và mở file trong `?file=` nếu có.
@@ -369,6 +396,7 @@ impl ViewerApp {
                         folder,
                         triangles: tris,
                         color: None,
+                        ghost: false,
                     });
                 }
                 self.after_files_changed(frame);
@@ -401,8 +429,10 @@ impl ViewerApp {
         scene.name = self.dir.title();
         scene.hidden_ranges = self.dir.hidden_ranges();
         scene.range_colors = self.dir.color_ranges();
+        scene.ghost_ranges = self.dir.ghost_ranges();
         scene.type_colors = self.type_colors.clone();
         scene.touch();
+        self.measure.reset_geometry();
         if let (Some(gpu), Some(rs)) = (&mut self.gpu, frame.wgpu_render_state()) {
             gpu.upload(rs, &scene.geometry, scene.model.elements.len());
             // Ảnh thu nhỏ cũ không còn đúng với tập file mới.
@@ -444,6 +474,7 @@ impl ViewerApp {
                 DirAction::ColorsChanged => {
                     if let Some(scene) = &mut self.scene {
                         scene.range_colors = self.dir.color_ranges();
+                        scene.ghost_ranges = self.dir.ghost_ranges();
                         scene.touch();
                     }
                 }
@@ -582,7 +613,8 @@ impl ViewerApp {
             self.fit_view();
         }
         if esc {
-            if self.cut_tool {
+            if self.measure.cancel() {
+            } else if self.cut_tool {
                 self.cut_tool = false;
             } else if self.section_selected {
                 self.section_selected = false;
@@ -649,7 +681,10 @@ impl ViewerApp {
         });
 
         // Tay nắm mặt cắt: bắt đầu kéo nếu nhấn trúng tay nắm.
-        if response.drag_started_by(egui::PointerButton::Primary) && !shift {
+        if response.drag_started_by(egui::PointerButton::Primary) && !shift && self.notes.visible {
+            self.note_drag = press_origin.and_then(|o| self.note_hits.label_at(o));
+        }
+        if response.drag_started_by(egui::PointerButton::Primary) && !shift && self.note_drag.is_none() {
             if let (Some(b), Some(o)) = (bounds, press_origin) {
                 self.gizmo_drag = gizmo::hit(&self.section, &b, &vp, rect, o);
                 if self.gizmo_drag.is_some() {
@@ -663,7 +698,14 @@ impl ViewerApp {
             _ => None,
         };
 
-        if response.dragged() {
+        if let (true, Some(id)) = (response.dragged(), self.note_drag) {
+            let d = response.drag_delta();
+            let key = self.file_key();
+            if let Some(n) = self.notes.list_mut(&key).and_then(|l| l.iter_mut().find(|n| n.id == id)) {
+                n.offset[0] += d.x;
+                n.offset[1] += d.y;
+            }
+        } else if response.dragged() {
             let d = response.drag_delta();
             match (self.gizmo_drag, bounds) {
                 (Some(h), Some(b)) => gizmo::drag(&mut self.section, h, &b, &vp, rect, d),
@@ -679,15 +721,31 @@ impl ViewerApp {
         }
         if response.drag_stopped() {
             self.gizmo_drag = None;
+            self.note_drag = None;
         }
         if self.gizmo_drag.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         } else if hot.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-        } else if self.cut_tool && response.hovered() {
-            // Con trỏ hình cái kéo được vẽ riêng (xem phần vẽ bên dưới).
+        } else if self.note_drag.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
+        } else if (self.cut_tool || self.measure.tool.is_some()) && response.hovered() {
+            // Con trỏ (cái kéo / dấu thập) được vẽ riêng (xem phần vẽ bên dưới).
             ui.ctx().set_cursor_icon(egui::CursorIcon::None);
         }
+        // Công cụ đo: bắt điểm dưới chuột (chỉ tính lại khi chuột hoặc camera đổi).
+        let measure_snap = match (self.measure.tool.is_some() && hot.is_none() && self.gizmo_drag.is_none(), hover, &self.scene) {
+            (true, Some(p), Some(scene)) if response.hovered() => {
+                let ndc = ndc_of(p);
+                let ray = self.camera.ray(ndc, aspect);
+                let (camera, section, xray) = (&self.camera, &self.section, self.xray);
+                self.measure.update_hover(p, vp, rect, ray, || pick_scene(scene, camera, section, xray, ndc, aspect), &scene.geometry, &scene.pick)
+            }
+            _ => {
+                self.measure.clear_hover();
+                None
+            }
+        };
         // Công cụ kéo cắt: tìm bề mặt dưới chuột để xem trước (chỉ tính lại khi chuột di chuyển).
         let cut_preview = match (self.cut_tool && hot.is_none() && self.gizmo_drag.is_none(), hover) {
             (true, Some(p)) if response.hovered() => {
@@ -724,7 +782,25 @@ impl ViewerApp {
         if on_outline && self.gizmo_drag.is_none() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        if response.clicked() && (hot.is_some() || on_outline) {
+        // Bấm nút ✖ của phép đo / ghi chú, hoặc bấm khi đang đo.
+        let mut consumed = false;
+        if let (true, Some(p)) = (response.clicked(), response.interact_pointer_pos()) {
+            if let Some(i) = self.measure.delete_at(p) {
+                self.measure.items.remove(i);
+                consumed = true;
+            } else if let Some(id) = self.notes.visible.then(|| self.note_hits.delete_at(p)).flatten() {
+                let key = self.file_key();
+                self.notes.remove(&key, id);
+                consumed = true;
+            } else if self.measure.tool.is_some() && hot.is_none() {
+                if let Some(msg) = self.measure.click(measure_snap) {
+                    self.notify(msg, false);
+                }
+                consumed = true;
+            }
+        }
+        if consumed {
+        } else if response.clicked() && (hot.is_some() || on_outline) {
             self.section_selected = true;
         } else if response.clicked() {
             self.section_selected = false;
@@ -749,7 +825,13 @@ impl ViewerApp {
                 }
             }
         }
-        if response.double_clicked() && !self.cut_tool {
+        let note_under = hover.filter(|_| self.notes.visible).and_then(|p| self.note_hits.label_at(p));
+        if response.double_clicked() && note_under.is_some() {
+            let key = self.file_key();
+            if let Some(n) = self.notes.list(&key).iter().find(|n| Some(n.id) == note_under).cloned() {
+                self.note_editor.edit(&n);
+            }
+        } else if response.double_clicked() && !self.cut_tool && self.measure.tool.is_none() {
             self.fit_view();
         }
 
@@ -776,6 +858,7 @@ impl ViewerApp {
         // ---- Vẽ ----
         let globals = self.globals(aspect);
         let painter = ui.painter_at(rect);
+        let ghosting = self.xray || self.scene.as_ref().is_some_and(|s| s.any_ghost());
         let (Some(gpu), Some(rs)) = (&mut self.gpu, frame.wgpu_render_state()) else {
             painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Không khởi tạo được GPU", egui::FontId::proportional(16.0), egui::Color32::RED);
             return;
@@ -787,6 +870,7 @@ impl ViewerApp {
         }
         let ppp = ui.ctx().pixels_per_point();
         let size = [(rect.width() * ppp).round() as u32, (rect.height() * ppp).round() as u32];
+        gpu.ghosting = ghosting;
         let tex = render(gpu, rs, size, &globals);
         painter.image(tex, rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), egui::Color32::WHITE);
 
@@ -806,9 +890,21 @@ impl ViewerApp {
         if let Some((pointer, hit)) = cut_preview {
             gizmo::draw_cut_preview(&painter, &vp, rect, pointer, hit.map(|h| (h.point, h.normal)));
         }
-        if self.cut_tool {
-            let text = "✂ Bấm lên một bề mặt để đặt mặt cắt tại đó · Esc để huỷ";
-            let galley = painter.layout_no_wrap(text.into(), egui::FontId::proportional(14.0), egui::Color32::WHITE);
+        if self.notes.visible {
+            let key = self.file_key();
+            let list = self.notes.list(&key).to_vec();
+            crate::notes::draw(&painter, &list, &vp, rect, hover.filter(|_| response.hovered()), &mut self.note_hits);
+        } else {
+            self.note_hits = Default::default();
+        }
+        let z0 = self.z0();
+        self.measure.draw(&painter, &vp, rect, hover.filter(|_| response.hovered()), z0);
+        let banner = match self.measure.hint() {
+            Some(h) => Some(format!("{h} · Esc để thoát")),
+            None => self.cut_tool.then(|| "✂ Bấm lên một bề mặt để đặt mặt cắt tại đó · Esc để huỷ".to_owned()),
+        };
+        if let Some(text) = banner {
+            let galley = painter.layout_no_wrap(text, egui::FontId::proportional(14.0), egui::Color32::WHITE);
             let r = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 22.0), galley.size() + Vec2::new(20.0, 10.0));
             painter.rect_filled(r, 6.0, egui::Color32::from_rgba_unmultiplied(30, 40, 60, 210));
             painter.galley(r.min + Vec2::new(10.0, 5.0), galley, egui::Color32::WHITE);
@@ -912,7 +1008,9 @@ impl ViewerApp {
             gpu.write_state(&rs.queue, &state);
         }
         let aspect = views::THUMB.x / views::THUMB.y;
-        let g = make_globals(&cam, &section, aspect);
+        let mut g = make_globals(&cam, &section, aspect);
+        g.params[1] = (self.ghost_opacity.clamp(0.02, 1.0) * 255.0) as u32;
+        g.params[2] = self.xray as u32;
         let size = [(views::THUMB.x * ppp * 1.5) as u32, (views::THUMB.y * ppp * 1.5) as u32];
         let id = gpu.render_thumbnail(rs, size, &g, BACKGROUND);
         // Trả lại trạng thái hiện tại (khung hình chính sẽ ghi lại texture trạng thái).
@@ -966,6 +1064,14 @@ impl ViewerApp {
             }
             item(ui, "📊 Xuất Excel phần tử này…", Cmd::ExportSelection);
             ui.separator();
+            if scene.is_ghost(e) {
+                item(ui, "👻 Bỏ trong suốt phần tử này", Cmd::Ghost(e, false));
+            } else {
+                item(ui, "👻 Làm trong suốt phần tử này", Cmd::Ghost(e, true));
+            }
+            item(ui, "👻 Trong suốt mọi thứ trừ phần tử này", Cmd::GhostOthers(e));
+            item(ui, "📝 Thêm ghi chú…", Cmd::AddNote(e, target.point));
+            ui.separator();
             let own = scene.element_colors.get(&e).copied();
             if let Some(c) = color_menu(ui, "🎨 Màu phần tử này", own) {
                 color_cmd = Some(Cmd::ColorElement(e, c));
@@ -978,6 +1084,9 @@ impl ViewerApp {
         }
         if has_colors {
             item(ui, "🎨 Bỏ màu tuỳ chỉnh (phần tử, loại)", Cmd::ClearColors);
+        }
+        if self.xray || scene.any_ghost() {
+            item(ui, "👻 Bỏ trong suốt tất cả", Cmd::ClearGhost);
         }
         item(ui, "👁 Hiện tất cả", Cmd::ShowAll);
         item(ui, "🔍 Xem toàn bộ mô hình", Cmd::FitAll);
@@ -1031,6 +1140,22 @@ impl ViewerApp {
                 self.section = SectionMode::Off;
                 return;
             }
+            Cmd::AddNote(e, p) => {
+                self.note_editor.new_for(e, p);
+                return;
+            }
+            Cmd::ClearGhost => {
+                self.xray = false;
+                if let Some(scene) = &mut self.scene {
+                    scene.ghosted.clear();
+                    scene.touch();
+                }
+                for f in &mut self.dir.files {
+                    f.ghost = false;
+                }
+                self.dir_actions.push(DirAction::ColorsChanged);
+                return;
+            }
             Cmd::Section(s) => {
                 self.section = s;
                 self.open_section_panel = true;
@@ -1069,6 +1194,25 @@ impl ViewerApp {
                 }
             }
             Cmd::ShowAll => scene.show_all(),
+            Cmd::Ghost(e, on) => {
+                let targets = scene.model.descendants(e);
+                for t in targets {
+                    if on {
+                        scene.ghosted.insert(t);
+                    } else {
+                        scene.ghosted.remove(&t);
+                    }
+                }
+                if on {
+                    scene.select(None);
+                }
+                scene.touch();
+            }
+            Cmd::GhostOthers(e) => {
+                let keep: rustc_hash::FxHashSet<_> = scene.model.descendants(e).into_iter().collect();
+                scene.ghosted = (0..scene.model.elements.len() as u32).filter(|i| !keep.contains(i)).collect();
+                scene.touch();
+            }
             Cmd::ColorElement(e, c) => {
                 match c {
                     Some(c) => scene.element_colors.insert(e, c),
@@ -1081,14 +1225,32 @@ impl ViewerApp {
     }
 
     fn pick_at(&self, ndc: GVec2, aspect: f32) -> Option<crate::picking::Hit> {
-        let scene = self.scene.as_ref()?;
-        let ray = self.camera.ray(ndc, aspect);
-        scene.pick.pick(&scene.geometry, ray, |e| scene.is_visible(e), &self.section.planes())
+        pick_scene(self.scene.as_ref()?, &self.camera, &self.section, self.xray, ndc, aspect)
     }
 
     fn globals(&self, aspect: f32) -> Globals {
-        make_globals(&self.camera, &self.section, aspect)
+        let mut g = make_globals(&self.camera, &self.section, aspect);
+        g.params[1] = (self.ghost_opacity.clamp(0.02, 1.0) * 255.0) as u32;
+        g.params[2] = self.xray as u32;
+        g
     }
+
+    /// Cao độ gốc toạ độ của cảnh (m), để đổi z cảnh sang cao độ thật.
+    fn z0(&self) -> f64 {
+        self.scene.as_ref().map_or(0.0, |s| s.geometry.origin[2])
+    }
+}
+
+/// Chọn đối tượng dưới điểm `ndc`. Phần tử trong suốt cho bấm xuyên qua; chỉ trúng chúng khi
+/// phía sau không còn gì.
+fn pick_scene(scene: &Scene, camera: &OrbitCamera, section: &SectionMode, xray: bool, ndc: GVec2, aspect: f32) -> Option<crate::picking::Hit> {
+    let ray = camera.ray(ndc, aspect);
+    let planes = section.planes();
+    let solid = |e| scene.is_visible(e) && (scene.selected == Some(e) || !(xray || scene.is_ghost(e)));
+    scene
+        .pick
+        .pick(&scene.geometry, ray, solid, &planes)
+        .or_else(|| scene.pick.pick(&scene.geometry, ray, |e| scene.is_visible(e), &planes))
 }
 
 fn make_globals(camera: &OrbitCamera, section: &SectionMode, aspect: f32) -> Globals {
@@ -1164,6 +1326,20 @@ impl eframe::App for ViewerApp {
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewport(ui, frame));
         self.export.show_dialog(ctx, self.scene.as_ref(), &self.io);
+        match self.note_editor.ui(ctx, self.scene.as_ref().map(|s| &s.model)) {
+            Some(crate::notes::NoteResult::Add(n)) => {
+                let key = self.file_key();
+                self.notes.add(&key, n);
+                self.notes.visible = true;
+            }
+            Some(crate::notes::NoteResult::Update(id, text)) => {
+                let key = self.file_key();
+                if let Some(n) = self.notes.list_mut(&key).and_then(|l| l.iter_mut().find(|n| n.id == id)) {
+                    n.text = text;
+                }
+            }
+            None => {}
+        }
 
         if self.loading.is_some() || self.server.busy || !self.dir_actions.is_empty() {
             ctx.request_repaint();
@@ -1176,6 +1352,7 @@ impl eframe::App for ViewerApp {
         eframe::set_value(storage, EXPORT_KEY, &self.export.choice);
         eframe::set_value(storage, FOLDERS_KEY, &self.dir.folders);
         eframe::set_value(storage, TYPE_COLORS_KEY, &self.type_colors);
+        eframe::set_value(storage, NOTES_KEY, &self.notes);
     }
 }
 
