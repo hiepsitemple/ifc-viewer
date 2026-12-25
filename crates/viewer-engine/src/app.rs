@@ -245,6 +245,8 @@ enum Cmd {
     FitSelection,
     GhostSelection,
     AddNote(ifc_core::ElementIndex, Vec3),
+    /// Ghi chú cho mọi phần tử đang chọn; phần tử vừa bấm chỉ vào điểm bấm.
+    AddNoteSelection(ifc_core::ElementIndex, Vec3),
 }
 
 impl ViewerApp {
@@ -1582,7 +1584,6 @@ impl ViewerApp {
             }
         };
         if let Some(e) = target.element.filter(|e| scene.multi_selection() && scene.is_selected(*e)) {
-            let _ = e;
             let n = scene.selection_elements().len();
             ui.label(egui::RichText::new(format!("{n} phần tử đang chọn")).strong());
             item(ui, "🎯 Chỉ hiện các phần tử đang chọn", Cmd::IsolateSelection);
@@ -1590,6 +1591,7 @@ impl ViewerApp {
             item(ui, "🔍 Phóng tới lựa chọn", Cmd::FitSelection);
             item(ui, "👻 Làm trong suốt các phần tử đang chọn", Cmd::GhostSelection);
             item(ui, "📊 Xuất Excel các phần tử đang chọn…", Cmd::ExportSelection);
+            item(ui, "📝 Thêm ghi chú cho các phần tử đang chọn…", Cmd::AddNoteSelection(e, target.point));
             ui.separator();
         }
         if let Some(e) = target.element {
@@ -1627,7 +1629,8 @@ impl ViewerApp {
                 item(ui, "👻 Làm trong suốt phần tử này", Cmd::Ghost(e, true));
             }
             item(ui, "👻 Trong suốt mọi thứ trừ phần tử này", Cmd::GhostOthers(e));
-            item(ui, "📝 Thêm ghi chú…", Cmd::AddNote(e, target.point));
+            let note_label = if scene.multi_selection() && scene.is_selected(e) { "📝 Thêm ghi chú cho riêng phần tử này…" } else { "📝 Thêm ghi chú…" };
+            item(ui, note_label, Cmd::AddNote(e, target.point));
             ui.separator();
             let own = scene.element_colors.get(&e).copied();
             let own_t = scene.element_transparency.get(&e).copied();
@@ -1720,7 +1723,21 @@ impl ViewerApp {
                 return;
             }
             Cmd::AddNote(e, p) => {
-                self.note_editor.new_for(e, p);
+                self.note_editor.new_for(vec![(e, p)]);
+                return;
+            }
+            Cmd::AddNoteSelection(e, p) => {
+                let Some(scene) = &self.scene else { return };
+                let mut targets = vec![(e, p)];
+                for x in scene.selection_elements() {
+                    let b = &scene.geometry.element_bounds[x as usize];
+                    if x != e && b.is_valid() {
+                        // Chỉ vào giữa mặt trên của hộp bao (dầm, cột: dễ thấy mũi tên).
+                        let c = b.center();
+                        targets.push((x, Vec3::new(c[0], c[1], b.max[2])));
+                    }
+                }
+                self.note_editor.new_for(targets);
                 return;
             }
             Cmd::ClearGhost => {
@@ -1980,11 +1997,13 @@ impl eframe::App for ViewerApp {
         crate::clash::clash_window(self, ctx);
         crate::account::account_window(self, ctx);
         match self.note_editor.ui(ctx, self.scene.as_ref().map(|s| &s.model)) {
-            Some(crate::notes::NoteResult::Add(n)) => {
+            Some(crate::notes::NoteResult::Add(list)) => {
                 let key = self.file_key();
-                let id = self.notes.add(&key, n);
                 self.notes.visible = true;
-                self.push_note(id);
+                for n in list {
+                    let id = self.notes.add(&key, n);
+                    self.push_note(id);
+                }
             }
             Some(crate::notes::NoteResult::Update(id, text)) => {
                 let key = self.file_key();

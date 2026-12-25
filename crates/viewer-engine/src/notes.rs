@@ -233,8 +233,8 @@ enum Mode {
 /// Hộp thoại tạo / sửa ghi chú.
 pub struct NoteEditor {
     pub open: bool,
-    /// Ghi chú mới cho phần tử `element` tại điểm `anchor`.
-    target: Option<(ElementIndex, Vec3)>,
+    /// Ghi chú mới cho các phần tử (mỗi phần tử một điểm chỉ). Phần tử đầu là phần tử vừa bấm.
+    targets: Vec<(ElementIndex, Vec3)>,
     /// Đang sửa ghi chú có id này.
     editing: Option<u64>,
     mode: Mode,
@@ -242,44 +242,97 @@ pub struct NoteEditor {
     chosen: BTreeSet<(String, String)>,
     show_names: bool,
     search: String,
+    /// Tự nhập khi chọn nhiều: gắn ghi chú vào từng cấu kiện (hay chỉ cấu kiện vừa bấm).
+    per_element: bool,
+    /// Danh sách thuộc tính gộp của các phần tử: (nhóm, tên, giá trị mẫu, số phần tử có, số giá trị khác nhau).
+    keys: Option<Vec<(String, String, String, usize, usize)>>,
 }
 
 impl Default for NoteEditor {
     fn default() -> Self {
         Self {
             open: false,
-            target: None,
+            targets: Vec::new(),
             editing: None,
             mode: Mode::Props,
             text: String::new(),
             chosen: [("Thuộc tính cơ bản".to_owned(), "Tên".to_owned())].into_iter().collect(),
             show_names: true,
             search: String::new(),
+            per_element: true,
+            keys: None,
         }
     }
 }
 
 /// Kết quả của hộp thoại.
 pub enum NoteResult {
-    Add(Note),
+    Add(Vec<Note>),
     Update(u64, String),
 }
 
+/// Số cấu kiện tối đa được gắn ghi chú một lần.
+pub const MAX_TARGETS: usize = 300;
+
+/// Nội dung ghi chú của một phần tử theo các thuộc tính đã chọn (theo thứ tự `order`).
+fn props_text(fields: &[Field], order: &[(String, String)], show_names: bool) -> String {
+    order
+        .iter()
+        .filter_map(|(g, k)| fields.iter().find(|(fg, fk, _)| fg == g && fk == k))
+        .map(|(_, k, v)| if show_names { format!("{k}: {v}") } else { v.clone() })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Gộp danh sách thuộc tính của nhiều phần tử, giữ thứ tự xuất hiện.
+fn merge_keys(m: &IfcModel, elements: &[ElementIndex]) -> Vec<(String, String, String, usize, usize)> {
+    let mut order: Vec<(String, String)> = Vec::new();
+    let mut info: BTreeMap<(String, String), (String, usize, BTreeSet<String>)> = BTreeMap::new();
+    for &e in elements {
+        for (g, k, v) in fields(m, e) {
+            let key = (g, k);
+            let entry = info.entry(key.clone()).or_insert_with(|| {
+                order.push(key.clone());
+                (v.clone(), 0, BTreeSet::new())
+            });
+            entry.1 += 1;
+            if entry.2.len() < 50 {
+                entry.2.insert(v);
+            }
+        }
+    }
+    order
+        .into_iter()
+        .map(|key| {
+            let (sample, n, vals) = &info[&key];
+            (key.0, key.1, sample.clone(), *n, vals.len())
+        })
+        .collect()
+}
+
+fn new_note(m: Option<&IfcModel>, e: ElementIndex, anchor: Vec3, text: String) -> Note {
+    Note::new(anchor.to_array(), text, m.map(|m| m.element(e).global_id.clone()), m.map(|m| m.element(e).label()))
+}
+
 impl NoteEditor {
-    pub fn new_for(&mut self, element: ElementIndex, anchor: Vec3) {
+    /// Ghi chú mới cho một hay nhiều phần tử; phần tử đầu là phần tử vừa bấm.
+    pub fn new_for(&mut self, targets: Vec<(ElementIndex, Vec3)>) {
         self.open = true;
-        self.target = Some((element, anchor));
+        self.targets = targets;
+        self.targets.truncate(MAX_TARGETS);
         self.editing = None;
         self.text.clear();
         self.search.clear();
+        self.keys = None;
     }
 
     pub fn edit(&mut self, note: &Note) {
         self.open = true;
-        self.target = None;
+        self.targets.clear();
         self.editing = Some(note.id);
         self.mode = Mode::Manual;
         self.text = note.text.clone();
+        self.keys = None;
     }
 
     pub fn ui(&mut self, ctx: &egui::Context, model: Option<&IfcModel>) -> Option<NoteResult> {
@@ -290,88 +343,112 @@ impl NoteEditor {
         let mut open = true;
         let mut close = false;
         let title = if self.editing.is_some() { "📝 Sửa ghi chú" } else { "📝 Thêm ghi chú" };
-        egui::Window::new(title).open(&mut open).collapsible(false).resizable(true).default_width(380.0).show(ctx, |ui| {
-            let element = self.target.map(|(e, _)| e);
-            if let (Some(m), Some(e)) = (model, element) {
-                ui.label(RichText::new(m.element(e).label()).strong());
+        let n = self.targets.len();
+        egui::Window::new(title).open(&mut open).collapsible(false).resizable(true).default_width(400.0).show(ctx, |ui| {
+            let first = self.targets.first().map(|(e, _)| *e);
+            if let (Some(m), Some(e)) = (model, first) {
+                if n > 1 {
+                    ui.label(RichText::new(format!("{n} cấu kiện đang chọn")).strong());
+                    if n == MAX_TARGETS {
+                        ui.colored_label(Color32::from_rgb(190, 110, 0), format!("Chỉ gắn tối đa {MAX_TARGETS} cấu kiện một lần."));
+                    }
+                } else {
+                    ui.label(RichText::new(m.element(e).label()).strong());
+                }
                 ui.horizontal(|ui| {
                     ui.selectable_value(&mut self.mode, Mode::Props, "Theo thuộc tính");
                     ui.selectable_value(&mut self.mode, Mode::Manual, "Tự nhập");
                 });
                 ui.separator();
             }
-            let props_text = match (model, element) {
-                (Some(m), Some(e)) if self.mode == Mode::Props => {
-                    let fields = fields(m, e);
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("🔎 tìm thuộc tính").desired_width(180.0));
-                        ui.checkbox(&mut self.show_names, "Hiện tên thuộc tính");
-                    });
-                    let search = self.search.trim().to_lowercase();
-                    egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-                        let mut last = String::new();
-                        for (g, k, v) in &fields {
-                            if !search.is_empty() && !k.to_lowercase().contains(&search) && !g.to_lowercase().contains(&search) {
-                                continue;
-                            }
-                            if *g != last {
-                                ui.label(RichText::new(g).small().weak());
-                                last = g.clone();
-                            }
-                            let key = (g.clone(), k.clone());
-                            let mut on = self.chosen.contains(&key);
-                            if ui.checkbox(&mut on, format!("{k}: {v}")).changed() {
-                                if on {
-                                    self.chosen.insert(key);
-                                } else {
-                                    self.chosen.remove(&key);
-                                }
+            // Thứ tự các thuộc tính đã chọn, theo danh sách.
+            let mut order: Vec<(String, String)> = Vec::new();
+            let props_mode = model.is_some() && first.is_some() && self.mode == Mode::Props;
+            if let (true, Some(m)) = (props_mode, model) {
+                let elements: Vec<ElementIndex> = self.targets.iter().map(|(e, _)| *e).collect();
+                let keys = self.keys.get_or_insert_with(|| merge_keys(m, &elements));
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("🔎 tìm thuộc tính").desired_width(180.0));
+                    ui.checkbox(&mut self.show_names, "Hiện tên thuộc tính");
+                });
+                if n > 1 {
+                    ui.weak("Mỗi cấu kiện có một nhãn riêng, ghi giá trị của chính nó.");
+                }
+                let search = self.search.trim().to_lowercase();
+                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    let mut last = String::new();
+                    for (g, k, sample, count, distinct) in keys.iter() {
+                        if !search.is_empty() && !k.to_lowercase().contains(&search) && !g.to_lowercase().contains(&search) {
+                            continue;
+                        }
+                        if *g != last {
+                            ui.label(RichText::new(g).small().weak());
+                            last = g.clone();
+                        }
+                        let key = (g.clone(), k.clone());
+                        let mut on = self.chosen.contains(&key);
+                        let label = if n <= 1 || *distinct <= 1 {
+                            format!("{k}: {sample}")
+                        } else {
+                            format!("{k}: {sample} … ({distinct} giá trị khác nhau)")
+                        };
+                        let label = if n > 1 && *count < n { format!("{label} · có ở {count}/{n}") } else { label };
+                        if ui.checkbox(&mut on, label).changed() {
+                            if on {
+                                self.chosen.insert(key);
+                            } else {
+                                self.chosen.remove(&key);
                             }
                         }
-                    });
-                    // Giữ thứ tự hiện trong danh sách.
-                    let lines: Vec<String> = fields
-                        .iter()
-                        .filter(|(g, k, _)| self.chosen.contains(&(g.clone(), k.clone())))
-                        .map(|(_, k, v)| if self.show_names { format!("{k}: {v}") } else { v.clone() })
-                        .collect();
-                    Some(lines.join("\n"))
-                }
-                _ => None,
-            };
-            if self.mode == Mode::Manual || element.is_none() {
-                ui.add(egui::TextEdit::multiline(&mut self.text).desired_rows(4).desired_width(f32::INFINITY).hint_text("Nội dung ghi chú…"));
+                    }
+                });
+                order = keys.iter().map(|(g, k, ..)| (g.clone(), k.clone())).filter(|key| self.chosen.contains(key)).collect();
             }
-            let text = props_text.unwrap_or_else(|| self.text.clone());
-            if !text.trim().is_empty() {
+            if !props_mode {
+                ui.add(egui::TextEdit::multiline(&mut self.text).desired_rows(4).desired_width(f32::INFINITY).hint_text("Nội dung ghi chú…"));
+                if n > 1 {
+                    ui.checkbox(&mut self.per_element, format!("Gắn ghi chú này vào từng cấu kiện ({n})"));
+                }
+            }
+            // Xem trước: nội dung cho cấu kiện vừa bấm.
+            let preview = match (props_mode, model, first) {
+                (true, Some(m), Some(e)) => props_text(&fields(m, e), &order, self.show_names),
+                _ => self.text.clone(),
+            };
+            let can_add = if props_mode { !order.is_empty() } else { !self.text.trim().is_empty() };
+            if !preview.trim().is_empty() {
                 ui.separator();
-                ui.weak("Xem trước:");
+                ui.weak(if n > 1 && props_mode { "Xem trước (cấu kiện vừa bấm):" } else { "Xem trước:" });
                 egui::Frame::group(ui.style()).fill(Color32::from_rgb(255, 252, 235)).show(ui, |ui| {
-                    ui.label(&text);
+                    ui.label(&preview);
                 });
             }
             ui.separator();
             ui.horizontal(|ui| {
-                let ok = if self.editing.is_some() { "Lưu" } else { "Thêm ghi chú" };
-                if ui.add_enabled(!text.trim().is_empty(), egui::Button::new(ok)).clicked() {
-                    result = Some(match (self.editing, self.target) {
-                        (Some(id), _) => NoteResult::Update(id, text.clone()),
-                        (None, Some((e, anchor))) => NoteResult::Add(Note {
-                            id: 0,
-                            anchor: anchor.to_array(),
-                            offset: [70.0, -60.0],
-                            text: text.clone(),
-                            global_id: model.map(|m| m.element(e).global_id.clone()),
-                            element_label: model.map(|m| m.element(e).label()),
-                            status: open_status(),
-                            server_id: None,
-                            author: None,
-                            author_id: None,
-                            created: 0,
-                            replies: Vec::new(),
-                        }),
-                        (None, None) => return,
-                    });
+                let ok = match self.editing {
+                    Some(_) => "Lưu".to_owned(),
+                    None if n > 1 && (props_mode || self.per_element) => format!("Thêm {n} ghi chú"),
+                    None => "Thêm ghi chú".to_owned(),
+                };
+                if ui.add_enabled(can_add, egui::Button::new(ok)).clicked() {
+                    if let Some(id) = self.editing {
+                        result = Some(NoteResult::Update(id, self.text.clone()));
+                    } else if props_mode {
+                        let m = model.expect("props_mode cần mô hình");
+                        let notes: Vec<Note> = self
+                            .targets
+                            .iter()
+                            .filter_map(|&(e, anchor)| {
+                                let text = props_text(&fields(m, e), &order, self.show_names);
+                                (!text.trim().is_empty()).then(|| new_note(model, e, anchor, text))
+                            })
+                            .collect();
+                        result = Some(NoteResult::Add(notes));
+                    } else {
+                        let take = if self.per_element { self.targets.len() } else { 1 };
+                        let notes = self.targets.iter().take(take).map(|&(e, a)| new_note(model, e, a, self.text.clone())).collect();
+                        result = Some(NoteResult::Add(notes));
+                    }
                     close = true;
                 }
                 if ui.button("Huỷ").clicked() {
@@ -383,5 +460,39 @@ impl NoteEditor {
             self.open = false;
         }
         result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn f(g: &str, k: &str, v: &str) -> Field {
+        (g.to_owned(), k.to_owned(), v.to_owned())
+    }
+
+    #[test]
+    fn props_text_follows_order_and_skips_missing() {
+        let fields = vec![f("Cơ bản", "Tên", "Dầm B1"), f("Tekla", "Profile", "HEA200")];
+        let order = vec![("Tekla".to_owned(), "Profile".to_owned()), ("Cơ bản".to_owned(), "Tên".to_owned()), ("X".to_owned(), "Y".to_owned())];
+        assert_eq!(props_text(&fields, &order, true), "Profile: HEA200\nTên: Dầm B1");
+        assert_eq!(props_text(&fields, &order[..1], false), "HEA200");
+    }
+
+    #[test]
+    fn each_selected_element_gets_its_own_note() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/nha-mau-2-tang.ifc");
+        let m = ifc_core::load(&std::fs::read(path).unwrap(), &|_| {}).unwrap().model;
+        let cols: Vec<ElementIndex> =
+            (0..m.elements.len() as ElementIndex).filter(|&e| m.element(e).ifc_type == "IfcColumn").take(3).collect();
+        assert_eq!(cols.len(), 3);
+        let keys = merge_keys(&m, &cols);
+        let name = keys.iter().find(|(_, k, ..)| k == "Tên").unwrap();
+        assert_eq!(name.3, 3);
+        let order = vec![(name.0.clone(), name.1.clone())];
+        let texts: Vec<String> = cols.iter().map(|&e| props_text(&fields(&m, e), &order, false)).collect();
+        for (t, &e) in texts.iter().zip(&cols) {
+            assert_eq!(t, m.element(e).name.as_deref().unwrap());
+        }
     }
 }
