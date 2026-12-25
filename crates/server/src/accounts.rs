@@ -520,6 +520,15 @@ pub async fn put_layout(
     Ok(Json(db(&app)?.set_project_layout(id, u.info.id, &body)?))
 }
 
+/// Quyền của người dùng trong dự án `id` (lỗi 404 khi không phải thành viên).
+fn project_with_role(app: &AppState, u: &CurrentUser, id: i64) -> Result<(db::ProjectRow, Role), AppError> {
+    let db = db(app)?;
+    match db.role_in_id(&u.info, id)? {
+        None => Err(AppError::new(StatusCode::NOT_FOUND, "không tìm thấy dự án")),
+        Some(r) => Ok((db.project(id)?, r)),
+    }
+}
+
 /// Kiểm tra quyền Quản lý trong dự án `id`.
 fn require_project_manager(app: &AppState, u: &CurrentUser, id: i64) -> Result<db::ProjectRow, AppError> {
     let db = db(app)?;
@@ -535,7 +544,8 @@ pub async fn project_members(
     Extension(u): Extension<CurrentUser>,
     UrlPath(id): UrlPath<i64>,
 ) -> Result<Json<ProjectMembers>, AppError> {
-    let p = require_project_manager(&app, &u, id)?;
+    // Mọi thành viên dự án xem được danh sách thành viên.
+    let (p, _) = project_with_role(&app, &u, id)?;
     Ok(Json(ProjectMembers { members: db(&app)?.project_members(&p)? }))
 }
 
@@ -545,7 +555,23 @@ pub async fn set_project_member(
     UrlPath(id): UrlPath<i64>,
     Json(body): Json<SetProjectMember>,
 ) -> Result<Json<ProjectMembers>, AppError> {
-    let p = require_project_manager(&app, &u, id)?;
+    let (p, my) = project_with_role(&app, &u, id)?;
+    match my {
+        Role::Viewer => return Err(AppError::new(StatusCode::FORBIDDEN, "quyền Xem không thêm được thành viên")),
+        // Sửa: chỉ thêm người / nhóm mới, với quyền Xem hoặc Sửa.
+        Role::Editor => {
+            let exists = db(&app)?.project_members(&p)?.iter().any(|m| {
+                (body.user_id.is_some() && m.user_id == body.user_id) || (body.team_id.is_some() && m.team_id == body.team_id)
+            });
+            if exists {
+                return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ Quản lý dự án mới đổi quyền thành viên"));
+            }
+            if body.role > Role::Editor {
+                return Err(AppError::new(StatusCode::FORBIDDEN, "quyền Sửa chỉ thêm được người với quyền Xem hoặc Sửa"));
+            }
+        }
+        Role::Manager => {}
+    }
     if p.owner_user.is_some() && p.owner_user == body.user_id {
         return Err(AppError::new(StatusCode::BAD_REQUEST, "chủ dự án luôn là Quản lý"));
     }

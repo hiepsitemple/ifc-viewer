@@ -619,43 +619,17 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     confirm_delete_ui(app, ui);
 }
 
-/// Người đăng nhập, chọn / tạo dự án. Trả về false khi chưa đăng nhập (không hiện danh sách file).
+/// Chọn dự án, thành viên dự án. Trả về false khi chưa đăng nhập (không hiện danh sách file).
 fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     use api_types::{ProjectKind, Role};
     ui.separator();
+    // Đăng nhập, tài khoản, nhóm: ở trang danh sách dự án (nút trên cùng), không lặp lại ở đây.
     let Some(me) = app.server.me.clone() else {
         if app.server.me_checked {
-            ui.strong("🔐 Đăng nhập");
-            login_form(app, ui);
+            ui.weak("Chưa đăng nhập.");
         }
         return false;
     };
-    ui.horizontal(|ui| {
-        ui.label(format!("👤 {}", me.user.display_name)).on_hover_text(format!(
-            "Tên đăng nhập: {}{}{}",
-            me.user.username,
-            if me.user.is_admin { "\nQuyền: admin" } else { "" },
-            if me.teams.is_empty() {
-                String::new()
-            } else {
-                format!("\nNhóm: {}", me.teams.iter().map(|t| t.name.as_str()).collect::<Vec<_>>().join(", "))
-            }
-        ));
-        if ui.small_button("Đăng xuất").clicked() {
-            app.io.logout(&app.server.settings);
-        }
-    });
-    ui.horizontal_wrapped(|ui| {
-        if ui.small_button("👤 Tài khoản").on_hover_text("Tên hiển thị, mật khẩu, tuỳ chỉnh").clicked() {
-            app.open_account();
-        }
-        if !me.teams.is_empty() && ui.small_button("👥 Nhóm của tôi").clicked() {
-            app.open_teams();
-        }
-        if me.user.is_admin && ui.small_button("⚙ Quản trị hệ thống").on_hover_text("Tài khoản và nhóm (chỉ admin)").clicked() {
-            app.open_admin();
-        }
-    });
 
     // Danh sách dự án, nhóm theo chủ sở hữu.
     ui.separator();
@@ -694,12 +668,46 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         ui.horizontal_wrapped(|ui| {
             ui.weak(format!("Quyền của bạn: {}", p.role.label()));
             if p.role == Role::Manager {
-                if ui.small_button("👥 Thành viên dự án…").on_hover_text("Quản lý ai / nhóm nào được vào dự án này").clicked() {
-                    members = true;
-                }
                 if ui.small_button("🗑 Xoá dự án…").clicked() {
                     delete = Some((p.id, p.name.clone()));
                 }
+            }
+        });
+    }
+    // Thành viên của dự án đang mở (mọi thành viên xem được; Sửa thêm người; Quản lý đổi quyền, bỏ người).
+    if let Some(my) = app.server.projects.iter().find(|p| p.id == current).map(|p| p.role) {
+        if app.server.members.loaded_for != current {
+            app.server.members.loaded_for = current;
+            app.server.members.project = current;
+            app.server.members.members.clear();
+            app.io.project_members(&app.server.settings, current);
+        }
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.strong("👥 Thành viên dự án");
+            if my >= Role::Editor {
+                let (text, tip) = if my == Role::Manager {
+                    ("✏ Sửa…", "Thêm người / nhóm, đổi quyền, bỏ khỏi dự án")
+                } else {
+                    ("➕ Thêm người…", "Thêm người hoặc nhóm vào dự án (quyền Xem hoặc Sửa)")
+                };
+                if ui.small_button(text).on_hover_text(tip).clicked() {
+                    members = true;
+                }
+            }
+        });
+        let list = &app.server.members.members;
+        if list.is_empty() {
+            ui.weak("Đang tải…");
+        }
+        egui::Grid::new("project-members-inline").num_columns(2).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
+            for m in list {
+                let icon = if m.team_id.is_some() { "👥" } else { "👤" };
+                let mine = m.user_id == Some(me.user.id);
+                let name = if mine { format!("{icon} {} (bạn)", m.name) } else { format!("{icon} {}", m.name) };
+                ui.label(name);
+                ui.weak(if m.fixed { "Quản lý (chủ)" } else { m.role.label() });
+                ui.end_row();
             }
         });
     }

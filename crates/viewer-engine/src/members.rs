@@ -19,6 +19,8 @@ pub struct MembersState {
     pub pick: Option<Pick>,
     pub role: Option<Role>,
     pub filter: String,
+    /// Dự án đã tải danh sách thành viên để hiện trong tab Dự án.
+    pub loaded_for: i64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,6 +51,10 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
     let project = app.server.members.project;
     let title = app.server.projects.iter().find(|p| p.id == project).map(|p| p.name.clone()).unwrap_or_default();
     let me = app.server.me.as_ref().map(|m| (m.user.id, m.user.is_admin));
+    let my = app.server.projects.iter().find(|p| p.id == project).map(|p| p.role).unwrap_or(Role::Viewer);
+    let manager = my == Role::Manager;
+    // Sửa: chỉ thêm người mới với quyền Xem / Sửa.
+    let add_roles: &[Role] = if manager { &[Role::Viewer, Role::Editor, Role::Manager] } else { &[Role::Viewer, Role::Editor] };
     let mut open = true;
     let mut set: Option<SetProjectMember> = None;
     let mut remove: Option<(Option<i64>, Option<i64>)> = None;
@@ -59,6 +65,9 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             let st = &mut app.server.members;
             ui.weak("Chỉ những người và nhóm dưới đây thấy dự án này. Thêm cả một nhóm thì mọi thành viên của nhóm có quyền đó.");
+            if !manager {
+                ui.weak("Quyền Sửa: thêm được người / nhóm mới (Xem hoặc Sửa). Đổi quyền, bỏ người: Quản lý dự án.");
+            }
             ui.add_space(4.0);
             egui::Grid::new("project-members").num_columns(3).striped(true).show(ui, |ui| {
                 for m in &st.members {
@@ -67,6 +76,9 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     let is_me = me.is_some_and(|(id, admin)| !admin && m.user_id == Some(id));
                     if m.fixed {
                         ui.weak("Quản lý (chủ dự án)");
+                        ui.label("");
+                    } else if !manager {
+                        ui.weak(m.role.label());
                         ui.label("");
                     } else {
                         let mut role = m.role;
@@ -123,9 +135,9 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
                         }
                     }
                 });
-                let mut role = st.role.unwrap_or(Role::Viewer);
+                let mut role = st.role.filter(|r| add_roles.contains(r)).unwrap_or(Role::Viewer);
                 egui::ComboBox::from_id_salt("pm-add-role").selected_text(role.label()).show_ui(ui, |ui| {
-                    for r in [Role::Viewer, Role::Editor, Role::Manager] {
+                    for &r in add_roles {
                         ui.selectable_value(&mut role, r, r.label());
                     }
                 });

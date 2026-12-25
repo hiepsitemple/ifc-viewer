@@ -322,6 +322,20 @@ mod tests {
         // Bình chỉ Xem: không upload được, nhưng liệt kê và tải được
         let res = app.clone().oneshot(put(&binh_t, format!("/api/projects/{pt}/files/b.ifc"))).await.unwrap();
         assert_eq!(res.status(), StatusCode::FORBIDDEN);
+        // Bình (Xem) xem được danh sách thành viên nhưng không thêm người được
+        let (code, mem) = call(&app, Method::GET, &format!("/api/projects/{pt}/members"), Some(&binh_t), None).await;
+        assert_eq!((code, mem["members"].as_array().unwrap().len()), (StatusCode::OK, 2));
+        let add_team = json!({"team_id": tid, "role": "viewer"});
+        assert_eq!(call(&app, Method::PUT, &format!("/api/projects/{pt}/members"), Some(&binh_t), Some(add_team.clone())).await.0, StatusCode::FORBIDDEN);
+        // Lên Sửa: thêm được nhóm mới (Xem), nhưng không đổi quyền người có sẵn, không cấp Quản lý
+        call(&app, Method::PUT, &format!("/api/projects/{pt}/members"), Some(&an_t), Some(json!({"user_id": binh_id, "role": "editor"}))).await;
+        let as_mgr = json!({"team_id": tid, "role": "manager"});
+        assert_eq!(call(&app, Method::PUT, &format!("/api/projects/{pt}/members"), Some(&binh_t), Some(as_mgr)).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::PUT, &format!("/api/projects/{pt}/members"), Some(&binh_t), Some(add_team.clone())).await.0, StatusCode::OK);
+        assert_eq!(call(&app, Method::PUT, &format!("/api/projects/{pt}/members"), Some(&binh_t), Some(json!({"team_id": tid, "role": "editor"}))).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::DELETE, &format!("/api/projects/{pt}/members?team={tid}"), Some(&binh_t), None).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::DELETE, &format!("/api/projects/{pt}/members?team={tid}"), Some(&an_t), None).await.0, StatusCode::OK);
+        call(&app, Method::PUT, &format!("/api/projects/{pt}/members"), Some(&an_t), Some(json!({"user_id": binh_id, "role": "viewer"}))).await;
         let (code, list) = call(&app, Method::GET, &format!("/api/projects/{pt}/files"), Some(&binh_t), None).await;
         assert_eq!(code, StatusCode::OK);
         assert_eq!(list["files"][0]["path"], "KC/dam.ifc");

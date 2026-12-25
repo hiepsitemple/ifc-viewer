@@ -581,6 +581,8 @@ impl ViewerApp {
                 IoEvent::Projects(r) => match r {
                     Ok(list) => {
                         self.server.projects = list.projects;
+                        // Tải lại thành viên dự án (người đăng nhập hoặc quyền có thể đã đổi).
+                        self.server.members.loaded_for = 0;
                         // Dự án đã chọn không còn (bị xoá / mất quyền): về "Chung".
                         if !self.server.projects.iter().any(|p| p.id == self.server.settings.project) {
                             self.select_project(api_types::COMMON_PROJECT);
