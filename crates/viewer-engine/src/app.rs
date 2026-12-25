@@ -48,6 +48,14 @@ pub(crate) struct PendingLoad {
     pub folder: Option<u64>,
 }
 
+/// Chuyển góc nhìn mượt (ViewCube).
+#[derive(Clone, Copy)]
+pub(crate) struct ViewAnim {
+    from: (f32, f32),
+    to: (f32, f32),
+    start: f64,
+}
+
 /// Trạng thái kết nối NAS.
 #[derive(Default)]
 pub struct ServerState {
@@ -78,6 +86,12 @@ pub struct ServerState {
     pub pw_old: String,
     pub pw_new: String,
     pub admin: crate::admin::AdminState,
+    /// Đã có trả lời của `GET /api/info` (thành công hay lỗi).
+    pub info_checked: bool,
+    /// Đã chọn dự án và đang ở khung xem 3D (ngược lại: trang danh sách dự án).
+    pub in_project: bool,
+    pub project_filter: String,
+    pub show_new_project: bool,
 }
 
 /// Thao tác xoá đang chờ xác nhận.
@@ -170,6 +184,7 @@ pub struct ViewerApp {
     /// X-ray: mọi phần tử trong suốt (trừ phần tử đang chọn); độ đục khi trong suốt.
     pub(crate) xray: bool,
     pub(crate) ghost_opacity: f32,
+    pub(crate) view_anim: Option<ViewAnim>,
 }
 
 #[derive(Clone, Copy)]
@@ -266,6 +281,7 @@ impl ViewerApp {
             prop_filter: Default::default(),
             xray: false,
             ghost_opacity: 0.25,
+            view_anim: None,
         };
 
         // Bản web do server NAS phục vụ: tự kết nối, và mở file trong `?file=` nếu có.
@@ -350,6 +366,7 @@ impl ViewerApp {
         self.server.files.clear();
         self.server.admin = Default::default();
         self.server.login_dismissed = false;
+        self.server.in_project = false;
         #[cfg(not(target_arch = "wasm32"))]
         self.server.settings.token.clear();
     }
@@ -394,10 +411,14 @@ impl ViewerApp {
                 }
                 IoEvent::UploadPicked { name, bytes } => {
                     let path = join_remote(&self.server.upload_dir, &name);
+                    // Import: vừa tải lên NAS vừa mở luôn trong khung xem.
+                    let remote = crate::io::remote_key(&self.server.settings, &path);
+                    self.open_bytes(name, bytes.clone(), Some(remote), true, self.dir.active_folder, ctx);
                     self.start_upload(path, bytes);
                 }
                 IoEvent::ServerInfo(r) => match r {
                     Ok(info) => {
+                        self.server.info_checked = true;
                         self.server.status = format!("Đã kết nối {} v{}", info.name, info.version);
                         self.server.settings.accounts = info.accounts;
                         let accounts = info.accounts;
@@ -411,6 +432,7 @@ impl ViewerApp {
                         }
                     }
                     Err(e) => {
+                        self.server.info_checked = true;
                         self.server.busy = false;
                         self.server.info = None;
                         self.server.status = format!("Không kết nối được: {e}");
@@ -433,6 +455,8 @@ impl ViewerApp {
                             }
                             self.server.me = Some(login.me);
                             self.server.me_checked = true;
+                            // Có link mở thẳng file thì vào viewer ngay, không qua danh sách dự án.
+                            self.server.in_project = self.server.pending_open.is_some();
                             self.io.fetch_projects(&self.server.settings);
                             self.refresh_files();
                             self.open_pending();
@@ -451,6 +475,9 @@ impl ViewerApp {
                             let first = self.server.me.is_none();
                             if me.user.is_admin && first {
                                 self.io.admin_teams(&self.server.settings);
+                            }
+                            if self.server.pending_open.is_some() {
+                                self.server.in_project = true;
                             }
                             self.server.me = Some(me);
                             self.io.fetch_projects(&self.server.settings);
@@ -476,7 +503,7 @@ impl ViewerApp {
                         self.server.new_project.clear();
                         let id = p.id;
                         self.server.projects.push(p);
-                        self.select_project(id);
+                        self.open_project(id);
                         self.io.fetch_projects(&self.server.settings);
                     }
                     Err(e) => self.notify(format!("Không tạo được dự án: {e}"), true),
@@ -494,8 +521,12 @@ impl ViewerApp {
                         }
                         (Action::DeleteProject(_), Ok(())) => {
                             self.notify("Đã xoá dự án", false);
-                            self.io.fetch_projects(&self.server.settings);
+                            if !self.dir.files.is_empty() {
+                                let all = self.dir.files.iter().map(|f| f.id).collect();
+                                self.dir_actions.push(DirAction::Delete(all));
+                            }
                             self.select_project(api_types::COMMON_PROJECT);
+                            self.back_to_projects();
                         }
                         (Action::ChangePassword, Ok(())) => {
                             self.server.pw_old.clear();
@@ -865,6 +896,37 @@ impl ViewerApp {
         self.last_viewport = rect;
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
         let aspect = rect.aspect_ratio().max(0.01);
+        // ViewCube đăng ký sau khung nhìn nên nằm trên, nhận chuột trước.
+        let cube_rect = crate::viewcube::rect(rect);
+        let cube = ui.interact(cube_rect, ui.make_persistent_id("viewcube"), Sense::click_and_drag());
+        let home_rect = crate::viewcube::home_rect(rect);
+        let cube_hover = cube.hover_pos().or(cube.interact_pointer_pos());
+        let home_hot = cube_hover.is_some_and(|p| home_rect.contains(p));
+        let cube_dir = cube_hover.filter(|_| !home_hot && !cube.dragged()).and_then(|p| crate::viewcube::pick(&self.camera.view(), cube_rect, p));
+        if cube.dragged() {
+            let d = cube.drag_delta();
+            self.view_anim = None;
+            self.camera.orbit(GVec2::new(d.x, d.y));
+        } else if cube.clicked() {
+            if home_hot {
+                // Căn khung theo góc nhìn mặc định rồi xoay mượt tới đó.
+                let def = OrbitCamera::default();
+                let (yaw, pitch) = (self.camera.yaw, self.camera.pitch);
+                self.camera.yaw = def.yaw;
+                self.camera.pitch = def.pitch;
+                self.fit_view();
+                self.camera.yaw = yaw;
+                self.camera.pitch = pitch;
+                self.animate_to(def.yaw, def.pitch, ui.ctx());
+            } else if let Some(d) = cube_dir {
+                let (yaw, pitch) = crate::viewcube::angles(d, self.camera.yaw);
+                self.animate_to(yaw, pitch, ui.ctx());
+            }
+        }
+        if cube.hovered() {
+            ui.ctx().set_cursor_icon(if cube_dir.is_some() || home_hot { egui::CursorIcon::PointingHand } else { egui::CursorIcon::Grab });
+        }
+        self.step_view_anim(ui.ctx());
 
         if self.pending_fit && rect.width() > 10.0 {
             self.pending_fit = false;
@@ -1132,6 +1194,41 @@ impl ViewerApp {
             }
         }
         draw_axes(&painter, rect, &self.camera, aspect);
+        let dark = ui.visuals().dark_mode;
+        crate::viewcube::draw(&painter, &self.camera.view(), cube_rect, cube_dir, dark);
+        crate::viewcube::draw_home(&painter, home_rect, home_hot, dark);
+        if home_hot {
+            cube.on_hover_text("Về góc nhìn mặc định");
+        }
+    }
+
+    /// Xoay camera mượt tới (yaw, pitch) trong khoảng 0,35 s.
+    pub(crate) fn animate_to(&mut self, yaw: f32, pitch: f32, ctx: &egui::Context) {
+        use std::f32::consts::TAU;
+        // Đi đường ngắn nhất quanh trục Z.
+        let mut from = self.camera.yaw % TAU;
+        let mut to = yaw % TAU;
+        if to - from > TAU / 2.0 {
+            to -= TAU;
+        } else if from - to > TAU / 2.0 {
+            from -= TAU;
+        }
+        let now = ctx.input(|i| i.time);
+        self.view_anim = Some(ViewAnim { from: (from, self.camera.pitch), to: (to, pitch), start: now });
+        ctx.request_repaint();
+    }
+
+    fn step_view_anim(&mut self, ctx: &egui::Context) {
+        let Some(a) = self.view_anim else { return };
+        let t = ((ctx.input(|i| i.time) - a.start) / 0.35).clamp(0.0, 1.0) as f32;
+        let k = t * t * (3.0 - 2.0 * t);
+        self.camera.yaw = a.from.0 + (a.to.0 - a.from.0) * k;
+        self.camera.pitch = a.from.1 + (a.to.1 - a.from.1) * k;
+        if t >= 1.0 {
+            self.view_anim = None;
+        } else {
+            ctx.request_repaint();
+        }
     }
 
     /// Nội dung tab "View đã lưu" ở bảng trái.
@@ -1527,6 +1624,9 @@ impl eframe::App for ViewerApp {
         self.handle_dropped_files(ctx);
         self.handle_shortcuts(ctx);
 
+        if crate::start::show(self, ui) {
+            return;
+        }
         crate::ui::top_bar(self, ui);
         crate::ui::status_bar(self, ui);
         if self.show_left {
@@ -1537,7 +1637,6 @@ impl eframe::App for ViewerApp {
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewport(ui, frame));
         self.export.show_dialog(ctx, self.scene.as_ref(), &self.io);
-        crate::ui::login_window(self, ctx);
         crate::admin::admin_window(self, ctx);
         match self.note_editor.ui(ctx, self.scene.as_ref().map(|s| &s.model)) {
             Some(crate::notes::NoteResult::Add(n)) => {

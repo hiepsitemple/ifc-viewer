@@ -20,7 +20,8 @@ Việc parse và dựng hình chạy ở **máy người xem**, nên NAS chỉ p
 | Mặt cắt | Mặt phẳng X/Y/Z, hộp cắt, hoặc công cụ ✂ **Kéo cắt**: bấm lên một bề mặt để đặt mặt cắt tại đó; kéo tay nắm tròn trong khung 3D để dịch |
 | Lỗ mở | Cửa đi, cửa sổ được khoét vào tường (CSG) |
 | NAS | Liệt kê, mở, **tải file lên** (có thể tắt); xác thực bằng token, hoặc bằng tài khoản |
-| Tài khoản, dự án, nhóm | Đăng nhập; file quản lý theo dự án cá nhân hoặc dự án của nhóm; quyền Xem / Sửa / Quản lý; admin tạo tài khoản và nhóm trong viewer. Xem [docs/tai-khoan.md](docs/tai-khoan.md) |
+| ViewCube | Khối lập phương góc trên phải khung 3D (kiểu AutoCAD): bấm mặt / cạnh / góc để nhìn theo hướng đó, kéo để xoay, 🏠 về góc nhìn mặc định; vòng la bàn B/N/Đ/T |
+| Tài khoản, dự án, nhóm | Màn hình đăng nhập có logo → danh sách dự án (thẻ) → mở dự án; 📥 Import file IFC vào dự án (tải lên NAS và mở luôn); đăng nhập; file quản lý theo dự án cá nhân hoặc dự án của nhóm; quyền Xem / Sửa / Quản lý; admin tạo tài khoản và nhóm trong viewer. Xem [docs/tai-khoan.md](docs/tai-khoan.md) |
 | Xuất Excel | Chọn phạm vi (đang hiển thị / tất cả / đang chọn) và tự chọn cột: thuộc tính cơ bản và từng thuộc tính trong Property Set / Quantity. Vẫn xuất được JSON |
 | Menu chuột phải | Chỉ hiện / ẩn / phóng tới phần tử, theo loại hoặc tầng, cắt tại mặt, hộp cắt quanh phần tử, sao chép GlobalId, xuất Excel |
 | View đã lưu | Tab "📷 View đã lưu" ở bảng trái, ảnh thu nhỏ; lưu camera, mặt cắt và trạng thái ẩn/hiện; lưu theo tập file đang mở |

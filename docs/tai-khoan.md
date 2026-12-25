@@ -22,7 +22,7 @@ Rồi chạy lại container (`docker compose up -d`, hoặc **Build** lại pro
 
 ## Dùng
 
-1. Mở viewer → hiện khung **Đăng nhập**. Tab **NAS** đổi tên thành **🗄 Dự án**.
+1. Mở viewer → màn hình **đăng nhập** có logo. Đăng nhập xong hiện **danh sách dự án** dạng thẻ (tìm kiếm, **➕ Dự án mới**). Bấm một thẻ để vào khung xem 3D của dự án; nút **◀ <tên dự án>** trên thanh công cụ để quay lại danh sách. Trong khung xem, tab **NAS** đổi tên thành **🗄 Dự án**.
 2. Admin bấm **⚙ Quản trị** trong tab Dự án:
    - **Tài khoản**: tạo tài khoản (không có tự đăng ký), khoá / mở khoá, đặt lại mật khẩu, cấp quyền admin.
    - **Nhóm (équipe)**: tạo nhóm, thêm thành viên với quyền **Xem**, **Sửa** hoặc **Quản lý**.
@@ -30,8 +30,9 @@ Rồi chạy lại container (`docker compose up -d`, hoặc **Build** lại pro
    - **Chung**: các file đang có sẵn trong thư mục data (như trước khi bật tài khoản). Mọi người được Xem và Sửa.
    - **Của tôi**: dự án cá nhân, chỉ mình bạn (và admin) thấy.
    - **Nhóm X**: dự án của nhóm X, mọi thành viên nhóm thấy.
-4. **➕ Dự án mới**: dự án cá nhân, hoặc dự án nhóm (cần quyền Quản lý trong nhóm; admin tạo được cho mọi nhóm).
-5. Trong dự án: mở file, ➕ thêm vào mô hình đang xem, **⬆ Tải lên NAS**, chuột phải lên file để **🗑 Xoá file trên NAS**.
+4. **➕ Dự án mới** (trên trang danh sách): dự án cá nhân, hoặc dự án nhóm (cần quyền Quản lý trong nhóm; admin tạo được cho mọi nhóm). Tạo xong viewer mở thẳng dự án đó.
+5. Trong dự án: **📥 Import file IFC vào dự án** (chọn một hoặc nhiều file: tải lên NAS và mở luôn), bấm file để mở, ➕ thêm vào mô hình đang xem, chuột phải lên file để **🗑 Xoá file trên NAS**.
+6. Link mở thẳng một file của dự án: `http://<nas>:8080/?project=<id>&file=<đường dẫn>` (vẫn phải đăng nhập).
 
 | Quyền | Được làm |
 |---|---|

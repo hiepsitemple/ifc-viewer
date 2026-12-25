@@ -16,6 +16,12 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
     egui::Panel::top("top").show(root, |ui| {
         ui.horizontal(|ui| {
             ui.toggle_value(&mut app.show_left, "📋").on_hover_text("Hiện/ẩn bảng trái");
+            if app.server.settings.accounts && app.server.me.is_some() {
+                let name = app.server.project_name();
+                if ui.button(format!("◀ {name}")).on_hover_text("Về danh sách dự án").clicked() {
+                    app.back_to_projects();
+                }
+            }
             ui.separator();
             if ui.button("📂 Mở file").on_hover_text("Mở file .ifc trên máy (hoặc kéo thả vào cửa sổ)").clicked() {
                 app.io.pick_ifc(Pick::Open);
@@ -465,32 +471,8 @@ fn default_color(ty: &str) -> [u8; 3] {
 // NAS
 // ---------------------------------------------------------------------------
 
-/// Khung đăng nhập giữa màn hình khi server bật tài khoản mà chưa đăng nhập.
-pub fn login_window(app: &mut ViewerApp, ctx: &egui::Context) {
-    let s = &app.server;
-    if !s.settings.accounts || s.me.is_some() || !s.me_checked || s.login_dismissed {
-        return;
-    }
-    egui::Window::new("🔐 Đăng nhập")
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ctx, |ui| {
-            ui.set_width(300.0);
-            ui.label("Server này yêu cầu tài khoản để xem file trên NAS.");
-            ui.add_space(4.0);
-            if login_form(app, ui) {
-                return;
-            }
-            ui.add_space(4.0);
-            if ui.small_button("Để sau (chỉ mở file trên máy)").clicked() {
-                app.server.login_dismissed = true;
-            }
-        });
-}
-
 /// Ô tên đăng nhập + mật khẩu. Trả về true khi vừa gửi đăng nhập.
-fn login_form(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
+pub(crate) fn login_form(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     let mut submit = false;
     egui::Grid::new(ui.scope_id().with("login")).num_columns(2).show(ui, |ui| {
         ui.label("Tên đăng nhập");
@@ -562,6 +544,16 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     }
 
     let upload_enabled = app.server.info.as_ref().is_some_and(|i| i.upload_enabled) && app.server.can_edit();
+    if accounts && upload_enabled {
+        ui.add_space(4.0);
+        let b = egui::Button::new(egui::RichText::new("📥 Import file IFC vào dự án…").size(15.0)).min_size(egui::vec2(ui.available_width(), 30.0));
+        if ui.add(b).on_hover_text("Chọn một hoặc nhiều file .ifc trên máy: tải lên NAS và mở luôn trong khung xem").clicked() {
+            app.io.pick_ifc(Pick::Upload);
+        }
+        if app.server.files.is_empty() && !app.server.busy {
+            ui.weak("Dự án chưa có file nào. Bấm Import để đưa mô hình lên NAS.");
+        }
+    }
     if app.server.info.is_some() {
         ui.separator();
         ui.collapsing("⬆ Tải lên NAS", |ui| {
@@ -743,38 +735,14 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         app.server.confirm_delete = Some(crate::app::ConfirmDelete::Project(id, name));
     }
 
-    egui::CollapsingHeader::new("➕ Dự án mới").show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.label("Tên");
-            ui.text_edit_singleline(&mut app.server.new_project);
-        });
-        // Nhóm mà người dùng là Quản lý (admin: mọi nhóm của mình).
-        let teams: Vec<(i64, String)> = if me.user.is_admin {
-            app.server.admin.teams.iter().map(|t| (t.id, t.name.clone())).collect()
-        } else {
-            me.teams.iter().filter(|t| t.my_role == Some(Role::Manager)).map(|t| (t.id, t.name.clone())).collect()
-        };
-        let owner = app.server.new_project_team.and_then(|id| teams.iter().find(|t| t.0 == id)).map(|t| format!("Nhóm {}", t.1));
-        ui.horizontal(|ui| {
-            ui.label("Thuộc");
-            egui::ComboBox::from_id_salt("new-project-owner").selected_text(owner.unwrap_or("Cá nhân".into())).show_ui(ui, |ui| {
-                ui.selectable_value(&mut app.server.new_project_team, None, "Cá nhân (chỉ mình tôi)");
-                for (id, name) in &teams {
-                    ui.selectable_value(&mut app.server.new_project_team, Some(*id), format!("Nhóm {name}"));
-                }
-            });
-        });
-        if teams.is_empty() {
-            ui.weak("Muốn tạo dự án cho nhóm: cần quyền Quản lý trong nhóm (admin cấp).");
-        }
-        if ui.add_enabled(!app.server.new_project.trim().is_empty(), egui::Button::new("Tạo dự án")).clicked() {
-            app.io.create_project(&app.server.settings, &app.server.new_project, app.server.new_project_team);
-        }
-    });
     true
 }
 
 fn confirm_delete_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    confirm_delete_window(app, &ui.ctx().clone());
+}
+
+pub(crate) fn confirm_delete_window(app: &mut ViewerApp, ctx: &egui::Context) {
     use crate::app::ConfirmDelete;
     let Some(c) = app.server.confirm_delete.clone() else { return };
     let text = match &c {
@@ -784,7 +752,7 @@ fn confirm_delete_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         }
     };
     let mut close = false;
-    egui::Window::new("Xác nhận xoá").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ui.ctx(), |ui| {
+    egui::Window::new("Xác nhận xoá").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
         ui.set_max_width(320.0);
         ui.label(text);
         ui.horizontal(|ui| {

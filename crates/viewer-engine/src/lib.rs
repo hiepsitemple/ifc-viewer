@@ -27,10 +27,12 @@ pub mod picking;
 pub mod plugin;
 pub mod scene;
 pub mod section;
+pub mod viewcube;
 pub mod views;
 
 mod admin;
 mod app;
+mod start;
 mod ui;
 
 pub use app::ViewerApp;

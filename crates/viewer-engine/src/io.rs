@@ -80,7 +80,7 @@ impl Io {
             Pick::Open => IoEvent::FileOpened { name, bytes, remote: None, add: false, folder: None },
             Pick::Add(folder) => IoEvent::FileOpened { name, bytes, remote: None, add: true, folder },
         };
-        let many = matches!(mode, Pick::Add(_));
+        let many = matches!(mode, Pick::Add(_) | Pick::Upload);
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(move || {
             let dialog = rfd::FileDialog::new().add_filter("IFC", &["ifc", "IFC"]);
