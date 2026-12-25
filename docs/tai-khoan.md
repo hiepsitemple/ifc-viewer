@@ -71,7 +71,22 @@ Khi đã bật tài khoản, file chỉ nằm trong dự án: các file `.ifc` �
 
 Bản desktop đăng nhập cùng tài khoản: nhập địa chỉ server trong **🔌 Kết nối**, bấm **Kết nối / làm mới**, rồi đăng nhập. Mã phiên được nhớ trên máy cho tới khi bấm **Đăng xuất**.
 
-## Chưa có (đợt 2)
+## Dữ liệu dùng chung trong dự án
 
-- Ghi chú, view đã lưu và cây thư mục Directory (riêng cho từng dự án) vẫn lưu trong trình duyệt của từng người, chưa dùng chung trong nhóm.
+Ghi chú, view đã lưu và cây thư mục Directory của mỗi dự án nằm trong `app.db` trên NAS. Mọi thành viên dự án thấy chung; viewer tự tải lại mỗi 30 giây.
+
+| Thao tác | Xem | Sửa / Quản lý |
+|---|---|---|
+| Xem ghi chú, view, cây thư mục | ✔ | ✔ |
+| Thêm ghi chú, thêm view, trả lời ghi chú | ✔ | ✔ |
+| Đánh dấu ghi chú Đã xử lý / Mở lại | ✔ | ✔ |
+| Sửa / xoá ghi chú hoặc view của người khác | ✖ (chỉ của mình) | ✔ |
+| Xếp lại cây thư mục (lưu lên NAS) | ✖ (chỉ thay đổi trên máy mình) | ✔ |
+
+Con mắt bật/tắt thư mục là của riêng từng người, không lưu lên NAS. Ghi chú và view được gắn theo tập file đang mở (giống bản không tài khoản). Xoá dự án thì dữ liệu dùng chung của dự án cũng bị xoá.
+
+Khi đăng xuất, mô hình đang mở được đóng lại để người đăng nhập sau không thấy.
+
+## Chưa có
+
 - Link mời qua email, nhật ký thao tác.

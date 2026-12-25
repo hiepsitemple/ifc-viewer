@@ -1082,38 +1082,88 @@ fn notes_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     ui.checkbox(&mut app.notes.visible, "Hiện ghi chú trong khung nhìn");
     ui.weak("Thêm ghi chú: chuột phải lên cấu kiện → 📝 Thêm ghi chú. Kéo nhãn để dời, bấm đúp để sửa.");
     ui.separator();
+    if app.shared.active() {
+        ui.weak("👥 Ghi chú dùng chung với mọi thành viên dự án (tự tải lại mỗi 30 giây).");
+    }
     let key = app.dir.key();
     let list = app.notes.list(&key).to_vec();
     if list.is_empty() {
         ui.weak("Chưa có ghi chú nào cho tập file này.");
         return;
     }
+    let open = list.iter().filter(|n| !n.is_done()).count();
+    ui.label(format!("{open} đang mở · {} đã xử lý", list.len() - open));
     let mut remove = None;
     let mut focus = None;
+    let mut toggle = None;
+    let mut reply: Option<(i64, String)> = None;
+    let shared = app.shared.active();
     egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
         for n in &list {
-            egui::Frame::group(ui.style()).show(ui, |ui| {
+            let can_edit = app.can_edit_shared(n.author_id);
+            let fill = if n.is_done() { egui::Color32::from_rgba_unmultiplied(120, 200, 120, 30) } else { egui::Color32::TRANSPARENT };
+            egui::Frame::group(ui.style()).fill(fill).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
+                if let Some(a) = &n.author {
+                    ui.label(RichText::new(format!("👤 {a} · {}", crate::shared::format_time(n.created))).small());
+                }
                 if let Some(l) = &n.element_label {
                     ui.label(RichText::new(l).small().weak());
                 }
                 ui.label(&n.text);
-                ui.horizontal(|ui| {
+                for r in &n.replies {
+                    ui.indent(("reply", n.id, r.time), |ui| {
+                        ui.label(RichText::new(format!("↳ {} · {}", r.author, crate::shared::format_time(r.time))).small().weak());
+                        ui.label(&r.text);
+                    });
+                }
+                ui.horizontal_wrapped(|ui| {
                     if ui.small_button("🎯 Tới").on_hover_text("Quay camera về ghi chú").clicked() {
                         focus = Some(n.anchor);
                     }
-                    if ui.small_button("✏ Sửa").clicked() {
+                    let (label, tip) = if n.is_done() { ("↺ Mở lại", "Đánh dấu chưa xử lý") } else { ("✔ Đã xử lý", "Đánh dấu đã xử lý") };
+                    if ui.small_button(label).on_hover_text(tip).clicked() {
+                        toggle = Some(n.id);
+                    }
+                    if ui.add_enabled(can_edit, egui::Button::new("✏ Sửa").small()).on_disabled_hover_text("Chỉ người tạo hoặc người Sửa").clicked() {
                         app.note_editor.edit(n);
                     }
-                    if ui.small_button("🗑 Xoá").clicked() {
+                    if ui.add_enabled(can_edit, egui::Button::new("🗑 Xoá").small()).on_disabled_hover_text("Chỉ người tạo hoặc người Sửa").clicked() {
                         remove = Some(n.id);
                     }
                 });
+                if let (true, Some(sid)) = (shared, n.server_id) {
+                    ui.horizontal(|ui| {
+                        let draft = &mut app.reply_draft;
+                        if draft.0 != n.id {
+                            let mut empty = String::new();
+                            let r = ui.add(egui::TextEdit::singleline(&mut empty).hint_text("Trả lời…").desired_width(ui.available_width() - 40.0));
+                            if r.gained_focus() || !empty.is_empty() {
+                                *draft = (n.id, empty);
+                            }
+                        } else {
+                            let r = ui.add(egui::TextEdit::singleline(&mut draft.1).hint_text("Trả lời…").desired_width(ui.available_width() - 40.0));
+                            let send = (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || ui.small_button("➤").clicked();
+                            if send && !draft.1.trim().is_empty() {
+                                reply = Some((sid, std::mem::take(&mut draft.1)));
+                            }
+                        }
+                    });
+                }
             });
         }
     });
     if let Some(id) = remove {
-        app.notes.remove(&key, id);
+        app.delete_note(id);
+    }
+    if let Some(id) = toggle {
+        if let Some(n) = app.notes.by_file.values_mut().flatten().find(|n| n.id == id) {
+            n.status = if n.is_done() { crate::notes::STATUS_OPEN.into() } else { crate::notes::STATUS_DONE.into() };
+        }
+        app.push_note(id);
+    }
+    if let Some((sid, text)) = reply {
+        app.push_note_reply(sid, text);
     }
     if let Some(a) = focus {
         app.camera.target = glam::Vec3::from(a);

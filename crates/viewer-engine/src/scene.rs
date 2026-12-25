@@ -13,6 +13,15 @@ use crate::picking::PickIndex;
 /// Các lớp ẩn mặc định khi mở file.
 pub const HIDDEN_BY_DEFAULT: &[&str] = &["IfcSpace", "IfcSpatialZone", "IfcAnnotation", "IfcGrid"];
 
+/// Lớp tạm trên cảnh (so sánh phiên bản).
+#[derive(Default)]
+pub struct Overlay {
+    pub hidden: FxHashSet<ElementIndex>,
+    pub colors: FxHashMap<ElementIndex, [u8; 3]>,
+    /// Độ trong suốt (%) theo phần tử.
+    pub ghost: FxHashMap<ElementIndex, u8>,
+}
+
 pub struct Scene {
     pub name: String,
     pub model: IfcModel,
@@ -42,6 +51,8 @@ pub struct Scene {
     pub range_transparency: Vec<(Range<u32>, u8)>,
     /// Đoạn phần tử của các file đang tắt (con mắt trong tab Directory).
     pub hidden_ranges: Vec<Range<u32>>,
+    /// Lớp tạm (so sánh phiên bản): ẩn / tô màu / làm mờ, ưu tiên trên mọi thiết lập khác.
+    pub overlay: Option<Overlay>,
     visible: Vec<bool>,
     dirty: bool,
 }
@@ -69,6 +80,7 @@ impl Scene {
             type_transparency: BTreeMap::new(),
             range_transparency: Vec::new(),
             hidden_ranges: Vec::new(),
+            overlay: None,
             visible: Vec::new(),
             dirty: true,
         }
@@ -152,6 +164,9 @@ impl Scene {
         if self.hidden_ranges.iter().any(|r| r.contains(&i)) {
             return false;
         }
+        if self.overlay.as_ref().is_some_and(|o| o.hidden.contains(&i)) {
+            return false;
+        }
         let e = self.model.element(i);
         if self.hidden_elements.contains(&i) || self.hidden_types.contains(&e.ifc_type) {
             return false;
@@ -167,6 +182,9 @@ impl Scene {
 
     /// Màu tuỳ chỉnh của phần tử `i` (nếu có): phần tử > loại IFC > file.
     pub fn custom_color(&self, i: ElementIndex) -> Option<[u8; 3]> {
+        if let Some(c) = self.overlay.as_ref().and_then(|o| o.colors.get(&i)) {
+            return Some(*c);
+        }
         if let Some(c) = self.element_colors.get(&i) {
             return Some(*c);
         }
@@ -178,6 +196,11 @@ impl Scene {
 
     /// Độ trong suốt (0–100 %) của phần tử `i`: phần tử > loại IFC > file.
     pub fn transparency_of(&self, i: ElementIndex) -> u8 {
+        if let Some(o) = &self.overlay {
+            if o.colors.contains_key(&i) {
+                return o.ghost.get(&i).copied().unwrap_or(0);
+            }
+        }
         if let Some(t) = self.element_transparency.get(&i) {
             return *t;
         }
@@ -196,7 +219,8 @@ impl Scene {
 
     /// Có phần tử nào đang trong suốt không.
     pub fn any_ghost(&self) -> bool {
-        self.element_transparency.values().any(|t| *t > 0)
+        self.overlay.as_ref().is_some_and(|o| !o.ghost.is_empty())
+            || self.element_transparency.values().any(|t| *t > 0)
             || self.type_transparency.values().any(|t| *t > 0)
             || self.range_transparency.iter().any(|(_, t)| *t > 0)
     }
@@ -220,7 +244,10 @@ impl Scene {
         }
         let rows = (n as u32 * 2).div_ceil(STATE_WIDTH).max(1) as usize;
         let mut rgba = vec![0u8; rows * STATE_WIDTH as usize * 4];
-        let any_color = !self.element_colors.is_empty() || !self.type_colors.is_empty() || !self.range_colors.is_empty();
+        let any_color = !self.element_colors.is_empty()
+            || !self.type_colors.is_empty()
+            || !self.range_colors.is_empty()
+            || self.overlay.as_ref().is_some_and(|o| !o.colors.is_empty());
         let any_ghost = self.any_ghost();
         for i in 0..n {
             rgba[i * 8] = if self.visible[i] { 255 } else { 0 };

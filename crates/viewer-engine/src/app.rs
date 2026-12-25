@@ -160,7 +160,7 @@ pub struct ViewerApp {
     /// Màu tuỳ chỉnh theo loại IFC (lưu lại giữa các lần mở).
     pub(crate) type_colors: std::collections::BTreeMap<String, [u8; 3]>,
     pending_fit: bool,
-    last_viewport: Rect,
+    pub(crate) last_viewport: Rect,
     /// Hộp thoại xuất Excel.
     pub(crate) export: ExportDialog,
     /// View đã lưu (theo file) và trạng thái dải view.
@@ -186,7 +186,13 @@ pub struct ViewerApp {
     pub(crate) notes: crate::notes::NoteStore,
     pub(crate) note_editor: crate::notes::NoteEditor,
     note_hits: crate::notes::NoteHits,
-    note_drag: Option<u64>,
+    pub(crate) note_drag: Option<u64>,
+    /// Ghi chú / view / cây thư mục dùng chung với dự án trên server.
+    pub(crate) shared: crate::shared::SharedSync,
+    /// So sánh hai phiên bản đang mở.
+    pub(crate) compare: Option<crate::compare::Compare>,
+    /// Ô trả lời ghi chú đang gõ: (id ghi chú, nội dung).
+    pub(crate) reply_draft: (u64, String),
     /// Điểm bắt đầu quét chọn vùng (kéo chuột trái).
     box_select: Option<Pos2>,
     /// Cây thư mục Directory của từng dự án (khoá: "p<id>" hoặc "local").
@@ -301,6 +307,9 @@ impl ViewerApp {
             note_editor: Default::default(),
             note_hits: Default::default(),
             note_drag: None,
+            shared: Default::default(),
+            compare: None,
+            reply_draft: (0, String::new()),
             box_select: None,
             layouts,
             layout_key: String::new(),
@@ -394,11 +403,19 @@ impl ViewerApp {
             self.layouts.insert(self.layout_key.clone(), cur);
         }
         let next = self.layouts.get(&key).cloned().unwrap_or_default();
-        self.dir.set_layout(next);
+        self.layout_key = key;
+        self.apply_layout(next);
+    }
+
+    /// Dùng cây thư mục `l` cho dự án đang mở (và nhớ nó).
+    pub(crate) fn apply_layout(&mut self, l: crate::directory::Layout) {
+        if !self.layout_key.is_empty() {
+            self.layouts.insert(self.layout_key.clone(), l.clone());
+        }
+        self.dir.set_layout(l);
         for id in self.dir.files.iter().map(|f| f.id).collect::<Vec<_>>() {
             self.dir.apply_meta(id);
         }
-        self.layout_key = key;
         self.dir_actions.push(DirAction::VisibilityChanged);
         self.dir_actions.push(DirAction::ColorsChanged);
     }
@@ -411,6 +428,11 @@ impl ViewerApp {
     }
 
     pub(crate) fn logged_out(&mut self) {
+        // Không để mô hình của người vừa đăng xuất lại cho người đăng nhập sau.
+        if self.server.me.is_some() && !self.dir.files.is_empty() {
+            let all = self.dir.files.iter().map(|f| f.id).collect();
+            self.dir_actions.push(DirAction::Delete(all));
+        }
         self.server.me = None;
         self.server.projects.clear();
         self.server.files.clear();
@@ -670,6 +692,10 @@ impl ViewerApp {
                         Err(e) => self.notify(format!("Upload lỗi: {e}"), true),
                     }
                 }
+                IoEvent::SharedItems(p, r) => self.on_shared_items(p, r),
+                IoEvent::SharedCreated { project, local, result } => self.on_shared_created(project, local, result),
+                IoEvent::SharedUpdated(p, r) => self.on_shared_updated(p, r),
+                IoEvent::SharedLayout(p, r) => self.on_shared_layout(p, r),
                 IoEvent::Error(e) => {
                     self.server.busy = false;
                     self.notify(e, true);
@@ -754,6 +780,10 @@ impl ViewerApp {
 
     /// Sau khi thêm/gỡ/bật/tắt file: cập nhật tên cảnh, phần bị ẩn, đẩy lại geometry lên GPU.
     fn after_files_changed(&mut self, frame: &eframe::Frame) {
+        // Thêm / gỡ file làm đổi chỉ số phần tử: kết thúc so sánh đang mở.
+        if self.compare.is_some() {
+            self.stop_compare();
+        }
         let Some(scene) = &mut self.scene else { return };
         scene.name = self.dir.title();
         scene.hidden_ranges = self.dir.hidden_ranges();
@@ -817,6 +847,7 @@ impl ViewerApp {
                         scene.select_ranges(ranges);
                     }
                 }
+                DirAction::Compare(old, new) => self.start_compare(old, new),
                 DirAction::DeleteRemote(id) => {
                     if let Some(key) = self.dir.file(id).and_then(|f| f.remote.clone()) {
                         let path = crate::io::split_remote(&key).1.to_owned();
@@ -982,6 +1013,17 @@ impl ViewerApp {
         }
     }
 
+    /// Xoá ghi chú `id` (cả trên server nếu đang ở dự án). Người Xem chỉ xoá được ghi chú của mình.
+    pub(crate) fn delete_note(&mut self, id: u64) {
+        let author = self.notes.by_file.values().flatten().find(|n| n.id == id).map(|n| n.author_id);
+        if author.is_some_and(|a| !self.can_edit_shared(a)) {
+            return self.notify("Chỉ người tạo ghi chú hoặc người Sửa mới xoá được", true);
+        }
+        if let Some(n) = self.notes.take(id) {
+            self.push_delete(n.server_id);
+        }
+    }
+
     /// Khoá file đang mở (để tra view đã lưu).
     fn file_key(&self) -> Option<String> {
         self.dir.key()
@@ -1112,7 +1154,9 @@ impl ViewerApp {
             }
             self.box_select = None;
             self.gizmo_drag = None;
-            self.note_drag = None;
+            if let Some(id) = self.note_drag.take() {
+                self.push_note(id);
+            }
         }
         if !ui.input(|i| i.pointer.primary_down()) && !response.drag_stopped() {
             self.box_select = None;
@@ -1183,8 +1227,7 @@ impl ViewerApp {
                 self.measure.items.remove(i);
                 consumed = true;
             } else if let Some(id) = self.notes.visible.then(|| self.note_hits.delete_at(p)).flatten() {
-                let key = self.file_key();
-                self.notes.remove(&key, id);
+                self.delete_note(id);
                 consumed = true;
             } else if self.measure.tool.is_some() && hot.is_none() {
                 if let Some(msg) = self.measure.click(measure_snap) {
@@ -1407,7 +1450,9 @@ impl ViewerApp {
                 let name = (n..).map(|k| format!("View {k}")).find(|nm| !list.iter().any(|v| &v.name == nm)).unwrap_or_default();
                 let mut v = SavedView::capture(name.clone(), &self.camera, self.section, scene);
                 v.thumb = self.render_thumb(&v, rs, ppp);
+                let uid = v.uid;
                 self.views.by_file.entry(key).or_default().push(v);
+                self.push_view(uid);
                 self.notify(format!("Đã lưu \"{name}\""), false);
             }
             ViewAction::Restore(i) => {
@@ -1428,29 +1473,45 @@ impl ViewerApp {
             ViewAction::Update(i) => {
                 let Some(scene) = &self.scene else { return };
                 let Some(old) = self.views.by_file.get(&key).and_then(|l| l.get(i)).cloned() else { return };
+                if !self.can_edit_shared(old.author_id) {
+                    return self.notify("Chỉ người tạo view hoặc người Sửa mới cập nhật được", true);
+                }
                 let mut v = SavedView::capture(old.name.clone(), &self.camera, self.section, scene);
                 v.thumb = self.render_thumb(&v, rs, ppp);
+                (v.uid, v.server_id, v.author, v.author_id) = (old.uid, old.server_id, old.author.clone(), old.author_id);
                 if let (Some(id), Some(rs)) = (old.thumb, rs) {
                     GpuScene::free_thumbnail(rs, id);
                 }
                 if let Some(slot) = self.views.by_file.get_mut(&key).and_then(|l| l.get_mut(i)) {
                     *slot = v;
                 }
+                self.push_view(old.uid);
                 self.notify(format!("Đã cập nhật \"{}\"", old.name), false);
             }
             ViewAction::Delete(i) => {
+                let author = self.views.by_file.get(&key).and_then(|l| l.get(i)).map(|v| v.author_id);
+                if author.is_some_and(|a| !self.can_edit_shared(a)) {
+                    return self.notify("Chỉ người tạo view hoặc người Sửa mới xoá được", true);
+                }
                 if let Some(list) = self.views.by_file.get_mut(&key) {
                     if i < list.len() {
                         let v = list.remove(i);
                         if let (Some(id), Some(rs)) = (v.thumb, rs) {
                             GpuScene::free_thumbnail(rs, id);
                         }
+                        self.push_delete(v.server_id);
                     }
                 }
             }
             ViewAction::Rename(i, name) => {
+                let author = self.views.by_file.get(&key).and_then(|l| l.get(i)).map(|v| v.author_id);
+                if author.is_some_and(|a| !self.can_edit_shared(a)) {
+                    return self.notify("Chỉ người tạo view hoặc người Sửa mới đổi tên được", true);
+                }
                 if let Some(v) = self.views.by_file.get_mut(&key).and_then(|l| l.get_mut(i)) {
                     v.name = name;
+                    let uid = v.uid;
+                    self.push_view(uid);
                 }
             }
         }
@@ -1872,6 +1933,7 @@ impl eframe::App for ViewerApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
         self.handle_io(ctx);
+        self.shared_tick(ctx);
         self.handle_loading(frame, ctx);
         self.handle_dir_actions(frame, ctx);
         self.handle_dropped_files(ctx);
@@ -1893,18 +1955,21 @@ impl eframe::App for ViewerApp {
         crate::admin::admin_window(self, ctx);
         crate::members::members_window(self, ctx);
         crate::members::teams_window(self, ctx);
+        crate::compare::compare_window(self, ctx);
         crate::ui::password_window(self, ctx);
         match self.note_editor.ui(ctx, self.scene.as_ref().map(|s| &s.model)) {
             Some(crate::notes::NoteResult::Add(n)) => {
                 let key = self.file_key();
-                self.notes.add(&key, n);
+                let id = self.notes.add(&key, n);
                 self.notes.visible = true;
+                self.push_note(id);
             }
             Some(crate::notes::NoteResult::Update(id, text)) => {
                 let key = self.file_key();
                 if let Some(n) = self.notes.list_mut(&key).and_then(|l| l.iter_mut().find(|n| n.id == id)) {
                     n.text = text;
                 }
+                self.push_note(id);
             }
             None => {}
         }
@@ -1916,7 +1981,7 @@ impl eframe::App for ViewerApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, SETTINGS_KEY, &self.server.settings);
-        eframe::set_value(storage, VIEWS_KEY, &self.views);
+        eframe::set_value(storage, VIEWS_KEY, self.shared.local_views(&self.views));
         eframe::set_value(storage, EXPORT_KEY, &self.export.choice);
         if !self.layout_key.is_empty() {
             let l = self.dir.layout();
@@ -1925,7 +1990,7 @@ impl eframe::App for ViewerApp {
         eframe::set_value(storage, LAYOUTS_KEY, &self.layouts);
         eframe::set_value(storage, TYPE_ALPHA_KEY, &self.type_transparency);
         eframe::set_value(storage, TYPE_COLORS_KEY, &self.type_colors);
-        eframe::set_value(storage, NOTES_KEY, &self.notes);
+        eframe::set_value(storage, NOTES_KEY, self.shared.local_notes(&self.notes));
     }
 }
 

@@ -32,6 +32,8 @@ pub mod views;
 
 mod admin;
 mod members;
+mod shared;
+mod compare;
 mod app;
 mod start;
 mod ui;

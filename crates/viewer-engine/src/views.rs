@@ -45,6 +45,15 @@ pub struct SavedView {
     pub hidden_storeys: Vec<u32>,
     pub hidden_elements: Vec<u32>,
     pub isolated: Option<Vec<u32>>,
+    /// Id trong máy (để ghép kết quả server trả về).
+    #[serde(default)]
+    pub uid: u64,
+    #[serde(default)]
+    pub server_id: Option<i64>,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub author_id: Option<i64>,
     /// Ảnh thu nhỏ trên GPU (không lưu; vẽ lại khi cần).
     #[serde(skip)]
     pub thumb: Option<egui::TextureId>,
@@ -62,6 +71,10 @@ impl SavedView {
             hidden_storeys: scene.hidden_storeys.iter().copied().collect(),
             hidden_elements: scene.hidden_elements.iter().copied().collect(),
             isolated: scene.isolated.as_ref().map(|s| s.iter().copied().collect()),
+            uid: next_uid(),
+            server_id: None,
+            author: None,
+            author_id: None,
             thumb: None,
             thumb_failed: false,
         };
@@ -85,6 +98,12 @@ impl SavedView {
         scene.isolated = self.isolated.as_ref().map(|v| v.iter().copied().filter(|&i| i < n).collect());
         scene.touch();
     }
+}
+
+/// Id mới (trong phiên chạy) cho một view.
+pub fn next_uid() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Tất cả view đã lưu, theo khoá file.

@@ -135,6 +135,13 @@ pub fn build_router(cfg: Arc<App>) -> Router {
             get(accounts::project_members).put(accounts::set_project_member).delete(accounts::remove_project_member),
         )
         .route(API_PEOPLE, get(accounts::people))
+        .route(&format!("{API_PROJECTS}/{{id}}/items"), get(accounts::shared_items).post(accounts::create_shared_item))
+        .route(
+            &format!("{API_PROJECTS}/{{id}}/items/{{item}}"),
+            put(accounts::update_shared_item).delete(accounts::delete_shared_item),
+        )
+        .route(&format!("{API_PROJECTS}/{{id}}/items/{{item}}/reply"), post(accounts::reply_shared_item))
+        .route(&format!("{API_PROJECTS}/{{id}}/layout"), get(accounts::get_layout).put(accounts::put_layout))
         .route(
             &project_file,
             get(accounts::get_project_file)
@@ -323,6 +330,35 @@ mod tests {
         let (_, projects) = call(&app, Method::GET, "/api/projects", Some(&binh_t), None).await;
         let names: Vec<_> = projects["projects"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().to_owned()).collect();
         assert_eq!(names, ["Cầu X"]);
+
+        // Ghi chú dùng chung: Bình (Xem) thêm ghi chú, An trả lời; Bình không sửa được ghi chú
+        // của An nhưng đổi được trạng thái; Bình không lưu được cây thư mục.
+        let items = format!("/api/projects/{pt}/items");
+        let (code, note) = call(&app, Method::POST, &items, Some(&binh_t), Some(json!({"kind":"note","scope":"a#1","data":{"text":"Thiếu bu lông","status":"open"}}))).await;
+        assert_eq!(code, StatusCode::CREATED, "{note}");
+        assert_eq!(note["author"], "Bình");
+        let nid = note["id"].as_i64().unwrap();
+        let (code, replied) = call(&app, Method::POST, &format!("{items}/{nid}/reply"), Some(&an_t), Some(json!({"text":"Đã bổ sung"}))).await;
+        assert_eq!(code, StatusCode::OK, "{replied}");
+        assert_eq!(replied["data"]["replies"][0]["author"], "An");
+        let (_, an_note) = call(&app, Method::POST, &items, Some(&an_t), Some(json!({"kind":"note","scope":"a#1","data":{"text":"Của An","status":"open"}}))).await;
+        let aid = an_note["id"].as_i64().unwrap();
+        let (code, changed) = call(&app, Method::PUT, &format!("{items}/{aid}"), Some(&binh_t), Some(json!({"data":{"text":"Sửa bậy","status":"done"}}))).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(changed["data"]["text"], "Của An", "người Xem chỉ đổi trạng thái");
+        assert_eq!(changed["data"]["status"], "done");
+        assert_eq!(call(&app, Method::DELETE, &format!("{items}/{aid}"), Some(&binh_t), None).await.0, StatusCode::FORBIDDEN);
+        // Người tạo sửa: câu trả lời trên server được giữ nguyên
+        let (_, own) = call(&app, Method::PUT, &format!("{items}/{nid}"), Some(&binh_t), Some(json!({"data":{"text":"Thiếu 2 bu lông","status":"open"}}))).await;
+        assert_eq!(own["data"]["replies"].as_array().map(|a| a.len()), Some(1));
+        let (_, list) = call(&app, Method::GET, &items, Some(&binh_t), None).await;
+        assert_eq!(list["items"].as_array().unwrap().len(), 2);
+        assert_eq!(call(&app, Method::GET, &format!("/api/projects/{po}/items"), Some(&binh_t), None).await.0, StatusCode::NOT_FOUND);
+        let layout = format!("/api/projects/{pt}/layout");
+        assert_eq!(call(&app, Method::PUT, &layout, Some(&binh_t), Some(json!({"folders":[]}))).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::PUT, &layout, Some(&an_t), Some(json!({"folders":[]}))).await.0, StatusCode::OK);
+        let (_, l) = call(&app, Method::GET, &layout, Some(&binh_t), None).await;
+        assert_eq!(l["updated_by"], "An");
 
         // Admin không thấy dự án cá nhân của An
         assert_eq!(call(&app, Method::GET, &format!("/api/projects/{po}/files"), Some(&admin), None).await.0, StatusCode::NOT_FOUND);

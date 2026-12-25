@@ -12,6 +12,8 @@ use crate::gizmo::project;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Note {
+    /// Id trong máy (không gửi lên server).
+    #[serde(default)]
     pub id: u64,
     /// Điểm mũi tên chỉ vào (toạ độ cảnh).
     pub anchor: [f32; 3],
@@ -23,6 +25,33 @@ pub struct Note {
     pub global_id: Option<String>,
     #[serde(default)]
     pub element_label: Option<String>,
+    /// Trạng thái: "open" (mở) hoặc "done" (đã xử lý).
+    #[serde(default = "open_status")]
+    pub status: String,
+    // Các trường dưới do server quản (ghi chú dùng chung trong dự án).
+    #[serde(default)]
+    pub server_id: Option<i64>,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub author_id: Option<i64>,
+    #[serde(default)]
+    pub created: i64,
+    #[serde(default)]
+    pub replies: Vec<api_types::NoteReply>,
+}
+
+pub const STATUS_OPEN: &str = "open";
+pub const STATUS_DONE: &str = "done";
+
+fn open_status() -> String {
+    STATUS_OPEN.to_owned()
+}
+
+impl Note {
+    pub fn is_done(&self) -> bool {
+        self.status == STATUS_DONE
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -47,13 +76,32 @@ impl NoteStore {
         Some(self.by_file.entry(key.clone()?).or_default())
     }
 
-    pub fn add(&mut self, key: &Option<String>, mut note: Note) {
+    /// Id mới cho một ghi chú trong máy.
+    pub fn alloc_id(&mut self) -> u64 {
         self.next_id = self.next_id.max(1);
-        note.id = self.next_id;
+        let id = self.next_id;
         self.next_id += 1;
+        id
+    }
+
+    /// Thêm ghi chú; trả về id của nó.
+    pub fn add(&mut self, key: &Option<String>, mut note: Note) -> u64 {
+        note.id = self.alloc_id();
+        let id = note.id;
         if let Some(l) = self.list_mut(key) {
             l.push(note);
         }
+        id
+    }
+
+    /// Xoá ghi chú `id`; trả về nó nếu có.
+    pub fn take(&mut self, id: u64) -> Option<Note> {
+        for l in self.by_file.values_mut() {
+            if let Some(i) = l.iter().position(|n| n.id == id) {
+                return Some(l.remove(i));
+            }
+        }
+        None
     }
 
     pub fn remove(&mut self, key: &Option<String>, id: u64) {
@@ -88,7 +136,8 @@ pub fn draw(painter: &egui::Painter, notes: &[Note], vp: &Mat4, rect: Rect, poin
     hits.deletes.clear();
     for n in notes {
         let Some(anchor) = project(vp, rect, Vec3::from(n.anchor)) else { continue };
-        let galley = painter.layout(n.text.clone(), egui::FontId::proportional(13.0), Color32::from_gray(20), 260.0);
+        let text = if n.is_done() { format!("✔ {}", n.text) } else { n.text.clone() };
+        let galley = painter.layout(text, egui::FontId::proportional(13.0), Color32::from_gray(20), 260.0);
         let box_size = galley.size() + egui::vec2(12.0, 8.0);
         let center = anchor + egui::vec2(n.offset[0], n.offset[1]);
         let r = Rect::from_center_size(center, box_size);
@@ -108,7 +157,7 @@ pub fn draw(painter: &egui::Painter, notes: &[Note], vp: &Mat4, rect: Rect, poin
         painter.rect(
             r,
             5.0,
-            Color32::from_rgba_unmultiplied(255, 252, 235, 240),
+            if n.is_done() { Color32::from_rgba_unmultiplied(226, 245, 226, 235) } else { Color32::from_rgba_unmultiplied(255, 252, 235, 240) },
             Stroke::new(if hot { 2.0 } else { 1.2 }, NOTE_COLOR),
             egui::StrokeKind::Inside,
         );
@@ -296,6 +345,12 @@ impl NoteEditor {
                             text: text.clone(),
                             global_id: model.map(|m| m.element(e).global_id.clone()),
                             element_label: model.map(|m| m.element(e).label()),
+                            status: open_status(),
+                            server_id: None,
+                            author: None,
+                            author_id: None,
+                            created: 0,
+                            replies: Vec::new(),
                         }),
                         (None, None) => return,
                     });

@@ -12,6 +12,7 @@ use api_types::{
     ChangePassword, LoginRequest, LoginResponse, Me, NewProject, NewTeam, NewUser, People, ProjectInfo, ProjectKind, ProjectList,
     ProjectMembers, Role, SetMember, SetProjectMember, TeamList, UpdateUser, UserInfo, UserList, SESSION_COOKIE,
 };
+use api_types::{NewSharedItem, NoteReply, NoteReplyRequest, ProjectLayout, SharedItem, SharedItems, UpdateSharedItem};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Path as UrlPath, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -356,6 +357,146 @@ pub async fn delete_project_file(
 // ---------------------------------------------------------------------------
 // Thành viên dự án (Quản lý dự án)
 // ---------------------------------------------------------------------------
+
+/// Quyền của người đang đăng nhập trong dự án `id` (404 nếu không được xem).
+fn project_role(app: &AppState, u: &CurrentUser, id: i64) -> Result<Role, AppError> {
+    db(app)?.role_in_id(&u.info, id)?.ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "không tìm thấy dự án"))
+}
+
+/// Giới hạn kích thước một mục dùng chung (ghi chú / view / cây thư mục).
+const MAX_ITEM_BYTES: usize = 512 * 1024;
+
+fn check_size(v: &serde_json::Value) -> Result<(), AppError> {
+    if v.to_string().len() > MAX_ITEM_BYTES {
+        return Err(AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "dữ liệu quá lớn"));
+    }
+    Ok(())
+}
+
+/// Ghi chú và view đã lưu của dự án (mọi thành viên).
+pub async fn shared_items(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<Json<SharedItems>, AppError> {
+    project_role(&app, &u, id)?;
+    Ok(Json(SharedItems { items: db(&app)?.shared_items(id)? }))
+}
+
+/// Thêm ghi chú / view (mọi thành viên, kể cả người Xem).
+pub async fn create_shared_item(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<NewSharedItem>,
+) -> Result<(StatusCode, Json<SharedItem>), AppError> {
+    project_role(&app, &u, id)?;
+    check_size(&body.data)?;
+    let item = db(&app)?.create_shared_item(id, u.info.id, &body.kind, &body.scope, &body.data)?;
+    Ok((StatusCode::CREATED, Json(item)))
+}
+
+/// Sửa ghi chú / view. Người tạo và người Sửa trở lên: thay toàn bộ. Người khác: chỉ đổi
+/// trạng thái (`status`) của ghi chú.
+pub async fn update_shared_item(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((id, item)): UrlPath<(i64, i64)>,
+    Json(body): Json<UpdateSharedItem>,
+) -> Result<Json<SharedItem>, AppError> {
+    let role = project_role(&app, &u, id)?;
+    check_size(&body.data)?;
+    let db = db(&app)?;
+    let old = db.shared_item(id, item)?;
+    let data = if old.author_id == u.info.id || role >= Role::Editor {
+        // Giữ câu trả lời trên server: chúng chỉ thêm qua /reply.
+        let mut d = body.data;
+        if let (Some(obj), Some(r)) = (d.as_object_mut(), old.data.get("replies")) {
+            obj.insert("replies".into(), r.clone());
+        }
+        d
+    } else if old.kind == api_types::ITEM_NOTE {
+        let mut d = old.data.clone();
+        match (d.as_object_mut(), body.data.get("status")) {
+            (Some(obj), Some(s)) => {
+                obj.insert("status".into(), s.clone());
+            }
+            _ => return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ người tạo hoặc người Sửa mới sửa được")),
+        }
+        d
+    } else {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ người tạo hoặc người Sửa mới sửa được view này"));
+    };
+    Ok(Json(db.update_shared_item(id, item, &data)?))
+}
+
+/// Xoá ghi chú / view: người tạo hoặc người Sửa trở lên.
+pub async fn delete_shared_item(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((id, item)): UrlPath<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    let role = project_role(&app, &u, id)?;
+    let db = db(&app)?;
+    let old = db.shared_item(id, item)?;
+    if old.author_id != u.info.id && role < Role::Editor {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ người tạo hoặc người Sửa mới xoá được"));
+    }
+    db.delete_shared_item(id, item)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Trả lời ghi chú (mọi thành viên).
+pub async fn reply_shared_item(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((id, item)): UrlPath<(i64, i64)>,
+    Json(body): Json<NoteReplyRequest>,
+) -> Result<Json<SharedItem>, AppError> {
+    project_role(&app, &u, id)?;
+    let text = body.text.trim();
+    if text.is_empty() || text.chars().count() > 4000 {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "câu trả lời 1–4000 ký tự"));
+    }
+    let db = db(&app)?;
+    let old = db.shared_item(id, item)?;
+    if old.kind != api_types::ITEM_NOTE {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "chỉ trả lời được ghi chú"));
+    }
+    let mut data = old.data;
+    let Some(obj) = data.as_object_mut() else { return Err(AppError::new(StatusCode::BAD_REQUEST, "ghi chú hỏng")) };
+    let reply = serde_json::to_value(NoteReply { author: u.info.display_name.clone(), time: db::now(), text: text.to_owned() })
+        .map_err(|e| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    match obj.entry("replies").or_insert_with(|| serde_json::Value::Array(Vec::new())) {
+        serde_json::Value::Array(a) => a.push(reply),
+        other => *other = serde_json::Value::Array(vec![reply]),
+    }
+    Ok(Json(db.update_shared_item(id, item, &data)?))
+}
+
+/// Cây thư mục Directory dùng chung (mọi thành viên đọc được).
+pub async fn get_layout(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<Json<ProjectLayout>, AppError> {
+    project_role(&app, &u, id)?;
+    Ok(Json(db(&app)?.project_layout(id)?))
+}
+
+/// Lưu cây thư mục dùng chung: người Sửa trở lên.
+pub async fn put_layout(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<serde_json::Value>,
+) -> Result<Json<ProjectLayout>, AppError> {
+    if project_role(&app, &u, id)? < Role::Editor {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ người Sửa trở lên mới lưu được cách xếp thư mục"));
+    }
+    check_size(&body)?;
+    Ok(Json(db(&app)?.set_project_layout(id, u.info.id, &body)?))
+}
 
 /// Kiểm tra quyền Quản lý trong dự án `id`.
 fn require_project_manager(app: &AppState, u: &CurrentUser, id: i64) -> Result<db::ProjectRow, AppError> {

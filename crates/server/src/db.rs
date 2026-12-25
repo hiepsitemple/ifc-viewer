@@ -7,7 +7,9 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use api_types::{People, PersonRef, ProjectInfo, ProjectKind, ProjectMember, Role, TeamInfo, TeamMember, TeamRef, UserInfo};
+use api_types::{
+    People, PersonRef, ProjectInfo, ProjectKind, ProjectLayout, ProjectMember, Role, SharedItem, TeamInfo, TeamMember, TeamRef, UserInfo,
+};
 use argon2::password_hash::phc::PasswordHash;
 use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -62,6 +64,25 @@ CREATE TABLE IF NOT EXISTS project_members (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS project_members_user ON project_members(project_id, user_id) WHERE user_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS project_members_team ON project_members(project_id, team_id) WHERE team_id IS NOT NULL;
+-- Ghi chú và view đã lưu, dùng chung trong dự án (data: JSON do viewer định nghĩa).
+CREATE TABLE IF NOT EXISTS shared_items (
+    id         INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    kind       TEXT NOT NULL,
+    scope      TEXT NOT NULL,
+    data       TEXT NOT NULL,
+    author_id  INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created    INTEGER NOT NULL,
+    updated    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS shared_items_project ON shared_items(project_id);
+-- Cây thư mục Directory dùng chung của dự án.
+CREATE TABLE IF NOT EXISTS project_layouts (
+    project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    data       TEXT NOT NULL,
+    updated    INTEGER NOT NULL,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
 "#;
 
 /// Phiên bản dữ liệu (PRAGMA user_version).
@@ -555,6 +576,86 @@ impl Db {
         Ok(())
     }
 
+    // ---- Ghi chú / view dùng chung ----
+
+    pub fn shared_items(&self, project: i64) -> DbResult<Vec<SharedItem>> {
+        let conn = self.conn();
+        let mut st = conn.prepare(
+            "SELECT s.id, s.kind, s.scope, s.data, s.author_id, COALESCE(u.display_name, '?'), s.created, s.updated
+             FROM shared_items s LEFT JOIN users u ON u.id = s.author_id WHERE s.project_id = ?1 ORDER BY s.id",
+        )?;
+        let rows = st.query_map([project], item_row)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn shared_item(&self, project: i64, id: i64) -> DbResult<SharedItem> {
+        self.conn()
+            .query_row(
+                "SELECT s.id, s.kind, s.scope, s.data, s.author_id, COALESCE(u.display_name, '?'), s.created, s.updated
+                 FROM shared_items s LEFT JOIN users u ON u.id = s.author_id WHERE s.project_id = ?1 AND s.id = ?2",
+                params![project, id],
+                item_row,
+            )
+            .optional()?
+            .ok_or(DbError::NotFound)
+    }
+
+    pub fn create_shared_item(&self, project: i64, author: i64, kind: &str, scope: &str, data: &serde_json::Value) -> DbResult<SharedItem> {
+        if kind != api_types::ITEM_NOTE && kind != api_types::ITEM_VIEW {
+            return invalid("loại mục không hợp lệ");
+        }
+        let id = {
+            let conn = self.conn();
+            let t = now();
+            conn.execute(
+                "INSERT INTO shared_items (project_id, kind, scope, data, author_id, created, updated) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                params![project, kind, scope, data.to_string(), author, t],
+            )?;
+            conn.last_insert_rowid()
+        };
+        self.shared_item(project, id)
+    }
+
+    pub fn update_shared_item(&self, project: i64, id: i64, data: &serde_json::Value) -> DbResult<SharedItem> {
+        let n = self.conn().execute(
+            "UPDATE shared_items SET data = ?1, updated = ?2 WHERE project_id = ?3 AND id = ?4",
+            params![data.to_string(), now(), project, id],
+        )?;
+        if n == 0 {
+            return Err(DbError::NotFound);
+        }
+        self.shared_item(project, id)
+    }
+
+    pub fn delete_shared_item(&self, project: i64, id: i64) -> DbResult<()> {
+        let n = self.conn().execute("DELETE FROM shared_items WHERE project_id = ?1 AND id = ?2", params![project, id])?;
+        if n == 0 { Err(DbError::NotFound) } else { Ok(()) }
+    }
+
+    pub fn project_layout(&self, project: i64) -> DbResult<ProjectLayout> {
+        let row: Option<(String, i64, Option<String>)> = self
+            .conn()
+            .query_row(
+                "SELECT l.data, l.updated, u.display_name FROM project_layouts l LEFT JOIN users u ON u.id = l.updated_by WHERE l.project_id = ?1",
+                [project],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        Ok(match row {
+            Some((data, updated, updated_by)) => ProjectLayout { data: serde_json::from_str(&data).ok(), updated, updated_by },
+            None => ProjectLayout::default(),
+        })
+    }
+
+    pub fn set_project_layout(&self, project: i64, user: i64, data: &serde_json::Value) -> DbResult<ProjectLayout> {
+        self.conn().execute(
+            "INSERT INTO project_layouts (project_id, data, updated, updated_by) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(project_id) DO UPDATE SET data = excluded.data, updated = excluded.updated, updated_by = excluded.updated_by",
+            params![project, data.to_string(), now(), user],
+        )?;
+        self.project_layout(project)
+    }
+
     /// Mọi tài khoản đang hoạt động và mọi nhóm (chỉ tên), để chọn thành viên dự án.
     pub fn people(&self) -> DbResult<People> {
         let conn = self.conn();
@@ -596,6 +697,20 @@ impl Db {
         }
         Ok(out)
     }
+}
+
+fn item_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<SharedItem> {
+    let data: String = r.get(3)?;
+    Ok(SharedItem {
+        id: r.get(0)?,
+        kind: r.get(1)?,
+        scope: r.get(2)?,
+        data: serde_json::from_str(&data).unwrap_or(serde_json::Value::Null),
+        author_id: r.get(4)?,
+        author: r.get(5)?,
+        created: r.get(6)?,
+        updated: r.get(7)?,
+    })
 }
 
 #[cfg(test)]

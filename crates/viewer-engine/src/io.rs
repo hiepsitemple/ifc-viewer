@@ -40,6 +40,12 @@ pub enum IoEvent {
     /// Thành viên dự án `0` (sau khi tải hoặc sửa).
     Members(i64, Result<api_types::ProjectMembers, String>),
     People(Result<api_types::People, String>),
+    /// Ghi chú / view dùng chung của dự án.
+    SharedItems(i64, Result<api_types::SharedItems, String>),
+    /// Đã tạo mục (id trong máy `local`).
+    SharedCreated { project: i64, local: u64, result: Result<api_types::SharedItem, String> },
+    SharedUpdated(i64, Result<api_types::SharedItem, String>),
+    SharedLayout(i64, Result<api_types::ProjectLayout, String>),
     Error(String),
 }
 
@@ -429,6 +435,57 @@ impl Io {
         let io = self.clone();
         let what = what.to_owned();
         ehttp::fetch(req, move |r| io.send(IoEvent::Done { what: Action::Team(what), result: parse_empty(r) }));
+    }
+
+    pub fn shared_items(&self, s: &ServerSettings, project: i64) {
+        let io = self.clone();
+        let path = format!("{}/{project}/items", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| io.send(IoEvent::SharedItems(project, parse_json(r))));
+    }
+
+    pub fn create_item(&self, s: &ServerSettings, project: i64, kind: &str, scope: &str, data: serde_json::Value, local: u64) {
+        let io = self.clone();
+        let path = format!("{}/{project}/items", api_types::API_PROJECTS);
+        let body = api_types::NewSharedItem { kind: kind.to_owned(), scope: scope.to_owned(), data };
+        ehttp::fetch(s.json(ehttp::Method::POST, &path, &body), move |r| {
+            io.send(IoEvent::SharedCreated { project, local, result: parse_json(r) })
+        });
+    }
+
+    pub fn update_item(&self, s: &ServerSettings, project: i64, id: i64, data: &serde_json::Value) {
+        let io = self.clone();
+        let path = format!("{}/{project}/items/{id}", api_types::API_PROJECTS);
+        let body = api_types::UpdateSharedItem { data: data.clone() };
+        ehttp::fetch(s.json(ehttp::Method::PUT, &path, &body), move |r| io.send(IoEvent::SharedUpdated(project, parse_json(r))));
+    }
+
+    pub fn reply_item(&self, s: &ServerSettings, project: i64, id: i64, text: &str) {
+        let io = self.clone();
+        let path = format!("{}/{project}/items/{id}/reply", api_types::API_PROJECTS);
+        let body = api_types::NoteReplyRequest { text: text.to_owned() };
+        ehttp::fetch(s.json(ehttp::Method::POST, &path, &body), move |r| io.send(IoEvent::SharedUpdated(project, parse_json(r))));
+    }
+
+    pub fn delete_item(&self, s: &ServerSettings, project: i64, id: i64) {
+        let io = self.clone();
+        let path = format!("{}/{project}/items/{id}", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("DELETE", &path, Vec::new()), move |r| {
+            if let Err(e) = parse_empty(r) {
+                io.send(IoEvent::Error(format!("Không xoá được trên NAS: {e}")));
+            }
+        });
+    }
+
+    pub fn get_layout(&self, s: &ServerSettings, project: i64) {
+        let io = self.clone();
+        let path = format!("{}/{project}/layout", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| io.send(IoEvent::SharedLayout(project, parse_json(r))));
+    }
+
+    pub fn put_layout(&self, s: &ServerSettings, project: i64, data: &serde_json::Value) {
+        let io = self.clone();
+        let path = format!("{}/{project}/layout", api_types::API_PROJECTS);
+        ehttp::fetch(s.json(ehttp::Method::PUT, &path, data), move |r| io.send(IoEvent::SharedLayout(project, parse_json(r))));
     }
 
     pub fn admin_remove_member(&self, s: &ServerSettings, team: i64, user: i64) {

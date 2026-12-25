@@ -336,3 +336,69 @@ mod tests {
         assert_eq!(encode_path("x/y.ifc"), "x/y.ifc");
     }
 }
+
+// ---- Dữ liệu dùng chung trong dự án: ghi chú, view đã lưu, cây thư mục Directory ----
+//
+// `GET|POST /api/projects/{id}/items`, `PUT|DELETE /api/projects/{id}/items/{item}`,
+// `POST /api/projects/{id}/items/{item}/reply`, `GET|PUT /api/projects/{id}/layout`.
+
+/// Loại mục dùng chung.
+pub const ITEM_NOTE: &str = "note";
+pub const ITEM_VIEW: &str = "view";
+
+/// Một ghi chú hoặc một view đã lưu của dự án. `scope` là khoá tập file đang mở khi tạo
+/// (ghi chú / view chỉ hiện khi mở đúng tập file đó). `data` do viewer định nghĩa.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SharedItem {
+    pub id: i64,
+    pub kind: String,
+    pub scope: String,
+    pub data: serde_json::Value,
+    pub author_id: i64,
+    /// Tên hiển thị của người tạo.
+    pub author: String,
+    pub created: i64,
+    pub updated: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SharedItems {
+    pub items: Vec<SharedItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewSharedItem {
+    pub kind: String,
+    pub scope: String,
+    pub data: serde_json::Value,
+}
+
+/// Sửa mục. Người tạo và người Sửa trở lên: thay cả `data`. Người khác (ghi chú): chỉ
+/// đổi được trường `status`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateSharedItem {
+    pub data: serde_json::Value,
+}
+
+/// Trả lời một ghi chú (mọi thành viên dự án).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NoteReplyRequest {
+    pub text: String,
+}
+
+/// Một câu trả lời, nằm trong `data.replies` của ghi chú.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct NoteReply {
+    pub author: String,
+    pub time: i64,
+    pub text: String,
+}
+
+/// Cây thư mục Directory dùng chung của dự án (None khi chưa ai lưu).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProjectLayout {
+    pub data: Option<serde_json::Value>,
+    pub updated: i64,
+    #[serde(default)]
+    pub updated_by: Option<String>,
+}

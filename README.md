@@ -29,7 +29,9 @@ Việc parse và dựng hình chạy ở **máy người xem**, nên NAS chỉ p
 | Màu hiển thị, trong suốt | Bảng chọn màu kèm thanh kéo **Trong suốt 0–100 %**, theo file / thư mục (chuột phải trong Directory → 🎨 Màu hiển thị), theo loại IFC (🎨 trong tab Bộ lọc) hoặc theo phần tử (chuột phải trong khung 3D); ưu tiên phần tử > loại > file. Chuột phải còn có "Làm trong suốt phần tử này / mọi thứ trừ phần tử này"; bấm xuyên qua phần trong suốt từ 50 % |
 | Đo | 📏 Đo: khoảng cách 2 điểm, điểm → mặt phẳng, điểm → đường thẳng (cạnh), cao độ điểm; bắt điểm vào đỉnh / trung điểm / cạnh / mặt; rê chuột lên nhãn để xoá |
 | Lọc theo thuộc tính | Tab Bộ lọc: chọn thuộc tính bất kỳ (Tên, Tag, Type, Tầng, Pset, Quantity, Vật liệu / Profile từ IfcMaterial…), tick giá trị hoặc gõ chữ cần chứa, nhiều điều kiện VÀ; chỉ hiện / ẩn / tô màu / làm trong suốt phần còn lại |
-| Ghi chú | Chuột phải lên cấu kiện → 📝 Thêm ghi chú: chọn thuộc tính để ghi hoặc tự gõ; nhãn có mũi tên chỉ vào cấu kiện, kéo để dời, bấm đúp để sửa; tab 📝 Ghi chú để xem danh sách; lưu theo tập file |
+| Ghi chú | Chuột phải lên cấu kiện → 📝 Thêm ghi chú: chọn thuộc tính để ghi hoặc tự gõ; nhãn có mũi tên chỉ vào cấu kiện, kéo để dời, bấm đúp để sửa; tab 📝 Ghi chú để xem danh sách; lưu theo tập file. Khi bật tài khoản: ghi chú dùng chung với cả dự án, có người viết, thời gian, trạng thái Đang mở / Đã xử lý và trả lời |
+| Dùng chung trong dự án | Khi bật tài khoản, ghi chú, view đã lưu và cây thư mục Directory lưu trên NAS theo dự án; mọi thành viên thấy chung (tự tải lại mỗi 30 giây). Con mắt bật/tắt thư mục vẫn riêng từng người |
+| So sánh phiên bản | Nạp cả hai file, chuột phải lên bản cũ trong Directory → ⚖ So sánh → chọn bản mới. Ghép cấu kiện theo GlobalId: xanh lá = thêm, đỏ = bị xoá, vàng cam = đã sửa (loại, tên, Tag, Type, tầng, Pset/Quantity, vị trí / kích thước lệch > 2 mm), xám mờ = không đổi. Cửa sổ kết quả liệt kê từng cấu kiện kèm thay đổi, bấm để phóng tới |
 
 ## Cấu trúc
 

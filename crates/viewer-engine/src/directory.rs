@@ -147,6 +147,8 @@ pub enum DirAction {
     Fit(u64),
     /// Chọn toàn bộ cấu kiện của các file (rỗng: bỏ chọn).
     Select(Vec<u64>),
+    /// So sánh hai phiên bản: (bản cũ, bản mới).
+    Compare(u64, u64),
 }
 
 impl Directory {
@@ -695,6 +697,17 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, can_delete_remot
         if ui.button("🎯 Chỉ hiện file này").clicked() {
             cmds.push(Cmd::Solo(f.id));
             ui.close();
+        }
+        let others: Vec<&ModelFile> = dir.files.iter().filter(|o| o.id != f.id && o.part.is_some()).collect();
+        if !others.is_empty() {
+            ui.menu_button("⚖ So sánh: file này là bản cũ, bản mới là…", |ui| {
+                for o in others {
+                    if ui.button(o.display()).clicked() {
+                        cmds.push(Cmd::Action(DirAction::Compare(f.id, o.id)));
+                        ui.close();
+                    }
+                }
+            });
         }
     } else {
         let can = f.bytes.is_some() || f.remote.is_some();
