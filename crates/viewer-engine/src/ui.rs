@@ -616,8 +616,8 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         }
     });
     ui.horizontal(|ui| {
-        if ui.small_button("🔑 Đổi mật khẩu").clicked() {
-            app.server.show_password = true;
+        if ui.small_button("👤 Tài khoản").on_hover_text("Tên hiển thị, mật khẩu, tuỳ chỉnh").clicked() {
+            app.open_account();
         }
         if !me.teams.is_empty() && ui.small_button("👥 Nhóm của tôi").clicked() {
             app.open_teams();
@@ -684,39 +684,6 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     }
 
     true
-}
-
-/// Cửa sổ đổi mật khẩu (mọi tài khoản).
-pub(crate) fn password_window(app: &mut ViewerApp, ctx: &egui::Context) {
-    if !app.server.show_password || app.server.me.is_none() {
-        return;
-    }
-    let mut open = true;
-    egui::Window::new("🔑 Đổi mật khẩu")
-        .open(&mut open)
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ctx, |ui| {
-            egui::Grid::new("pw").num_columns(2).show(ui, |ui| {
-                ui.label("Mật khẩu hiện tại");
-                ui.add(egui::TextEdit::singleline(&mut app.server.pw_old).password(true));
-                ui.end_row();
-                ui.label("Mật khẩu mới");
-                ui.add(egui::TextEdit::singleline(&mut app.server.pw_new).password(true));
-                ui.end_row();
-            });
-            ui.weak("Tối thiểu 8 ký tự. Các phiên đăng nhập khác của bạn sẽ bị đăng xuất.");
-            let ok = !app.server.pw_old.is_empty() && app.server.pw_new.chars().count() >= 8;
-            if ui.add_enabled(ok, egui::Button::new("Đổi mật khẩu")).on_disabled_hover_text("Mật khẩu mới tối thiểu 8 ký tự").clicked() {
-                app.io.change_password(&app.server.settings, &app.server.pw_old, &app.server.pw_new);
-            }
-        });
-    if !open {
-        app.server.show_password = false;
-        app.server.pw_old.clear();
-        app.server.pw_new.clear();
-    }
 }
 
 fn confirm_delete_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {

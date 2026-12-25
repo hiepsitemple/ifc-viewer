@@ -73,6 +73,8 @@ pub const API_LOGOUT: &str = "/api/auth/logout";
 pub const API_ME: &str = "/api/auth/me";
 /// `POST` [`ChangePassword`].
 pub const API_PASSWORD: &str = "/api/auth/password";
+/// POST: đăng xuất mọi phiên khác của tài khoản (giữ phiên đang dùng).
+pub const API_LOGOUT_OTHERS: &str = "/api/auth/logout-others";
 /// `GET` → [`ProjectList`]; `POST` [`NewProject`] → [`ProjectInfo`];
 /// `DELETE /api/projects/{id}`; `GET /api/projects/{id}/files` → [`FileList`];
 /// `GET|PUT|DELETE /api/projects/{id}/files/{path}`;
@@ -177,6 +179,12 @@ pub struct LoginResponse {
     /// Mã phiên: gửi lại bằng `Authorization: Bearer <token>` (server cũng đặt cookie).
     pub token: String,
     pub me: Me,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateMe {
+    /// Tên hiển thị mới (1–64 ký tự).
+    pub display_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

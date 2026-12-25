@@ -49,7 +49,7 @@ pub fn show(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         Page::Viewer => {}
     });
     crate::admin::admin_window(app, &ctx);
-    crate::ui::password_window(app, &ctx);
+    crate::account::account_window(app, &ctx);
     crate::members::teams_window(app, &ctx);
     crate::ui::confirm_delete_window(app, &ctx);
     if app.server.busy {
@@ -178,16 +178,16 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 if ui.button("Đăng xuất").clicked() {
                     app.io.logout(&app.server.settings);
                 }
-                if ui.button("🔑 Đổi mật khẩu").clicked() {
-                    app.server.show_password = true;
-                }
+
                 if !me.teams.is_empty() && ui.button("👥 Nhóm của tôi").on_hover_text("Xem thành viên nhóm; người Sửa thêm được người mới").clicked() {
                     app.open_teams();
                 }
                 if me.user.is_admin && ui.button("⚙ Quản trị hệ thống").on_hover_text("Tài khoản và nhóm (chỉ admin)").clicked() {
                     app.open_admin();
                 }
-                ui.label(format!("👤 {}", me.user.display_name));
+                if ui.button(format!("👤 {}", me.user.display_name)).on_hover_text("Tài khoản: tên hiển thị, mật khẩu, tuỳ chỉnh").clicked() {
+                    app.open_account();
+                }
             });
         });
     });

@@ -34,6 +34,7 @@ mod admin;
 mod members;
 mod shared;
 mod compare;
+mod account;
 mod app;
 mod start;
 mod ui;

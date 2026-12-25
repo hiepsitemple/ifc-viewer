@@ -15,7 +15,7 @@ Trong `docker-compose.yml`:
 
 Rồi chạy lại container (`docker compose up -d`, hoặc **Build** lại project trong Container Manager).
 
-- Lần chạy đầu, server tạo tài khoản admin này. Từ đó trở đi biến `IFC_ADMIN_PASSWORD` không dùng nữa: có thể xoá khỏi file compose và đổi mật khẩu ngay trong viewer (**Dự án → 🔑 Đổi mật khẩu**).
+- Lần chạy đầu, server tạo tài khoản admin này. Từ đó trở đi biến `IFC_ADMIN_PASSWORD` không dùng nữa: có thể xoá khỏi file compose và đổi mật khẩu ngay trong viewer (**👤 Tài khoản → Đổi mật khẩu**).
 - Dữ liệu tài khoản nằm ở `<thư mục data>/.ifc-viewer/app.db` (SQLite). Thư mục data **phải ghi được** (không mount `:ro`). Sao lưu file này cùng với thư mục data.
 - Đã bật thì không tắt được bằng cách xoá biến môi trường: server thấy `app.db` là vẫn yêu cầu đăng nhập. Muốn quay về không tài khoản thì xoá (hoặc đổi tên) thư mục `.ifc-viewer`.
 - Mật khẩu băm bằng Argon2id. Phiên đăng nhập 30 ngày (cookie `HttpOnly`; qua HTTPS có thêm `Secure`). Sai mật khẩu 5 lần thì tài khoản bị chặn đăng nhập 15 phút (20 lần theo địa chỉ IP).
@@ -35,7 +35,11 @@ Rồi chạy lại container (`docker compose up -d`, hoặc **Build** lại pro
    **👥 Nhóm của tôi** (trên trang danh sách và trong tab Dự án): xem thành viên các nhóm mình thuộc về. Người **Sửa** thêm được người mới vào nhóm (quyền Xem hoặc Sửa); **Quản lý** nhóm đổi quyền và bỏ người; người **Xem** chỉ xem danh sách.
 5. **Thành viên dự án** (Quản lý của dự án): trong tab **🗄 Dự án** bấm **👥 Thành viên dự án…**. Thêm từng người hoặc cả một nhóm, với quyền Xem / Sửa / Quản lý; đổi quyền hoặc bấm ✖ để bỏ. Ví dụ nhóm Steeleom có nguoidung1, 2, 3: dự án "Leroy Merlin" của nhóm chỉ thêm nguoidung1 và nguoidung3 → chỉ hai người này thấy dự án trong mục "Nhóm Steeleom".
 6. Trong dự án: **📥 Import file IFC vào dự án** (chọn một hoặc nhiều file: tải lên NAS và mở luôn). Mọi file của dự án hiện trong tab **📁 Directory**: bấm 👁 để nạp vào mô hình, xếp vào thư mục bằng kéo thả; chuột phải lên file → **🗑 Xoá file khỏi dự án (trên NAS)** (quyền Sửa).
-7. **🔑 Đổi mật khẩu**: mọi tài khoản, nút trên trang danh sách dự án hoặc trong tab Dự án.
+7. **👤 Tài khoản**: nút mang tên bạn ở góc trên trang danh sách dự án (hoặc **👤 Tài khoản** trong tab Dự án). Gồm:
+   - **Thông tin**: tên đăng nhập, quyền, các nhóm bạn thuộc; sửa **tên hiển thị** (tên mọi người thấy trên ghi chú, view, danh sách thành viên).
+   - **Đổi mật khẩu**: nhập mật khẩu hiện tại và mật khẩu mới hai lần (tối thiểu 8 ký tự); các phiên khác bị đăng xuất.
+   - **Tuỳ chỉnh** (chỉ lưu trên máy / trình duyệt đang dùng): cỡ giao diện 70–160 %, màu nền khung 3D, tốc độ xoay và zoom, đảo chiều lăn chuột, đăng nhập xong mở lại dự án lần trước.
+   - **Phiên đăng nhập**: đăng xuất các thiết bị khác (ví dụ quên đăng xuất ở máy công ty), đăng xuất.
 6. Link mở thẳng một file của dự án: `http://<nas>:8080/?project=<id>&file=<đường dẫn>` (vẫn phải đăng nhập).
 
 | Quyền trong dự án | Được làm |

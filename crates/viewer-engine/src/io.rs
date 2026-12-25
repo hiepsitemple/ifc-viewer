@@ -30,6 +30,8 @@ pub enum IoEvent {
     LoggedIn(Result<LoginResponse, String>),
     /// Kết quả `GET /api/auth/me`: Err(401) = chưa đăng nhập.
     Me(Result<Me, String>),
+    /// Kết quả tự đổi tên hiển thị.
+    MeUpdated(Result<Me, String>),
     Projects(Result<ProjectList, String>),
     ProjectCreated(Result<ProjectInfo, String>),
     /// Kết quả một thao tác không trả dữ liệu (đăng xuất, xoá file, đổi mật khẩu…): (mô tả, lỗi).
@@ -56,6 +58,7 @@ pub enum Action {
     DeleteFile(String),
     DeleteProject(i64),
     ChangePassword,
+    LogoutOthers,
     /// Thao tác quản trị: tải lại danh sách người dùng / nhóm.
     Admin(String),
     /// Thành viên nhóm tự sửa nhóm: tải lại thông tin người đang đăng nhập.
@@ -347,6 +350,19 @@ impl Io {
         let body = api_types::ChangePassword { old_password: old.to_owned(), new_password: new.to_owned() };
         ehttp::fetch(s.json(ehttp::Method::POST, api_types::API_PASSWORD, &body), move |r| {
             io.send(IoEvent::Done { what: Action::ChangePassword, result: parse_empty(r) })
+        });
+    }
+
+    pub fn update_me(&self, s: &ServerSettings, display_name: &str) {
+        let io = self.clone();
+        let body = api_types::UpdateMe { display_name: display_name.to_owned() };
+        ehttp::fetch(s.json(ehttp::Method::PATCH, api_types::API_ME, &body), move |r| io.send(IoEvent::MeUpdated(parse_json(r))));
+    }
+
+    pub fn logout_others(&self, s: &ServerSettings) {
+        let io = self.clone();
+        ehttp::fetch(s.request("POST", api_types::API_LOGOUT_OTHERS, Vec::new()), move |r| {
+            io.send(IoEvent::Done { what: Action::LogoutOthers, result: parse_empty(r) })
         });
     }
 

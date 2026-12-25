@@ -28,8 +28,8 @@ const LAYOUTS_KEY: &str = "ifc-viewer/layouts";
 const TYPE_ALPHA_KEY: &str = "ifc-viewer/type-transparency";
 const TYPE_COLORS_KEY: &str = "ifc-viewer/type-colors";
 const NOTES_KEY: &str = "ifc-viewer/notes";
+const PREFS_KEY: &str = "ifc-viewer/prefs";
 const HIGHLIGHT: [f32; 4] = [1.0, 0.55, 0.1, 1.0];
-const BACKGROUND: [f64; 4] = [0.93, 0.94, 0.96, 1.0];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LeftTab {
@@ -85,14 +85,13 @@ pub struct ServerState {
     pub new_project: String,
     pub new_project_team: Option<i64>,
     pub confirm_delete: Option<ConfirmDelete>,
-    pub pw_old: String,
-    pub pw_new: String,
     pub admin: crate::admin::AdminState,
     /// Cửa sổ thành viên dự án (Quản lý dự án).
     pub members: crate::members::MembersState,
     pub teams: crate::members::TeamsState,
     /// Cửa sổ đổi mật khẩu đang mở.
-    pub show_password: bool,
+    /// Đã xử lý "mở lại dự án lần trước" cho lần đăng nhập này.
+    pub auto_opened: bool,
     /// Đã có trả lời của `GET /api/info` (thành công hay lỗi).
     pub info_checked: bool,
     /// Đã chọn dự án và đang ở khung xem 3D (ngược lại: trang danh sách dự án).
@@ -191,6 +190,8 @@ pub struct ViewerApp {
     pub(crate) shared: crate::shared::SharedSync,
     /// So sánh hai phiên bản đang mở.
     pub(crate) compare: Option<crate::compare::Compare>,
+    pub(crate) account: crate::account::AccountState,
+    pub(crate) prefs: crate::account::Prefs,
     /// Ô trả lời ghi chú đang gõ: (id ghi chú, nội dung).
     pub(crate) reply_draft: (u64, String),
     /// Điểm bắt đầu quét chọn vùng (kéo chuột trái).
@@ -263,6 +264,7 @@ impl ViewerApp {
         let type_transparency = cc.storage.and_then(|s| eframe::get_value(s, TYPE_ALPHA_KEY)).unwrap_or_default();
         let layouts = cc.storage.and_then(|s| eframe::get_value(s, LAYOUTS_KEY)).unwrap_or_default();
         let notes: crate::notes::NoteStore = cc.storage.and_then(|s| eframe::get_value(s, NOTES_KEY)).unwrap_or_default();
+        let prefs: crate::account::Prefs = cc.storage.and_then(|s| eframe::get_value(s, PREFS_KEY)).unwrap_or_default();
         #[cfg(target_arch = "wasm32")]
         web_drag::install();
         let export_choice: ExportChoice = cc.storage.and_then(|s| eframe::get_value(s, EXPORT_KEY)).unwrap_or_default();
@@ -309,6 +311,8 @@ impl ViewerApp {
             note_drag: None,
             shared: Default::default(),
             compare: None,
+            account: Default::default(),
+            prefs,
             reply_draft: (0, String::new()),
             box_select: None,
             layouts,
@@ -434,6 +438,8 @@ impl ViewerApp {
             self.dir_actions.push(DirAction::Delete(all));
         }
         self.server.me = None;
+        self.server.auto_opened = false;
+        self.account = Default::default();
         self.server.projects.clear();
         self.server.files.clear();
         self.server.admin = Default::default();
@@ -560,12 +566,28 @@ impl ViewerApp {
                         Err(_) => self.logged_out(),
                     }
                 }
+                IoEvent::MeUpdated(r) => match r {
+                    Ok(me) => {
+                        self.account.name = me.user.display_name.clone();
+                        self.notify(format!("Đã đổi tên hiển thị thành {}", me.user.display_name), false);
+                        self.server.me = Some(me);
+                    }
+                    Err(e) => self.notify(format!("Không đổi được tên: {e}"), true),
+                },
                 IoEvent::Projects(r) => match r {
                     Ok(list) => {
                         self.server.projects = list.projects;
                         // Dự án đã chọn không còn (bị xoá / mất quyền): về "Chung".
                         if !self.server.projects.iter().any(|p| p.id == self.server.settings.project) {
                             self.select_project(api_types::COMMON_PROJECT);
+                        }
+                        // Tuỳ chỉnh: đăng nhập xong mở lại dự án lần trước.
+                        if !self.server.auto_opened && self.server.me.is_some() {
+                            self.server.auto_opened = true;
+                            let id = self.server.settings.project;
+                            if self.prefs.reopen_last_project && !self.server.in_project && id != api_types::COMMON_PROJECT {
+                                self.open_project(id);
+                            }
                         }
                     }
                     Err(e) => self.notify(format!("Lỗi tải danh sách dự án: {e}"), true),
@@ -603,11 +625,10 @@ impl ViewerApp {
                             self.back_to_projects();
                         }
                         (Action::ChangePassword, Ok(())) => {
-                            self.server.pw_old.clear();
-                            self.server.pw_new.clear();
-                            self.server.show_password = false;
+                            self.account.clear_passwords();
                             self.notify("Đã đổi mật khẩu", false);
                         }
+                        (Action::LogoutOthers, Ok(())) => self.notify("Đã đăng xuất các thiết bị khác", false),
                         (Action::Team(msg), Ok(())) => {
                             self.notify(msg, false);
                             self.io.fetch_me(&self.server.settings);
@@ -1132,7 +1153,7 @@ impl ViewerApp {
                         self.camera.pan(d, rect.height());
                     } else if secondary {
                         self.view_anim = None;
-                        self.camera.orbit(d);
+                        self.camera.orbit(d * self.prefs.orbit_speed);
                     }
                 }
             }
@@ -1209,7 +1230,8 @@ impl ViewerApp {
             let scroll = ui.input(|i| i.smooth_scroll_delta.y);
             if scroll != 0.0 {
                 let toward = hover.and_then(|p| self.pick_at(ndc_of(p), aspect).map(|h| h.point));
-                self.camera.zoom((-scroll * 0.0015).exp(), toward);
+                let dir = if self.prefs.invert_zoom { 1.0 } else { -1.0 };
+                self.camera.zoom((dir * scroll * 0.0015 * self.prefs.zoom_speed).exp(), toward);
             }
         }
         // Rê chuột lên nét viền mặt cắt: báo có thể bấm chọn.
@@ -1321,7 +1343,7 @@ impl ViewerApp {
         let ppp = ui.ctx().pixels_per_point();
         let size = [(rect.width() * ppp).round() as u32, (rect.height() * ppp).round() as u32];
         gpu.ghosting = ghosting;
-        let tex = render(gpu, rs, size, &globals);
+        let tex = gpu.render(rs, size, &globals, self.prefs.background.rgba());
         painter.image(tex, rect, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), egui::Color32::WHITE);
 
         if self.scene.is_none() && self.loading.is_none() {
@@ -1330,7 +1352,7 @@ impl ViewerApp {
                 egui::Align2::CENTER_CENTER,
                 "Kéo thả file .ifc vào đây\nhoặc bấm 👁 cạnh file trong tab 📁 Directory",
                 egui::FontId::proportional(16.0),
-                egui::Color32::from_gray(110),
+                if self.prefs.background.is_dark() { egui::Color32::from_gray(190) } else { egui::Color32::from_gray(110) },
             );
         }
         if let Some(b) = bounds {
@@ -1530,7 +1552,7 @@ impl ViewerApp {
         let aspect = views::THUMB.x / views::THUMB.y;
         let g = make_globals(&cam, &section, aspect);
         let size = [(views::THUMB.x * ppp * 1.5) as u32, (views::THUMB.y * ppp * 1.5) as u32];
-        let id = gpu.render_thumbnail(rs, size, &g, BACKGROUND);
+        let id = gpu.render_thumbnail(rs, size, &g, self.prefs.background.rgba());
         // Trả lại trạng thái hiện tại (khung hình chính sẽ ghi lại texture trạng thái).
         let (mut c2, mut s2) = (self.camera.clone(), self.section);
         current.restore(&mut c2, &mut s2, scene);
@@ -1890,9 +1912,6 @@ fn make_globals(camera: &OrbitCamera, section: &SectionMode, aspect: f32) -> Glo
     }
 }
 
-fn render(gpu: &mut GpuScene, rs: &egui_wgpu::RenderState, size: [u32; 2], g: &Globals) -> egui::TextureId {
-    gpu.render(rs, size, g, BACKGROUND)
-}
 
 /// Trục toạ độ nhỏ ở góc dưới trái.
 fn draw_axes(painter: &egui::Painter, rect: Rect, cam: &OrbitCamera, _aspect: f32) {
@@ -1934,6 +1953,7 @@ impl eframe::App for ViewerApp {
         let ctx = &ui.ctx().clone();
         self.handle_io(ctx);
         self.shared_tick(ctx);
+        self.apply_prefs(ctx);
         self.handle_loading(frame, ctx);
         self.handle_dir_actions(frame, ctx);
         self.handle_dropped_files(ctx);
@@ -1956,7 +1976,7 @@ impl eframe::App for ViewerApp {
         crate::members::members_window(self, ctx);
         crate::members::teams_window(self, ctx);
         crate::compare::compare_window(self, ctx);
-        crate::ui::password_window(self, ctx);
+        crate::account::account_window(self, ctx);
         match self.note_editor.ui(ctx, self.scene.as_ref().map(|s| &s.model)) {
             Some(crate::notes::NoteResult::Add(n)) => {
                 let key = self.file_key();
@@ -1991,6 +2011,7 @@ impl eframe::App for ViewerApp {
         eframe::set_value(storage, TYPE_ALPHA_KEY, &self.type_transparency);
         eframe::set_value(storage, TYPE_COLORS_KEY, &self.type_colors);
         eframe::set_value(storage, NOTES_KEY, self.shared.local_notes(&self.notes));
+        eframe::set_value(storage, PREFS_KEY, &self.prefs);
     }
 }
 

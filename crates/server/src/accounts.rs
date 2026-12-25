@@ -10,7 +10,7 @@ use std::sync::Mutex;
 
 use api_types::{
     ChangePassword, LoginRequest, LoginResponse, Me, NewProject, NewTeam, NewUser, People, ProjectInfo, ProjectKind, ProjectList,
-    ProjectMembers, Role, SetMember, SetProjectMember, TeamList, UpdateUser, UserInfo, UserList, SESSION_COOKIE,
+    ProjectMembers, Role, SetMember, SetProjectMember, TeamList, UpdateMe, UpdateUser, UserInfo, UserList, SESSION_COOKIE,
 };
 use api_types::{NewSharedItem, NoteReply, NoteReplyRequest, ProjectLayout, SharedItem, SharedItems, UpdateSharedItem};
 use axum::body::Body;
@@ -220,6 +220,28 @@ pub async fn logout(State(app): State<AppState>, Extension(u): Extension<Current
 
 pub async fn get_me(State(app): State<AppState>, Extension(u): Extension<CurrentUser>) -> Result<Json<Me>, AppError> {
     Ok(Json(me(db(&app)?, u.info)?))
+}
+
+/// Người dùng tự đổi tên hiển thị.
+pub async fn update_me(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    Json(body): Json<UpdateMe>,
+) -> Result<Json<Me>, AppError> {
+    let name = body.display_name.trim();
+    let n = name.chars().count();
+    if n == 0 || n > 64 {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "tên hiển thị phải từ 1 đến 64 ký tự"));
+    }
+    let db = db(&app)?;
+    let user = db.update_user(u.info.id, Some(name), None, None)?;
+    Ok(Json(me(db, user)?))
+}
+
+/// Đăng xuất mọi phiên khác (máy khác, trình duyệt khác) của tài khoản.
+pub async fn logout_others(State(app): State<AppState>, Extension(u): Extension<CurrentUser>) -> Result<StatusCode, AppError> {
+    db(&app)?.delete_other_sessions(u.info.id, Some(&u.token))?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 pub async fn change_password(

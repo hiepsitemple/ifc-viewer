@@ -125,7 +125,8 @@ pub fn build_router(cfg: Arc<App>) -> Router {
         // Tài khoản (trả 404 khi server không bật tài khoản)
         .route(API_LOGIN, post(accounts::login))
         .route(API_LOGOUT, post(accounts::logout))
-        .route(API_ME, get(accounts::get_me))
+        .route(API_ME, get(accounts::get_me).patch(accounts::update_me))
+        .route(API_LOGOUT_OTHERS, post(accounts::logout_others))
         .route(API_PASSWORD, post(accounts::change_password))
         .route(API_PROJECTS, get(accounts::list_projects).post(accounts::create_project))
         .route(&format!("{API_PROJECTS}/{{id}}"), axum::routing::delete(accounts::delete_project))
@@ -393,6 +394,19 @@ mod tests {
         assert_eq!(call(&app, Method::DELETE, &format!("/api/projects/{pt}/files/KC/dam.ifc"), Some(&an_t), None).await.0, StatusCode::NO_CONTENT);
         assert_eq!(call(&app, Method::DELETE, &format!("/api/projects/{pt}"), Some(&binh_t), None).await.0, StatusCode::FORBIDDEN);
         assert_eq!(call(&app, Method::DELETE, &format!("/api/projects/{pt}"), Some(&an_t), None).await.0, StatusCode::NO_CONTENT);
+
+        // Tự đổi tên hiển thị
+        let (code, me) = call(&app, Method::PATCH, "/api/auth/me", Some(&an_t), Some(json!({"display_name":"  An Nguyễn  "}))).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(me["user"]["display_name"], "An Nguyễn");
+        assert_eq!(call(&app, Method::PATCH, "/api/auth/me", Some(&an_t), Some(json!({"display_name":"   "}))).await.0, StatusCode::BAD_REQUEST);
+
+        // Đăng xuất các thiết bị khác: phiên thứ hai của An mất, phiên đang dùng vẫn còn
+        let (_, l2) = call(&app, Method::POST, "/api/auth/login", None, Some(json!({"username":"an","password":"mat-khau-an"}))).await;
+        let an2 = l2["token"].as_str().unwrap().to_owned();
+        assert_eq!(call(&app, Method::POST, "/api/auth/logout-others", Some(&an_t), None).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, Method::GET, "/api/auth/me", Some(&an2), None).await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call(&app, Method::GET, "/api/auth/me", Some(&an_t), None).await.0, StatusCode::OK);
 
         // Đăng xuất huỷ phiên ngay
         assert_eq!(call(&app, Method::POST, "/api/auth/logout", Some(&binh_t), None).await.0, StatusCode::NO_CONTENT);
