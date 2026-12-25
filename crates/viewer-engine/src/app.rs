@@ -191,6 +191,8 @@ pub struct ViewerApp {
     /// So sánh hai phiên bản đang mở.
     pub(crate) compare: Option<crate::compare::Compare>,
     pub(crate) account: crate::account::AccountState,
+    pub(crate) quantity: crate::quantity::QuantityState,
+    pub(crate) clash: crate::clash::ClashState,
     pub(crate) prefs: crate::account::Prefs,
     /// Ô trả lời ghi chú đang gõ: (id ghi chú, nội dung).
     pub(crate) reply_draft: (u64, String),
@@ -312,6 +314,8 @@ impl ViewerApp {
             shared: Default::default(),
             compare: None,
             account: Default::default(),
+            quantity: Default::default(),
+            clash: Default::default(),
             prefs,
             reply_draft: (0, String::new()),
             box_select: None,
@@ -1046,7 +1050,7 @@ impl ViewerApp {
     }
 
     /// Khoá file đang mở (để tra view đã lưu).
-    fn file_key(&self) -> Option<String> {
+    pub(crate) fn file_key(&self) -> Option<String> {
         self.dir.key()
     }
 
@@ -1976,6 +1980,8 @@ impl eframe::App for ViewerApp {
         crate::members::members_window(self, ctx);
         crate::members::teams_window(self, ctx);
         crate::compare::compare_window(self, ctx);
+        crate::quantity::quantity_window(self, ctx);
+        crate::clash::clash_window(self, ctx);
         crate::account::account_window(self, ctx);
         match self.note_editor.ui(ctx, self.scene.as_ref().map(|s| &s.model)) {
             Some(crate::notes::NoteResult::Add(n)) => {

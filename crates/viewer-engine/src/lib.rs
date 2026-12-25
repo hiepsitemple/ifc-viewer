@@ -35,6 +35,8 @@ mod members;
 mod shared;
 mod compare;
 mod account;
+mod quantity;
+mod clash;
 mod app;
 mod start;
 mod ui;

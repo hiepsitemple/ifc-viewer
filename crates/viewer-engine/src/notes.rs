@@ -49,6 +49,24 @@ fn open_status() -> String {
 }
 
 impl Note {
+    /// Ghi chú mới tại `anchor` (toạ độ cảnh), gắn với cấu kiện có GlobalId / nhãn cho trước.
+    pub fn new(anchor: [f32; 3], text: String, global_id: Option<String>, element_label: Option<String>) -> Self {
+        Note {
+            id: 0,
+            anchor,
+            offset: [70.0, -60.0],
+            text,
+            global_id,
+            element_label,
+            status: open_status(),
+            server_id: None,
+            author: None,
+            author_id: None,
+            created: 0,
+            replies: Vec::new(),
+        }
+    }
+
     pub fn is_done(&self) -> bool {
         self.status == STATUS_DONE
     }

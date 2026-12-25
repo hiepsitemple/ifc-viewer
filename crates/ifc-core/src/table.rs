@@ -224,3 +224,70 @@ pub fn to_xlsx(
     }
     wb.save_to_buffer()
 }
+
+/// Một sheet của file Excel nhiều sheet.
+pub struct Sheet {
+    pub name: String,
+    pub headers: Vec<String>,
+    pub rows: Vec<Vec<Cell>>,
+    /// Dòng cuối là dòng tổng (in đậm, không nằm trong bộ lọc).
+    pub total_row: bool,
+}
+
+/// Ghi nhiều sheet ra `.xlsx`: tiêu đề in đậm, cố định khi cuộn, có bộ lọc; số làm tròn 3 chữ số.
+#[cfg(feature = "xlsx")]
+pub fn sheets_to_xlsx(sheets: &[Sheet]) -> Result<Vec<u8>, rust_xlsxwriter::XlsxError> {
+    use rust_xlsxwriter::{Format, Workbook};
+
+    let mut wb = Workbook::new();
+    let header = Format::new().set_bold().set_background_color("#DDE5F0").set_border_bottom(rust_xlsxwriter::FormatBorder::Thin);
+    let num = Format::new().set_num_format("#,##0.000");
+    let bold = Format::new().set_bold().set_border_top(rust_xlsxwriter::FormatBorder::Thin);
+    let bold_num = Format::new().set_bold().set_num_format("#,##0.000").set_border_top(rust_xlsxwriter::FormatBorder::Thin);
+    for sheet in sheets {
+        let ws = wb.add_worksheet();
+        let clean: String = sheet.name.chars().filter(|c| !"[]:*?/\\".contains(*c)).take(31).collect();
+        if !clean.trim().is_empty() {
+            ws.set_name(clean.trim())?;
+        }
+        let mut widths: Vec<usize> = sheet.headers.iter().map(|h| h.chars().count()).collect();
+        for (c, h) in sheet.headers.iter().enumerate() {
+            ws.write_with_format(0, c as u16, h.as_str(), &header)?;
+        }
+        let last = sheet.rows.len().saturating_sub(1);
+        for (r, row) in sheet.rows.iter().enumerate() {
+            let is_total = sheet.total_row && r == last;
+            let rr = r as u32 + 1;
+            for (c, cell) in row.iter().enumerate() {
+                let cu = c as u16;
+                match cell {
+                    Cell::Empty => {}
+                    Cell::Text(s) => {
+                        if is_total { ws.write_with_format(rr, cu, s.as_str(), &bold)?; } else { ws.write(rr, cu, s.as_str())?; }
+                        if let Some(w) = widths.get_mut(c) {
+                            *w = (*w).max(s.chars().count());
+                        }
+                    }
+                    Cell::Number(x) => {
+                        ws.write_with_format(rr, cu, *x, if is_total { &bold_num } else { &num })?;
+                        if let Some(w) = widths.get_mut(c) {
+                            *w = (*w).max(12);
+                        }
+                    }
+                    Cell::Bool(b) => {
+                        ws.write(rr, cu, *b)?;
+                    }
+                }
+            }
+        }
+        for (c, w) in widths.iter().enumerate() {
+            ws.set_column_width(c as u16, (*w as f64 + 2.0).clamp(8.0, 60.0))?;
+        }
+        if !sheet.headers.is_empty() {
+            ws.set_freeze_panes(1, 0)?;
+            let n = if sheet.total_row { sheet.rows.len().saturating_sub(1) } else { sheet.rows.len() };
+            ws.autofilter(0, 0, n as u32, sheet.headers.len() as u16 - 1)?;
+        }
+    }
+    wb.save_to_buffer()
+}

@@ -56,6 +56,27 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
             if ui.add_enabled(has_scene, egui::Button::new("📊 Xuất Excel")).on_hover_text("Chọn phần tử và thuộc tính để xuất ra file Excel").clicked() {
                 app.export.open = true;
             }
+            ui.add_enabled_ui(has_scene, |ui| {
+                ui.menu_button("📋 Phân tích ▾", |ui| {
+                    if ui
+                        .button("🏗 Thống kê khối lượng")
+                        .on_hover_text("Chiều dài, thể tích, khối lượng thép / bê tông theo profile, vật liệu, tầng…")
+                        .clicked()
+                    {
+                        app.quantity.open = true;
+                        app.quantity.dirty = true;
+                        ui.close();
+                    }
+                    if ui
+                        .button("💥 Kiểm tra va chạm")
+                        .on_hover_text("Tìm cấu kiện xuyên vào nhau giữa hai nhóm file / thư mục (ví dụ STR với MEP)")
+                        .clicked()
+                    {
+                        app.clash.open = true;
+                        ui.close();
+                    }
+                });
+            });
             ui.separator();
             if let Some(scene) = &app.scene {
                 ui.label(RichText::new(&scene.name).strong());
