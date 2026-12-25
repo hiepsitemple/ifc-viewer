@@ -270,9 +270,9 @@ pub async fn create_project(
     let (owner_user, owner_team, kind, owner) = match body.team_id {
         Some(t) => {
             let team = db.teams(None)?.into_iter().find(|x| x.id == t).ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "không có nhóm này"))?;
-            let allowed = u.info.is_admin || db.team_role(t, u.info.id)? == Some(Role::Manager);
+            let allowed = u.info.is_admin || db.team_role(t, u.info.id)?.is_some_and(|r| r >= Role::Editor);
             if !allowed {
-                return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ Quản lý của nhóm mới tạo được dự án nhóm"));
+                return Err(AppError::new(StatusCode::FORBIDDEN, "người Xem của nhóm không tạo được dự án nhóm"));
             }
             (None, Some(t), ProjectKind::Team, team.name)
         }
@@ -513,6 +513,58 @@ pub async fn admin_remove_member(
 ) -> Result<StatusCode, AppError> {
     require_admin(&u)?;
     db(&app)?.remove_member(team, user)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Thành viên nhóm tự thêm người vào nhóm. Quản lý nhóm (và admin): mọi thay đổi.
+/// Sửa: chỉ thêm người chưa có trong nhóm, với quyền Xem hoặc Sửa. Xem: không gì cả.
+pub async fn team_set_member(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((team, user)): UrlPath<(i64, i64)>,
+    Json(body): Json<SetMember>,
+) -> Result<StatusCode, AppError> {
+    let db = db(&app)?;
+    if !u.info.is_admin {
+        match db.team_role(team, u.info.id)? {
+            Some(Role::Manager) => {
+                if user == u.info.id && body.role < Role::Manager {
+                    return Err(AppError::new(StatusCode::BAD_REQUEST, "không tự hạ quyền của mình được"));
+                }
+            }
+            Some(Role::Editor) => {
+                if body.role > Role::Editor {
+                    return Err(AppError::new(StatusCode::FORBIDDEN, "người Sửa chỉ thêm được người với quyền Xem hoặc Sửa"));
+                }
+                if db.team_role(team, user)?.is_some() {
+                    return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ Quản lý của nhóm mới đổi quyền thành viên đã có"));
+                }
+            }
+            Some(Role::Viewer) => return Err(AppError::new(StatusCode::FORBIDDEN, "người Xem không thêm được thành viên nhóm")),
+            None => return Err(AppError::new(StatusCode::NOT_FOUND, "không có nhóm này")),
+        }
+    }
+    db.set_member(team, user, body.role)?;
+    tracing::info!(by = %u.info.username, team, user, role = body.role.as_str(), "thành viên nhóm");
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Bỏ người khỏi nhóm: Quản lý nhóm (không tự bỏ mình) hoặc admin.
+pub async fn team_remove_member(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((team, user)): UrlPath<(i64, i64)>,
+) -> Result<StatusCode, AppError> {
+    let db = db(&app)?;
+    if !u.info.is_admin {
+        match db.team_role(team, u.info.id)? {
+            Some(Role::Manager) if user != u.info.id => {}
+            Some(Role::Manager) => return Err(AppError::new(StatusCode::BAD_REQUEST, "không tự bỏ mình khỏi nhóm được")),
+            Some(_) => return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ Quản lý của nhóm mới bỏ được thành viên")),
+            None => return Err(AppError::new(StatusCode::NOT_FOUND, "không có nhóm này")),
+        }
+    }
+    db.remove_member(team, user)?;
     Ok(StatusCode::NO_CONTENT)
 }
 

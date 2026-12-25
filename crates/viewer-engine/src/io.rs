@@ -52,6 +52,8 @@ pub enum Action {
     ChangePassword,
     /// Thao tác quản trị: tải lại danh sách người dùng / nhóm.
     Admin(String),
+    /// Thành viên nhóm tự sửa nhóm: tải lại thông tin người đang đăng nhập.
+    Team(String),
 }
 
 #[derive(Clone)]
@@ -411,6 +413,22 @@ impl Io {
     pub fn admin_set_member(&self, s: &ServerSettings, team: i64, user: i64, role: api_types::Role) {
         let path = format!("{}/{team}/members/{user}", api_types::API_ADMIN_TEAMS);
         self.admin_done(s.json(ehttp::Method::PUT, &path, &api_types::SetMember { role }), "Đã cập nhật thành viên");
+    }
+
+    pub fn team_set_member(&self, s: &ServerSettings, team: i64, user: i64, role: api_types::Role) {
+        let path = format!("{}/{team}/members/{user}", api_types::API_TEAMS);
+        self.team_done(s.json(ehttp::Method::PUT, &path, &api_types::SetMember { role }), "Đã cập nhật nhóm");
+    }
+
+    pub fn team_remove_member(&self, s: &ServerSettings, team: i64, user: i64) {
+        let path = format!("{}/{team}/members/{user}", api_types::API_TEAMS);
+        self.team_done(s.request("DELETE", &path, Vec::new()), "Đã bỏ khỏi nhóm");
+    }
+
+    fn team_done(&self, req: ehttp::Request, what: &str) {
+        let io = self.clone();
+        let what = what.to_owned();
+        ehttp::fetch(req, move |r| io.send(IoEvent::Done { what: Action::Team(what), result: parse_empty(r) }));
     }
 
     pub fn admin_remove_member(&self, s: &ServerSettings, team: i64, user: i64) {

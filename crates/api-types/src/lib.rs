@@ -84,6 +84,9 @@ pub const API_PROJECTS: &str = "/api/projects";
 /// `PUT|DELETE /api/admin/teams/{id}/members/{user_id}`.
 pub const API_ADMIN_USERS: &str = "/api/admin/users";
 pub const API_ADMIN_TEAMS: &str = "/api/admin/teams";
+/// `PUT|DELETE /api/teams/{id}/members/{user}`: thành viên nhóm tự quản lý nhóm
+/// (Sửa: thêm người mới với quyền Xem / Sửa; Quản lý: mọi thay đổi).
+pub const API_TEAMS: &str = "/api/teams";
 /// Danh sách người / nhóm (tên) để thêm vào dự án.
 pub const API_PEOPLE: &str = "/api/people";
 /// Tên cookie phiên đăng nhập.

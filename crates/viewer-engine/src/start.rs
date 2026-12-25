@@ -50,6 +50,7 @@ pub fn show(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     });
     crate::admin::admin_window(app, &ctx);
     crate::ui::password_window(app, &ctx);
+    crate::members::teams_window(app, &ctx);
     crate::ui::confirm_delete_window(app, &ctx);
     if app.server.busy {
         ctx.request_repaint();
@@ -180,6 +181,9 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 if ui.button("🔑 Đổi mật khẩu").clicked() {
                     app.server.show_password = true;
                 }
+                if !me.teams.is_empty() && ui.button("👥 Nhóm của tôi").on_hover_text("Xem thành viên nhóm; người Sửa thêm được người mới").clicked() {
+                    app.open_teams();
+                }
                 if me.user.is_admin && ui.button("⚙ Quản trị hệ thống").on_hover_text("Tài khoản và nhóm (chỉ admin)").clicked() {
                     app.open_admin();
                 }
@@ -295,7 +299,7 @@ fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) 
     let teams: Vec<(i64, String)> = if me.user.is_admin {
         app.server.admin.teams.iter().map(|t| (t.id, t.name.clone())).collect()
     } else {
-        me.teams.iter().filter(|t| t.my_role == Some(Role::Manager)).map(|t| (t.id, t.name.clone())).collect()
+        me.teams.iter().filter(|t| t.my_role.is_some_and(|r| r >= Role::Editor)).map(|t| (t.id, t.name.clone())).collect()
     };
     let mut submit = false;
     egui::Grid::new("start-new-project").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
@@ -310,7 +314,7 @@ fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) 
         egui::ComboBox::from_id_salt("start-owner").width(300.0).selected_text(owner.unwrap_or("Cá nhân (chỉ mình tôi)".into())).show_ui(ui, |ui| {
             ui.selectable_value(&mut app.server.new_project_team, None, "Cá nhân (chỉ mình tôi)");
             for (id, name) in &teams {
-                ui.selectable_value(&mut app.server.new_project_team, Some(*id), format!("Nhóm {name} (cả nhóm thấy)"));
+                ui.selectable_value(&mut app.server.new_project_team, Some(*id), format!("Nhóm {name} (chỉ thành viên dự án thấy)"));
             }
         });
         ui.end_row();

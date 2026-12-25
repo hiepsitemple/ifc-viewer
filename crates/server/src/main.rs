@@ -150,6 +150,10 @@ pub fn build_router(cfg: Arc<App>) -> Router {
             &format!("{API_ADMIN_TEAMS}/{{id}}/members/{{user}}"),
             put(accounts::admin_set_member).delete(accounts::admin_remove_member),
         )
+        .route(
+            &format!("{API_TEAMS}/{{id}}/members/{{user}}"),
+            put(accounts::team_set_member).delete(accounts::team_remove_member),
+        )
         .route_layer(middleware::from_fn_with_state(cfg.clone(), accounts::require_auth))
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-cache")));
 
@@ -319,6 +323,27 @@ mod tests {
         let (_, projects) = call(&app, Method::GET, "/api/projects", Some(&binh_t), None).await;
         let names: Vec<_> = projects["projects"].as_array().unwrap().iter().map(|p| p["name"].as_str().unwrap().to_owned()).collect();
         assert_eq!(names, ["Cầu X"]);
+
+        // Admin không thấy dự án cá nhân của An
+        assert_eq!(call(&app, Method::GET, &format!("/api/projects/{po}/files"), Some(&admin), None).await.0, StatusCode::NOT_FOUND);
+        let (_, projects) = call(&app, Method::GET, "/api/projects", Some(&admin), None).await;
+        assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
+
+        // Nhóm tự quản lý: Bình (Xem) không thêm được ai; An (Quản lý) nâng Bình lên Sửa;
+        // Bình (Sửa) thêm Chi với quyền Xem, tạo được dự án nhóm, nhưng không cấp Quản lý,
+        // không đổi quyền người đã có và không bỏ được ai.
+        let (_, chi) = call(&app, Method::POST, "/api/admin/users", Some(&admin), Some(json!({"username":"chi","display_name":"Chi","password":"mat-khau-chi"}))).await;
+        let chi_id = chi["id"].as_i64().unwrap();
+        let tm = |user: i64| format!("/api/teams/{tid}/members/{user}");
+        assert_eq!(call(&app, Method::PUT, &tm(chi_id), Some(&binh_t), Some(json!({"role":"viewer"}))).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::PUT, &tm(binh_id), Some(&an_t), Some(json!({"role":"editor"}))).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, Method::PUT, &tm(chi_id), Some(&binh_t), Some(json!({"role":"manager"}))).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::PUT, &tm(chi_id), Some(&binh_t), Some(json!({"role":"viewer"}))).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, Method::PUT, &tm(chi_id), Some(&binh_t), Some(json!({"role":"editor"}))).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::DELETE, &tm(chi_id), Some(&binh_t), None).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::POST, "/api/projects", Some(&binh_t), Some(json!({"name":"Nhà xưởng","team_id":tid}))).await.0, StatusCode::CREATED);
+        assert_eq!(call(&app, Method::DELETE, &tm(an_id), Some(&an_t), None).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(call(&app, Method::DELETE, &tm(chi_id), Some(&an_t), None).await.0, StatusCode::NO_CONTENT);
 
         // Đã bật tài khoản: thư mục gốc (trước đây là dự án "Chung") không truy cập được nữa
         assert_eq!(call(&app, Method::GET, "/api/projects/0/files", Some(&binh_t), None).await.0, StatusCode::NOT_FOUND);

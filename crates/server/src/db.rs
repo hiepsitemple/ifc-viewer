@@ -456,11 +456,12 @@ impl Db {
 
     /// Quyền của `user` trong dự án `p`, hoặc None nếu không được xem.
     ///
-    /// Admin và chủ dự án cá nhân: Quản lý. Còn lại theo bảng thành viên dự án: quyền ghi
+    /// Chủ dự án cá nhân: Quản lý. Admin: Quản lý mọi dự án nhóm, nhưng không thấy dự án
+    /// cá nhân của người khác (trừ khi được thêm vào). Còn lại theo bảng thành viên dự án: quyền ghi
     /// cho chính người đó hoặc cho một nhóm người đó thuộc về (lấy quyền cao nhất). Thuộc
     /// nhóm chủ dự án thôi thì chưa đủ để thấy dự án.
     pub fn role_in(&self, user: &UserInfo, p: &ProjectRow) -> DbResult<Option<Role>> {
-        if user.is_admin || p.owner_user == Some(user.id) {
+        if p.owner_user == Some(user.id) || (user.is_admin && p.owner_user.is_none()) {
             return Ok(Some(Role::Manager));
         }
         let conn = self.conn();
@@ -624,7 +625,8 @@ mod tests {
 
         assert_eq!(db.role_in(&an, &personal).unwrap(), Some(Role::Manager));
         assert_eq!(db.role_in(&binh, &personal).unwrap(), None);
-        assert_eq!(db.role_in(&admin, &personal).unwrap(), Some(Role::Manager));
+        // Admin không thấy dự án cá nhân của người khác.
+        assert_eq!(db.role_in(&admin, &personal).unwrap(), None);
         // Thuộc nhóm thôi thì chưa thấy dự án nhóm: phải là thành viên dự án.
         assert_eq!(db.role_in(&binh, &shared).unwrap(), None);
         db.set_project_member(shared.id, Some(binh.id), None, Role::Manager).unwrap();
@@ -642,7 +644,9 @@ mod tests {
         let names = |u: &UserInfo| db.projects_for(u).unwrap().into_iter().map(|p| p.name).collect::<Vec<_>>();
         assert_eq!(names(&an), ["Nhà An"]);
         assert_eq!(names(&chi), ["Cầu X"]);
-        assert_eq!(names(&admin), ["Cầu X", "Nhà An"]);
+        assert_eq!(names(&admin), ["Cầu X"]);
+        db.set_project_member(personal.id, Some(admin.id), None, Role::Viewer).unwrap();
+        assert_eq!(db.role_in(&admin, &personal).unwrap(), Some(Role::Viewer));
 
         db.remove_project_member(shared.id, None, Some(team.id)).unwrap();
         assert_eq!(db.role_in(&chi, &shared).unwrap(), None);

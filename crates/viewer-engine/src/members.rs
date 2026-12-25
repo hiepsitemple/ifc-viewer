@@ -4,6 +4,7 @@
 //! đang mở.
 
 use api_types::{People, ProjectMember, Role, SetProjectMember};
+use std::collections::HashMap;
 
 use crate::app::ViewerApp;
 
@@ -147,5 +148,113 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
     }
     if let Some((u, t)) = remove {
         app.io.remove_project_member(&app.server.settings, project, u, t);
+    }
+}
+
+/// Cửa sổ "Nhóm của tôi": mọi thành viên nhóm xem được danh sách; người Sửa thêm người mới
+/// (quyền Xem / Sửa); Quản lý đổi quyền và bỏ người. Admin sửa mọi nhóm ở Quản trị hệ thống.
+#[derive(Default)]
+pub struct TeamsState {
+    pub open: bool,
+    /// Ô "Thêm" của từng nhóm: người được chọn và quyền.
+    pub add: HashMap<i64, (Option<i64>, Role)>,
+    pub filter: String,
+}
+
+impl ViewerApp {
+    pub(crate) fn open_teams(&mut self) {
+        self.server.teams.open = true;
+        self.io.fetch_me(&self.server.settings);
+        self.io.people(&self.server.settings);
+    }
+}
+
+pub fn teams_window(app: &mut ViewerApp, ctx: &egui::Context) {
+    if !app.server.teams.open {
+        return;
+    }
+    let Some(me) = app.server.me.clone() else { return };
+    let people = app.server.members.people.clone();
+    let mut open = true;
+    let mut set: Option<(i64, i64, Role)> = None;
+    let mut remove: Option<(i64, i64)> = None;
+    egui::Window::new("👥 Nhóm của tôi").open(&mut open).default_width(440.0).collapsible(false).show(ctx, |ui| {
+        let st = &mut app.server.teams;
+        ui.weak("Xem: chỉ xem danh sách · Sửa: thêm người mới, tạo dự án nhóm · Quản lý: đổi quyền, bỏ người.");
+        ui.horizontal(|ui| {
+            ui.label("🔍");
+            ui.add(egui::TextEdit::singleline(&mut st.filter).hint_text("tìm người để thêm").desired_width(160.0));
+        });
+        let f = st.filter.to_lowercase();
+        egui::ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
+            for t in &me.teams {
+                let my = if me.user.is_admin { Some(Role::Manager) } else { t.my_role };
+                let manager = my == Some(Role::Manager);
+                let can_add = my.is_some_and(|r| r >= Role::Editor);
+                egui::CollapsingHeader::new(format!("👥 {}  ·  quyền của bạn: {}", t.name, my.map(Role::label).unwrap_or("-")))
+                    .id_salt(("my-team", t.id))
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        egui::Grid::new(("team-members", t.id)).num_columns(3).striped(true).show(ui, |ui| {
+                            for m in &t.members {
+                                ui.label(format!("👤 {} ({})", m.display_name, m.username));
+                                let is_me = m.user_id == me.user.id;
+                                if manager && !is_me {
+                                    let mut role = m.role;
+                                    egui::ComboBox::from_id_salt(("tm-role", t.id, m.user_id)).selected_text(role.label()).show_ui(ui, |ui| {
+                                        for r in Role::ALL {
+                                            ui.selectable_value(&mut role, r, r.label());
+                                        }
+                                    });
+                                    if role != m.role {
+                                        set = Some((t.id, m.user_id, role));
+                                    }
+                                    if ui.small_button("✖").on_hover_text("Bỏ khỏi nhóm").clicked() {
+                                        remove = Some((t.id, m.user_id));
+                                    }
+                                } else {
+                                    ui.weak(m.role.label());
+                                    ui.label("");
+                                }
+                                ui.end_row();
+                            }
+                        });
+                        if !can_add {
+                            return;
+                        }
+                        let (pick, role) = st.add.entry(t.id).or_insert((None, Role::Viewer));
+                        ui.horizontal(|ui| {
+                            let name = |id: i64| people.users.iter().find(|u| u.id == id).map(|u| format!("{} ({})", u.display_name, u.username));
+                            let shown = pick.and_then(name).unwrap_or_else(|| "(chọn người)".into());
+                            egui::ComboBox::from_id_salt(("tm-add", t.id)).width(200.0).selected_text(shown).show_ui(ui, |ui| {
+                                for u in people.users.iter().filter(|u| {
+                                    !t.members.iter().any(|m| m.user_id == u.id)
+                                        && (f.is_empty() || u.display_name.to_lowercase().contains(&f) || u.username.to_lowercase().contains(&f))
+                                }) {
+                                    ui.selectable_value(pick, Some(u.id), format!("{} ({})", u.display_name, u.username));
+                                }
+                            });
+                            let roles: &[Role] = if manager { &Role::ALL } else { &[Role::Viewer, Role::Editor] };
+                            egui::ComboBox::from_id_salt(("tm-add-role", t.id)).selected_text(role.label()).show_ui(ui, |ui| {
+                                for r in roles {
+                                    ui.selectable_value(role, *r, r.label());
+                                }
+                            });
+                            if ui.add_enabled(pick.is_some(), egui::Button::new("➕ Thêm vào nhóm")).clicked() {
+                                if let Some(u) = pick.take() {
+                                    set = Some((t.id, u, *role));
+                                }
+                            }
+                        });
+                    });
+            }
+        });
+    });
+    app.server.teams.open = open;
+    if let Some((t, u, r)) = set {
+        app.io.team_set_member(&app.server.settings, t, u, r);
+    }
+    if let Some((t, u)) = remove {
+        app.io.team_remove_member(&app.server.settings, t, u);
     }
 }

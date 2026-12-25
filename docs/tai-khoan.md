@@ -26,23 +26,31 @@ Rồi chạy lại container (`docker compose up -d`, hoặc **Build** lại pro
 2. **Quản trị hệ thống** (chỉ admin): nút **⚙ Quản trị hệ thống** trên trang danh sách dự án hoặc trong tab Dự án.
    - **Tài khoản**: tạo tài khoản (không có tự đăng ký), khoá / mở khoá, đặt lại mật khẩu, cấp quyền admin.
    - **Nhóm (équipe)**: tạo nhóm, thêm thành viên. Nhóm chỉ là danh sách người; thuộc nhóm **chưa** cho thấy dự án nào cả.
+   - Admin thấy và quản lý mọi **dự án nhóm**, nhưng **không thấy dự án cá nhân** của người khác (trừ khi chủ dự án thêm admin vào).
 3. Danh sách dự án gồm:
    - **Của tôi**: dự án cá nhân của bạn.
    - **Nhóm X**: dự án của nhóm X mà **bạn là thành viên dự án** (người khác trong nhóm X không là thành viên thì không thấy).
    - **Của <người khác>**: dự án cá nhân của người khác mà họ đã thêm bạn vào.
-4. **➕ Dự án mới** (trên trang danh sách): dự án cá nhân, hoặc dự án nhóm (cần quyền Quản lý trong nhóm; admin tạo được cho mọi nhóm). Người tạo là Quản lý của dự án. Tạo xong viewer mở thẳng dự án đó.
+4. **➕ Dự án mới** (trên trang danh sách): dự án cá nhân, hoặc dự án nhóm (cần quyền **Sửa** hoặc Quản lý trong nhóm; admin tạo được cho mọi nhóm). Người tạo là Quản lý của dự án. Tạo xong viewer mở thẳng dự án đó.
+   **👥 Nhóm của tôi** (trên trang danh sách và trong tab Dự án): xem thành viên các nhóm mình thuộc về. Người **Sửa** thêm được người mới vào nhóm (quyền Xem hoặc Sửa); **Quản lý** nhóm đổi quyền và bỏ người; người **Xem** chỉ xem danh sách.
 5. **Thành viên dự án** (Quản lý của dự án): trong tab **🗄 Dự án** bấm **👥 Thành viên dự án…**. Thêm từng người hoặc cả một nhóm, với quyền Xem / Sửa / Quản lý; đổi quyền hoặc bấm ✖ để bỏ. Ví dụ nhóm Steeleom có nguoidung1, 2, 3: dự án "Leroy Merlin" của nhóm chỉ thêm nguoidung1 và nguoidung3 → chỉ hai người này thấy dự án trong mục "Nhóm Steeleom".
 6. Trong dự án: **📥 Import file IFC vào dự án** (chọn một hoặc nhiều file: tải lên NAS và mở luôn). Mọi file của dự án hiện trong tab **📁 Directory**: bấm 👁 để nạp vào mô hình, xếp vào thư mục bằng kéo thả; chuột phải lên file → **🗑 Xoá file khỏi dự án (trên NAS)** (quyền Sửa).
 7. **🔑 Đổi mật khẩu**: mọi tài khoản, nút trên trang danh sách dự án hoặc trong tab Dự án.
 6. Link mở thẳng một file của dự án: `http://<nas>:8080/?project=<id>&file=<đường dẫn>` (vẫn phải đăng nhập).
 
-| Quyền | Được làm |
+| Quyền trong dự án | Được làm |
 |---|---|
 | Xem | Liệt kê, mở, tải file |
 | Sửa | + import, xoá file |
 | Quản lý | + thêm / sửa / bỏ thành viên dự án, xoá dự án |
 
-Chủ dự án cá nhân và admin luôn có quyền Quản lý. Một người vừa được thêm riêng vừa thuộc một nhóm được thêm thì lấy quyền cao hơn.
+| Quyền trong nhóm | Được làm |
+|---|---|
+| Xem | Xem danh sách thành viên nhóm |
+| Sửa | + tạo dự án nhóm, thêm người mới vào nhóm (Xem / Sửa) |
+| Quản lý | + đổi quyền, bỏ người khỏi nhóm |
+
+Chủ dự án cá nhân luôn có quyền Quản lý; admin là Quản lý mọi dự án nhóm. Một người vừa được thêm riêng vừa thuộc một nhóm được thêm thì lấy quyền cao hơn.
 
 **Nâng cấp từ bản trước:** trước đây mọi thành viên nhóm đều thấy dự án của nhóm. Lần chạy đầu bản mới, server ghi họ thành thành viên dự án với đúng quyền cũ, nên không ai mất quyền; Quản lý dự án bỏ bớt người không cần trong **👥 Thành viên dự án**.
 

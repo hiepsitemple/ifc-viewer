@@ -90,6 +90,7 @@ pub struct ServerState {
     pub admin: crate::admin::AdminState,
     /// Cửa sổ thành viên dự án (Quản lý dự án).
     pub members: crate::members::MembersState,
+    pub teams: crate::members::TeamsState,
     /// Cửa sổ đổi mật khẩu đang mở.
     pub show_password: bool,
     /// Đã có trả lời của `GET /api/info` (thành công hay lỗi).
@@ -585,6 +586,11 @@ impl ViewerApp {
                             self.server.show_password = false;
                             self.notify("Đã đổi mật khẩu", false);
                         }
+                        (Action::Team(msg), Ok(())) => {
+                            self.notify(msg, false);
+                            self.io.fetch_me(&self.server.settings);
+                            self.io.people(&self.server.settings);
+                        }
                         (Action::Admin(msg), Ok(())) => {
                             self.notify(msg, false);
                             self.io.admin_teams(&self.server.settings);
@@ -632,10 +638,19 @@ impl ViewerApp {
                                 if accounts { p == Some(project) } else { p.is_none() }
                             });
                             self.server.files = list.files;
+                            if self.server.status.starts_with("Lỗi liệt kê file") {
+                                self.server.status.clear();
+                            }
                         }
                         Err(e) => {
                             if e.starts_with("HTTP 401") && self.server.settings.accounts {
                                 self.logged_out();
+                            }
+                            if e.starts_with("HTTP 404") && self.server.settings.accounts {
+                                // Dự án nhớ từ lần trước đã bị xoá hoặc không còn quyền vào: bỏ qua.
+                                self.server.settings.project = 0;
+                                self.server.files.clear();
+                                continue;
                             }
                             self.server.status = format!("Lỗi liệt kê file: {e}");
                         }
@@ -1877,6 +1892,7 @@ impl eframe::App for ViewerApp {
         self.export.show_dialog(ctx, self.scene.as_ref(), &self.io);
         crate::admin::admin_window(self, ctx);
         crate::members::members_window(self, ctx);
+        crate::members::teams_window(self, ctx);
         crate::ui::password_window(self, ctx);
         match self.note_editor.ui(ctx, self.scene.as_ref().map(|s| &s.model)) {
             Some(crate::notes::NoteResult::Add(n)) => {

@@ -619,6 +619,9 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         if ui.small_button("🔑 Đổi mật khẩu").clicked() {
             app.server.show_password = true;
         }
+        if !me.teams.is_empty() && ui.small_button("👥 Nhóm của tôi").clicked() {
+            app.open_teams();
+        }
         if me.user.is_admin && ui.small_button("⚙ Quản trị hệ thống").on_hover_text("Tài khoản và nhóm (chỉ admin)").clicked() {
             app.open_admin();
         }
