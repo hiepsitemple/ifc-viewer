@@ -8,6 +8,7 @@ mod accounts;
 mod api;
 mod config;
 mod db;
+mod gz;
 mod paths;
 
 use std::sync::Arc;
@@ -30,6 +31,8 @@ pub struct App {
     /// Cơ sở dữ liệu tài khoản; None = chạy không tài khoản (như các bản trước).
     pub db: Option<db::Db>,
     pub limiter: accounts::Limiter,
+    /// Bản nén gzip làm sẵn của file IFC.
+    pub gz: Arc<gz::GzCache>,
 }
 
 impl std::ops::Deref for App {
@@ -100,7 +103,9 @@ async fn run(cfg: Config) -> anyhow::Result<()> {
         tracing::info!("chế độ tài khoản: BẬT (đăng nhập bắt buộc, file theo dự án)");
     }
     let addr = cfg.addr;
-    let app = build_router(Arc::new(App { cfg, db, limiter: Default::default() }));
+    let gz = gz::GzCache::new(&cfg.data_dir);
+    gz.warm(cfg.data_dir.clone());
+    let app = build_router(Arc::new(App { cfg, db, limiter: Default::default(), gz }));
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
         .with_graceful_shutdown(shutdown_signal())
@@ -241,7 +246,8 @@ mod tests {
             admin_password: Some("mat-khau-admin".into()),
         };
         let db = accounts::open_accounts(&cfg).unwrap();
-        build_router(Arc::new(App { cfg, db, limiter: Default::default() }))
+        let gz = gz::GzCache::new(&cfg.data_dir);
+        build_router(Arc::new(App { cfg, db, limiter: Default::default(), gz }))
     }
 
     async fn call(app: &Router, method: Method, uri: &str, token: Option<&str>, body: Option<serde_json::Value>) -> (StatusCode, serde_json::Value) {

@@ -28,3 +28,5 @@ anyhow     = { workspace = true }
 rusqlite   = { workspace = true }
 argon2     = { workspace = true }
 getrandom  = { workspace = true }
+flate2     = { workspace = true }
+rustc-hash = { workspace = true }

@@ -350,7 +350,7 @@ pub async fn get_project_file(
     req: Request,
 ) -> Result<Response, AppError> {
     let dir = project_dir(&app, &u.info, id, Role::Viewer)?;
-    api::serve_in(&dir, &rel, req).await
+    api::serve_in(&app, &dir, &rel, req).await
 }
 
 pub async fn put_project_file(
@@ -373,7 +373,7 @@ pub async fn delete_project_file(
 ) -> Result<StatusCode, AppError> {
     let dir = project_dir(&app, &u.info, id, Role::Editor)?;
     tracing::info!(user = %u.info.username, project = id, file = %rel, "xoá file");
-    api::delete_in(&dir, &rel).await
+    api::delete_in(&app, &dir, &rel).await
 }
 
 // ---------------------------------------------------------------------------

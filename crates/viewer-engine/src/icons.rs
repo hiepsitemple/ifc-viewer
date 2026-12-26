@@ -47,6 +47,7 @@ const MAP: &[(&str, &str, Color32)] = &[
     ("📊", ph::MICROSOFT_EXCEL_LOGO, EXCEL),
     ("📷", ph::CAMERA, BLUE),
     ("📥", ph::DOWNLOAD_SIMPLE, GREEN),
+    ("📤", ph::UPLOAD_SIMPLE, BLUE),
     ("✖", ph::X_CIRCLE, RED),
     ("✕", ph::X, NONE),
     ("👤", ph::USER, INDIGO),

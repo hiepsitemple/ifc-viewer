@@ -26,6 +26,9 @@ rustc-hash = { workspace = true }
 # Đọc danh sách cấu kiện từ file Excel
 calamine  = { workspace = true }
 encoding_rs = { workspace = true }
+# Trao đổi ghi chú dạng BCF (zip)
+zip       = { workspace = true }
+flate2    = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ifc-core = { workspace = true, features = ["parallel", "json", "xlsx"] }

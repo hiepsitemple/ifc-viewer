@@ -20,6 +20,10 @@ license = "MIT OR Apache-2.0"
 # Một nơi duy nhất khai báo phiên bản; các crate con dùng `{ workspace = true }`.
 # ---------------------------------------------------------------------------
 [workspace.dependencies]
+# Nén sẵn file IFC trên server (gzip, thuần Rust)
+flate2        = { version = "1.1", default-features = false, features = ["rust_backend"] }
+# Đọc / ghi file BCF (zip) trên client
+zip           = { version = "9", default-features = false, features = ["deflate-flate2"] }
 # Tài khoản trên server: SQLite đóng gói sẵn (không cần cài thư viện hệ thống), băm mật khẩu Argon2id
 rusqlite      = { version = "0.44", features = ["bundled"] }
 argon2        = { version = "0.6" }

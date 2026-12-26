@@ -1178,6 +1178,15 @@ fn notes_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     }
     let key = app.dir.key();
     let list = app.notes.list(&key).to_vec();
+    // Trao đổi với Tekla, Revit, Navisworks, BIMcollab… theo chuẩn BCF 2.1.
+    ui.horizontal(|ui| {
+        if ui.button(crate::icons::rich(tr("📥 Nhập BCF…"))).on_hover_text(tr("Nhập ghi chú (topic) từ file .bcf / .bcfzip")).clicked() {
+            app.pick_bcf();
+        }
+        if ui.add_enabled(!list.is_empty(), egui::Button::new(crate::icons::rich(tr("📤 Xuất BCF")))).on_hover_text(tr("Xuất các ghi chú ra file .bcf (BCF 2.1) để mở trong phần mềm khác")).clicked() {
+            app.export_bcf();
+        }
+    });
     if list.is_empty() {
         ui.weak(tr("Chưa có ghi chú nào cho tập file này."));
         return;

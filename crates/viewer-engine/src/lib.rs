@@ -16,6 +16,7 @@
 #[macro_use]
 pub mod i18n;
 pub mod icons;
+pub mod bcf;
 pub mod camera;
 pub mod directory;
 pub mod elemlist;

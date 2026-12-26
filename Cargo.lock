@@ -3503,9 +3503,11 @@ dependencies = [
  "api-types",
  "argon2",
  "axum",
+ "flate2",
  "futures-util",
  "getrandom 0.4.4",
  "rusqlite",
+ "rustc-hash 2.1.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -4239,6 +4241,7 @@ dependencies = [
  "egui-phosphor",
  "ehttp",
  "encoding_rs",
+ "flate2",
  "glam 0.34.4",
  "ifc-core",
  "js-sys",
@@ -4253,6 +4256,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
+ "zip",
 ]
 
 [[package]]

@@ -198,15 +198,41 @@ pub async fn get_file(
 ) -> Result<Response, AppError> {
     no_accounts(&cfg)?;
     check_common_path(&rel)?;
-    serve_in(&cfg.data_dir, &rel, req).await
+    serve_in(&cfg, &cfg.data_dir, &rel, req).await
 }
 
-pub async fn serve_in(root: &Path, rel: &str, req: Request) -> Result<Response, AppError> {
+pub async fn serve_in(app: &App, root: &Path, rel: &str, req: Request) -> Result<Response, AppError> {
     let path = paths::resolve_existing(root, rel)?;
-    let res = ServeFile::new_with_mime(path, &"application/x-step".parse().unwrap())
+    let mime: axum::http::HeaderValue = "application/x-step".parse().unwrap();
+    // Trình duyệt nhận gzip và tải cả file (không xin một đoạn): gửi bản nén làm sẵn.
+    let gzip_ok = req.headers().get(axum::http::header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains("gzip"))
+        && !req.headers().contains_key(axum::http::header::RANGE);
+    let (fresh, wants) = {
+        let (gz, p) = (app.gz.clone(), path.clone());
+        tokio::task::spawn_blocking(move || (gz.fresh(&p), gz.wants(&p))).await.unwrap_or((None, false))
+    };
+    if let (true, Some(gz_path)) = (gzip_ok, fresh) {
+        let mut res = ServeFile::new_with_mime(gz_path, &"application/x-step".parse().unwrap())
+            .oneshot(req)
+            .await
+            .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "lỗi đọc file"))?;
+        if res.status().is_success() || res.status() == StatusCode::NOT_MODIFIED {
+            let h = res.headers_mut();
+            h.insert(axum::http::header::CONTENT_ENCODING, "gzip".parse().unwrap());
+            h.insert(axum::http::header::VARY, "Accept-Encoding".parse().unwrap());
+            h.insert(axum::http::header::CONTENT_TYPE, mime);
+            h.remove(axum::http::header::ACCEPT_RANGES);
+        }
+        return Ok(res.map(Body::new));
+    }
+    if wants {
+        app.gz.schedule(path.clone());
+    }
+    let mut res = ServeFile::new_with_mime(path, &"application/x-step".parse().unwrap())
         .oneshot(req)
         .await
         .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "lỗi đọc file"))?;
+    res.headers_mut().insert(axum::http::header::VARY, "Accept-Encoding".parse().unwrap());
     Ok(res.map(Body::new))
 }
 
@@ -263,6 +289,10 @@ pub async fn put_in(cfg: &App, root: &Path, rel: String, overwrite: bool, body: 
     })?;
 
     let meta = tokio::fs::metadata(&target).await?;
+    // Nén sẵn ngay sau khi import (chạy nền), để lần mở đầu tiên đã gửi được bản nén.
+    if let Ok(canon) = tokio::fs::canonicalize(&target).await {
+        cfg.gz.schedule(canon);
+    }
     let root = tokio::fs::canonicalize(root).await?;
     let rel = paths::to_relative(&root, &target).unwrap_or(rel);
     tracing::info!(path = %rel, size = meta.len(), "upload xong");
@@ -292,9 +322,12 @@ async fn write_stream(tmp: &Path, body: Body, limit: u64) -> Result<(), AppError
 }
 
 /// Xoá file `rel` trong `root`.
-pub async fn delete_in(root: &Path, rel: &str) -> Result<StatusCode, AppError> {
+pub async fn delete_in(app: &App, root: &Path, rel: &str) -> Result<StatusCode, AppError> {
     let path = paths::resolve_existing(root, rel)?;
     tokio::fs::remove_file(&path).await?;
+    let gz = app.gz.clone();
+    let p = path.clone();
+    let _ = tokio::task::spawn_blocking(move || gz.remove(&p)).await;
     tracing::info!(path = %path.display(), "đã xoá file");
     Ok(StatusCode::NO_CONTENT)
 }
