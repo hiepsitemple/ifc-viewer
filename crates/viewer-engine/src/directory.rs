@@ -395,8 +395,7 @@ impl Directory {
 
     /// Thư mục dưới điểm `p` (toạ độ màn hình), sâu nhất nếu lồng nhau.
     pub fn folder_at(&self, p: Pos2) -> Option<u64> {
-        // Thư mục con được vẽ sau thư mục cha → lấy cái cuối cùng chứa điểm.
-        self.folder_rects.iter().rev().find(|(_, r)| r.contains(p)).map(|(id, _)| *id)
+        deepest_at(&self.folder_rects, p).map(|(id, _)| id)
     }
 
     pub fn folder_name(&self, id: Option<u64>) -> String {
@@ -479,7 +478,7 @@ pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<Stri
     let area_rect = area.inner_rect;
     if let (Some(item), Some(p)) = (egui::DragAndDrop::payload::<Item>(&ctx), ctx.pointer_latest_pos()) {
         if area_rect.contains(p) {
-            let target = rects.iter().rev().find(|(_, r)| r.contains(p)).map(|(id, r)| (*id, *r));
+            let target = deepest_at(&rects, p);
             let stroke = egui::Stroke::new(2.0, Color32::from_rgb(40, 120, 220));
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("dir-drop")));
             match target {
@@ -496,6 +495,12 @@ pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<Stri
     dir.folder_rects = rects;
     dir.renaming = renaming;
     apply(dir, cmds)
+}
+
+/// Thư mục sâu nhất chứa điểm `p`. Vùng của thư mục con nằm trong vùng thư mục cha
+/// (và được ghi trước nó), nên chọn vùng nhỏ nhất chứa điểm.
+fn deepest_at(rects: &[(u64, Rect)], p: Pos2) -> Option<(u64, Rect)> {
+    rects.iter().filter(|(_, r)| r.contains(p)).min_by(|a, b| a.1.area().total_cmp(&b.1.area())).map(|(id, r)| (*id, *r))
 }
 
 /// Vẽ các thư mục con và file của thư mục `parent`.
@@ -984,6 +989,16 @@ fn apply(dir: &mut Directory, cmds: Vec<Cmd>) -> Vec<DirAction> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn drop_target_is_the_deepest_folder() {
+        use egui::{pos2, Rect};
+        // Thư mục con (2) ghi trước thư mục cha (1), như khi vẽ.
+        let rects = vec![(2, Rect::from_min_max(pos2(20.0, 40.0), pos2(300.0, 80.0))), (1, Rect::from_min_max(pos2(0.0, 0.0), pos2(300.0, 200.0)))];
+        assert_eq!(super::deepest_at(&rects, pos2(100.0, 60.0)).map(|r| r.0), Some(2));
+        assert_eq!(super::deepest_at(&rects, pos2(100.0, 150.0)).map(|r| r.0), Some(1));
+        assert_eq!(super::deepest_at(&rects, pos2(400.0, 60.0)), None);
+    }
     use super::*;
 
     #[test]
