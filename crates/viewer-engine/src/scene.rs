@@ -338,6 +338,19 @@ impl Scene {
         self.selected == Some(e) || self.multi.contains(&e) || self.selected_ranges.iter().any(|r| r.contains(&e))
     }
 
+    /// Phần tử đang chọn chứa `e`: chính `e` hoặc cha gần nhất của nó (chọn cả cụm / tầng
+    /// thì bấm vào một cấu kiện con vẫn thuộc lựa chọn).
+    pub fn selected_owner(&self, e: ElementIndex) -> Option<ElementIndex> {
+        let mut cur = Some(e);
+        while let Some(c) = cur {
+            if self.is_selected(c) {
+                return Some(c);
+            }
+            cur = self.model.element(c).parent;
+        }
+        None
+    }
+
     /// Đang chọn nhiều hơn một phần tử.
     pub fn multi_selection(&self) -> bool {
         !self.multi.is_empty() || !self.selected_ranges.is_empty()
@@ -430,5 +443,38 @@ impl Scene {
             cur = self.model.element(p).parent;
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Scene {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/nha-mau-2-tang.ifc");
+        let l = ifc_core::load(&std::fs::read(path).unwrap(), &|_| {}).unwrap();
+        Scene::new("mau".into(), l.model, l.geometry)
+    }
+
+    fn find(s: &Scene, name: &str) -> ElementIndex {
+        (0..s.model.elements.len() as u32).find(|&i| s.model.element(i).name.as_deref() == Some(name)).unwrap()
+    }
+
+    /// Chọn cả tầng (như chọn một cụm assembly): cấu kiện con vẫn thuộc lựa chọn và được tô sáng,
+    /// nên bấm chuột phải lên nó không làm mất lựa chọn.
+    #[test]
+    fn children_of_a_selected_parent_belong_to_the_selection() {
+        let mut s = sample();
+        let wall = find(&s, "Tường trục 1");
+        let storey = s.model.element(wall).storey.unwrap();
+        let other = find(&s, "Cột C1.2");
+        s.select_many(vec![storey, other], false);
+        assert_eq!(s.selected_owner(wall), Some(storey));
+        assert_eq!(s.selected_owner(other), Some(other));
+        assert!(!s.is_selected(wall));
+        let state = s.take_state_update().unwrap();
+        assert_eq!(state[wall as usize * 8 + 1], 255, "cấu kiện con phải được tô sáng");
+        s.select(Some(other));
+        assert_eq!(s.selected_owner(wall), None);
     }
 }

@@ -1399,13 +1399,22 @@ impl ViewerApp {
             });
             match hit {
                 Some(h) => {
-                    self.context = Some(ContextTarget { element: Some(h.element), point: h.point, normal: h.normal, picked: true });
-                    // Bấm phải vào phần tử đang chọn: giữ nguyên lựa chọn.
-                    let keep = self.scene.as_ref().is_some_and(|s| s.is_selected(h.element));
-                    if !keep {
-                        self.set_selection(Some(h.element));
-                    }
-                    self.reveal = Some(h.element);
+                    // Bấm phải vào phần đang chọn (kể cả cấu kiện con của một cụm đang chọn):
+                    // giữ nguyên lựa chọn, menu dành cho phần tử đang chọn chứa nó.
+                    let owner = self.scene.as_ref().and_then(|s| s.selected_owner(h.element));
+                    let element = match owner {
+                        Some(o) => o,
+                        None => {
+                            let e = match (&self.scene, self.prefs.select_assemblies) {
+                                (Some(s), true) => s.assembly_of(h.element),
+                                _ => h.element,
+                            };
+                            self.set_selection(Some(e));
+                            e
+                        }
+                    };
+                    self.context = Some(ContextTarget { element: Some(element), point: h.point, normal: h.normal, picked: true });
+                    self.reveal = Some(element);
                 }
                 // Bấm phải ra chỗ trống nhưng đang có lựa chọn: menu dành cho lựa chọn đó.
                 None => {
@@ -1724,8 +1733,9 @@ impl ViewerApp {
         let multi = target.element.filter(|e| scene.multi_selection() && scene.is_selected(*e));
         if let Some(e) = multi {
             let sel = scene.selection_elements();
-            let n = sel.len();
-            ui.label(egui::RichText::new(trf!("{n} phần tử đang chọn"; n = n)).strong());
+            // Đếm như bảng thuộc tính: chỉ cấu kiện có hình (không tính cụm / tầng).
+            let n = sel.iter().filter(|&&e| scene.model.element(e).has_geometry).count();
+            ui.label(egui::RichText::new(trf!("{n} cấu kiện đang chọn"; n = n)).strong());
             item(ui, tr("🎯 Chỉ hiện các phần tử đang chọn"), Cmd::IsolateSelection);
             item(ui, tr("🙈 Ẩn các phần tử đang chọn"), Cmd::HideSelection);
             item(ui, tr("🔍 Phóng tới lựa chọn"), Cmd::FitSelection);
@@ -2021,7 +2031,7 @@ fn box_pick(scene: &Scene, vp: &glam::Mat4, viewport: Rect, sel: Rect, crossing:
 fn pick_scene(scene: &Scene, camera: &OrbitCamera, section: &SectionMode, ndc: GVec2, aspect: f32) -> Option<crate::picking::Hit> {
     let ray = camera.ray(ndc, aspect);
     let planes = section.planes();
-    let solid = |e| scene.is_visible(e) && (scene.is_selected(e) || scene.transparency_of(e) < 50);
+    let solid = |e| scene.is_visible(e) && (scene.selected_owner(e).is_some() || scene.transparency_of(e) < 50);
     scene
         .pick
         .pick(&scene.geometry, ray, solid, &planes)
