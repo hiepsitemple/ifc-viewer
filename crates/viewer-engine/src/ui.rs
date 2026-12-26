@@ -105,11 +105,6 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
                     }
                 });
             });
-            ui.separator();
-            if let Some(scene) = &app.scene {
-                ui.label(RichText::new(&scene.name).strong());
-                ui.weak(&scene.model.schema);
-            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.toggle_value(&mut app.show_right, tr("Thuộc tính"));
             });

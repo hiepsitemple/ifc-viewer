@@ -220,6 +220,25 @@ fn materials_become_property_set() {
     assert_eq!(value(b, "Bộ vật liệu").as_deref(), Some("Thep hinh"));
 }
 
+/// Tekla không ghi profile vào vật liệu: tên tiết diện lấy từ IfcProfileDef của khối quét,
+/// gộp vào nhóm "Material (IFC)" đã có (vật liệu vẫn giữ nguyên).
+#[test]
+fn profile_name_comes_from_the_swept_solid() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/nha-mau-2-tang.ifc");
+    let text = std::fs::read_to_string(path).unwrap();
+    let text = text.replace("#75=IFCRECTANGLEPROFILEDEF(.AREA.,$,#74,8.0,0.2);", "#75=IFCRECTANGLEPROFILEDEF(.AREA.,'PL200*8000',#74,8.0,0.2);");
+    let extra = "#99001=IFCMATERIAL('S355',$,$);\n#99002=IFCRELASSOCIATESMATERIAL('0aaaaaaaaaaaaaaaaaaaaa',$,$,$,(#82),#99001);\n";
+    let at = text.rfind("ENDSEC;").unwrap();
+    let patched = format!("{}{}{}", &text[..at], extra, &text[at..]);
+    let m = load(patched.as_bytes(), &|_| {}).expect("load").model;
+    let wall = m.by_express_id(82).unwrap();
+    let mats: Vec<_> = m.element(wall).property_sets.iter().map(|&p| &m.property_sets[p as usize]).filter(|p| p.name == "Material (IFC)").collect();
+    assert_eq!(mats.len(), 1, "chỉ một nhóm Material (IFC)");
+    let get = |n: &str| mats[0].properties.iter().find(|p| p.name == n).map(|p| p.value.to_string());
+    assert_eq!(get("Vật liệu").as_deref(), Some("S355"));
+    assert_eq!(get("Profile").as_deref(), Some("PL200*8000"));
+}
+
 /// Tekla: dầm/cột cắt vát là `IfcBooleanClippingResult`, style gắn vào khối gốc bên trong.
 /// Màu phải lấy từ khối gốc, không rơi về màu mặc định theo loại.
 #[test]

@@ -180,6 +180,10 @@ pub fn parse_model(content: &[u8]) -> Result<ParsedModel, Error> {
         }
     }
 
+    // ---- 6. Profile theo hình học (Tekla, …: tên tiết diện nằm trong IfcProfileDef của
+    // hình khối, không trong vật liệu) → thêm "Profile" vào nhóm "Material (IFC)". ----
+    add_geometry_profiles(&mut decoder, &mut model);
+
     finish_tree(&mut model);
     Ok(ParsedModel { model, jobs, index })
 }
@@ -373,7 +377,7 @@ impl MaterialInfo {
         }
         (!properties.is_empty()).then(|| PropertySet {
             express_id: id,
-            name: "Material (IFC)".into(),
+            name: MATERIAL_PSET.into(),
             kind: PropertySetKind::Properties,
             from_type: false,
             properties,
@@ -455,5 +459,105 @@ fn collect_material(decoder: &mut EntityDecoder, id: u32, info: &mut MaterialInf
             }
         }
         _ => {}
+    }
+}
+
+
+/// Tên nhóm thuộc tính vật liệu do chương trình tạo.
+pub const MATERIAL_PSET: &str = "Material (IFC)";
+
+/// Với phần tử có hình mà nhóm "Material (IFC)" chưa có "Profile": lấy tên IfcProfileDef của
+/// khối quét (IPE300, PL6*40, L50*5…). Nhóm vật liệu dùng chung giữa nhiều phần tử nên không
+/// sửa tại chỗ: tạo bản sao có thêm Profile (mỗi cặp vật liệu + profile một bản).
+fn add_geometry_profiles(decoder: &mut EntityDecoder, model: &mut IfcModel) {
+    let mut memo: FxHashMap<(Option<u32>, String), u32> = FxHashMap::default();
+    let mut rep_memo: FxHashMap<u32, Option<String>> = FxHashMap::default();
+    for i in 0..model.elements.len() {
+        if !model.elements[i].has_geometry {
+            continue;
+        }
+        let mat = model.elements[i].property_sets.iter().copied().find(|&p| model.property_sets[p as usize].name == MATERIAL_PSET);
+        if mat.is_some_and(|p| model.property_sets[p as usize].properties.iter().any(|x| x.name == "Profile")) {
+            continue;
+        }
+        // Thuộc tính "Profil" / "Profile" do phần mềm xuất (Tekla tiếng Pháp…), rồi đến hình học.
+        let from_props = model.elements[i].property_sets.iter().find_map(|&p| {
+            model.property_sets[p as usize].properties.iter().find_map(|x| {
+                let n = x.name.to_lowercase();
+                let named = matches!(n.as_str(), "profile" | "profil" | "profilé" | "profile name" | "profilename" | "section" | "nom du profil");
+                let v = x.value.to_string();
+                (named && !v.trim().is_empty() && v != "—").then_some(v)
+            })
+        });
+        let profile = match from_props {
+            Some(p) => Some(p),
+            None => {
+                let Ok(e) = decoder.decode_by_id(model.elements[i].express_id) else { continue };
+                let Some(rep) = e.get_ref(6) else { continue };
+                match rep_memo.get(&rep) {
+                    Some(p) => p.clone(),
+                    None => {
+                        let p = representation_profile(decoder, rep);
+                        rep_memo.insert(rep, p.clone());
+                        p
+                    }
+                }
+            }
+        };
+        let Some(profile) = profile else { continue };
+        let pset = *memo.entry((mat, profile.clone())).or_insert_with(|| {
+            let mut ps = match mat {
+                Some(p) => model.property_sets[p as usize].clone(),
+                None => PropertySet { express_id: 0, name: MATERIAL_PSET.into(), kind: PropertySetKind::Properties, from_type: false, properties: Vec::new() },
+            };
+            ps.properties.push(Property { name: "Profile".into(), value: PropertyValue::Text(profile), unit: None });
+            model.property_sets.push(ps);
+            (model.property_sets.len() - 1) as u32
+        });
+        let el = &mut model.elements[i];
+        match mat.and_then(|m| el.property_sets.iter().position(|&p| p == m)) {
+            Some(k) => el.property_sets[k] = pset,
+            None => el.property_sets.push(pset),
+        }
+    }
+}
+
+/// Tên profile của hình "Body" trong IfcProductDefinitionShape (nếu có).
+fn representation_profile(decoder: &mut EntityDecoder, shape: u32) -> Option<String> {
+    let s = decoder.decode_by_id(shape).ok()?;
+    let reps = refs(&s, 2);
+    // Ưu tiên hình "Body".
+    let mut ordered = Vec::new();
+    for r in reps {
+        let Ok(rep) = decoder.decode_by_id(r) else { continue };
+        let body = text(&rep, 1).is_some_and(|id| id.eq_ignore_ascii_case("Body"));
+        let items = refs(&rep, 3);
+        if body {
+            ordered.insert(0, items);
+        } else {
+            ordered.push(items);
+        }
+    }
+    ordered.into_iter().flatten().find_map(|item| item_profile(decoder, item, 0))
+}
+
+fn item_profile(decoder: &mut EntityDecoder, id: u32, depth: u32) -> Option<String> {
+    if depth > 8 {
+        return None;
+    }
+    let e = decoder.decode_by_id(id).ok()?;
+    match e.ifc_type.as_str() {
+        "IFCEXTRUDEDAREASOLID" | "IFCEXTRUDEDAREASOLIDTAPERED" | "IFCREVOLVEDAREASOLID" | "IFCREVOLVEDAREASOLIDTAPERED"
+        | "IFCSURFACECURVESWEPTAREASOLID" | "IFCFIXEDREFERENCESWEPTAREASOLID" | "IFCDIRECTRIXCURVESWEPTAREASOLID" => {
+            let p = decoder.decode_by_id(e.get_ref(0)?).ok()?;
+            text(&p, 1).filter(|n| !n.trim().is_empty())
+        }
+        "IFCBOOLEANCLIPPINGRESULT" | "IFCBOOLEANRESULT" => item_profile(decoder, e.get_ref(1)?, depth + 1),
+        "IFCMAPPEDITEM" => {
+            let map = decoder.decode_by_id(e.get_ref(0)?).ok()?;
+            let rep = decoder.decode_by_id(map.get_ref(1)?).ok()?;
+            refs(&rep, 3).into_iter().find_map(|i| item_profile(decoder, i, depth + 1))
+        }
+        _ => None,
     }
 }
