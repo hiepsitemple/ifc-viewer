@@ -77,7 +77,8 @@ pub fn role(r: api_types::Role) -> &'static str {
 
 const TABLE_SRC: &str = include_str!("../i18n.tsv");
 
-type Table = HashMap<String, [String; 5]>;
+/// Khoá (tiếng Việt trong code) → [tiếng Việt, en, fr, es, ja, ru], emoji đã đổi thành biểu tượng.
+type Table = HashMap<String, [String; 6]>;
 
 fn table() -> &'static Table {
     static T: OnceLock<Table> = OnceLock::new();
@@ -112,28 +113,42 @@ fn parse_table(src: &str) -> Table {
         if cols.len() < 6 {
             continue;
         }
-        let tr = std::array::from_fn(|i| unescape(cols[i + 1]));
-        t.insert(unescape(cols[0]), tr);
+        let key = unescape(cols[0]);
+        let tr = std::array::from_fn(|i| crate::icons::subst(&if i == 0 { key.clone() } else { unescape(cols[i]) }));
+        t.insert(key, tr);
     }
     t
 }
 
 /// Dịch một chuỗi cố định (khoá là chuỗi tiếng Việt trong code).
 pub fn tr(key: &'static str) -> &'static str {
-    let Some(col) = lang().column() else { return key };
+    let col = lang().column().map_or(0, |c| c + 1);
     match table().get(key) {
         Some(row) if !row[col].is_empty() => row[col].as_str(),
-        _ => key,
+        Some(row) => row[0].as_str(),
+        None => untranslated(key),
     }
+}
+
+/// Chuỗi không có trong bảng: chỉ đổi emoji (giữ lại để trả `&'static str`).
+fn untranslated(key: &'static str) -> &'static str {
+    use std::sync::Mutex;
+    static CACHE: OnceLock<Mutex<HashMap<&'static str, &'static str>>> = OnceLock::new();
+    let mut c = CACHE.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    c.entry(key).or_insert_with(|| {
+        let s = crate::icons::subst(key);
+        if s == key { key } else { Box::leak(s.into_boxed_str()) }
+    })
 }
 
 /// Dịch một chuỗi không cố định (ví dụ thông báo lỗi server gửi về).
 /// Không có trong bảng thì giữ nguyên.
 pub fn tr_dyn(key: &str) -> String {
-    let Some(col) = lang().column() else { return key.to_owned() };
+    let col = lang().column().map_or(0, |c| c + 1);
     match table().get(key) {
         Some(row) if !row[col].is_empty() => row[col].clone(),
-        _ => key.to_owned(),
+        Some(row) => row[0].clone(),
+        None => key.to_owned(),
     }
 }
 
@@ -235,9 +250,9 @@ mod tests {
                     None => missing.push(key),
                     Some(row) => {
                         let want = placeholders(&key);
-                        for (i, tr) in row.iter().enumerate() {
+                        for (i, tr) in row.iter().enumerate().skip(1) {
                             if tr.is_empty() || placeholders(tr) != want {
-                                bad.push(format!("{key} [cột {}]: {tr}", i + 2));
+                                bad.push(format!("{key} [cột {}]: {tr}", i + 1));
                             }
                         }
                     }

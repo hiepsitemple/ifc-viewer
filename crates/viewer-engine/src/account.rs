@@ -243,7 +243,7 @@ pub fn account_window(app: &mut ViewerApp, ctx: &egui::Context) {
                         ui.checkbox(&mut p.reopen_last_project, tr("Đăng nhập xong mở lại dự án lần trước"));
                         ui.end_row();
                     });
-                    if *p != crate::account::Prefs::default() && ui.small_button(tr("↺ Về mặc định")).clicked() {
+                    if *p != crate::account::Prefs::default() && ui.small_button(crate::icons::rich(tr("↺ Về mặc định"))).clicked() {
                         *p = Prefs::default();
                     }
                 });

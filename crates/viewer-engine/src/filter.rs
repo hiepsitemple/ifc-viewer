@@ -219,7 +219,7 @@ impl PropFilter {
                         ui.label(RichText::new(tr("VÀ")).strong());
                     }
                     self.key_combo(ui, m, i, id);
-                    if self.rules.len() > 1 && ui.small_button("✖").on_hover_text(tr("Bỏ điều kiện này")).clicked() {
+                    if self.rules.len() > 1 && ui.small_button("\u{E4F8}").on_hover_text(tr("Bỏ điều kiện này")).clicked() {
                         remove = Some(i);
                     }
                 });
@@ -267,7 +267,7 @@ impl PropFilter {
         if let Some(i) = remove {
             self.rules.remove(i);
         }
-        if ui.button(tr("➕ Thêm điều kiện (VÀ)")).clicked() {
+        if ui.button(crate::icons::rich(tr("➕ Thêm điều kiện (VÀ)"))).clicked() {
             self.rules.push(Rule { key: Key::IfcType, values: BTreeSet::new(), contains: String::new() });
         }
 
@@ -276,24 +276,24 @@ impl PropFilter {
         ui.label(RichText::new(trf!("Khớp: {} cấu kiện", matched.len())).strong().color(Color32::from_rgb(30, 100, 200)));
         ui.add_enabled_ui(!matched.is_empty(), |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button(tr("🎯 Chỉ hiện")).clicked() {
+                if ui.button(crate::icons::rich(tr("🎯 Chỉ hiện"))).clicked() {
                     action = Some(FilterAction::Isolate(matched.clone()));
                 }
-                if ui.button(tr("🙈 Ẩn")).clicked() {
+                if ui.button(crate::icons::rich(tr("🙈 Ẩn"))).clicked() {
                     action = Some(FilterAction::Hide(matched.clone()));
                 }
-                if ui.button(tr("👻 Trong suốt phần còn lại")).clicked() {
+                if ui.button(crate::icons::rich(tr("👻 Trong suốt phần còn lại"))).clicked() {
                     action = Some(FilterAction::GhostOthers(matched.clone()));
                 }
             });
             ui.horizontal(|ui| {
                 ui.color_edit_button_srgb(&mut self.color);
-                if ui.button(tr("🎨 Tô màu")).clicked() {
+                if ui.button(crate::icons::rich(tr("🎨 Tô màu"))).clicked() {
                     action = Some(FilterAction::Color(matched.clone(), self.color));
                 }
             });
         });
-        if ui.button(tr("↺ Bỏ lọc (hiện lại, bỏ trong suốt)")).clicked() {
+        if ui.button(crate::icons::rich(tr("↺ Bỏ lọc (hiện lại, bỏ trong suốt)"))).clicked() {
             action = Some(FilterAction::Reset);
         }
         action

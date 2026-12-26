@@ -183,13 +183,13 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 }
                 crate::account::language_combo(app, ui);
 
-                if !me.teams.is_empty() && ui.button(tr("👥 Nhóm của tôi")).on_hover_text(tr("Xem thành viên nhóm; người Sửa thêm được người mới")).clicked() {
+                if !me.teams.is_empty() && ui.button(crate::icons::rich(tr("👥 Nhóm của tôi"))).on_hover_text(tr("Xem thành viên nhóm; người Sửa thêm được người mới")).clicked() {
                     app.open_teams();
                 }
-                if me.user.is_admin && ui.button(tr("⚙ Quản trị hệ thống")).on_hover_text(tr("Tài khoản và nhóm (chỉ admin)")).clicked() {
+                if me.user.is_admin && ui.button(crate::icons::rich(tr("⚙ Quản trị hệ thống"))).on_hover_text(tr("Tài khoản và nhóm (chỉ admin)")).clicked() {
                     app.open_admin();
                 }
-                if ui.button(format!("👤 {}", me.user.display_name)).on_hover_text(tr("Tài khoản: tên hiển thị, mật khẩu, tuỳ chỉnh")).clicked() {
+                if ui.button(format!("\u{E4C2} {}", me.user.display_name)).on_hover_text(tr("Tài khoản: tên hiển thị, mật khẩu, tuỳ chỉnh")).clicked() {
                     app.open_account();
                 }
             });
@@ -209,7 +209,7 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                     if ui.add(b).clicked() {
                         app.server.show_new_project = !app.server.show_new_project;
                     }
-                    if ui.button("🔄").on_hover_text(tr("Làm mới")).clicked() {
+                    if ui.button("\u{E094}").on_hover_text(tr("Làm mới")).clicked() {
                         app.io.fetch_projects(&app.server.settings);
                     }
                 });
@@ -270,8 +270,8 @@ fn project_card(ui: &mut egui::Ui, p: &ProjectInfo) -> egui::Response {
     let painter = ui.painter();
     painter.rect(rect, 10.0, fill, Stroke::new(if hovered { 2.0 } else { 1.0 }, border), egui::StrokeKind::Inside);
     let icon = match p.kind {
-        ProjectKind::Personal | ProjectKind::Common => "📁",
-        ProjectKind::Team => "👥",
+        ProjectKind::Personal | ProjectKind::Common => "\u{E24A}",
+        ProjectKind::Team => "\u{E4D6}",
     };
     let text = ui.visuals().text_color();
     let weak = ui.visuals().weak_text_color();

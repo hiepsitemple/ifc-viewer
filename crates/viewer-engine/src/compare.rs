@@ -302,7 +302,7 @@ pub fn compare_window(app: &mut ViewerApp, ctx: &egui::Context) {
             }
         });
         ui.separator();
-        if ui.button(tr("✖ Kết thúc so sánh")).clicked() {
+        if ui.button(crate::icons::rich(tr("✖ Kết thúc so sánh"))).clicked() {
             stop = true;
         }
     });

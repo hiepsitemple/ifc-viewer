@@ -16,18 +16,18 @@ const MAX_ROWS_PER_GROUP: usize = 2000;
 pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
     egui::Panel::top("top").frame(crate::theme::bar_frame(true)).show(root, |ui| {
         ui.horizontal(|ui| {
-            ui.toggle_value(&mut app.show_left, "📋").on_hover_text(tr("Hiện/ẩn bảng trái"));
+            ui.toggle_value(&mut app.show_left, "\u{E198}").on_hover_text(tr("Hiện/ẩn bảng trái"));
             if app.server.settings.accounts && app.server.me.is_some() {
                 let name = app.server.project_name();
-                if ui.button(format!("◀ {name}")).on_hover_text(tr("Về danh sách dự án")).clicked() {
+                if ui.button(format!("\u{E138} {name}")).on_hover_text(tr("Về danh sách dự án")).clicked() {
                     app.back_to_projects();
                 }
             }
             ui.separator();
-            if ui.button(tr("📂 Mở file")).on_hover_text(tr("Mở file .ifc trên máy (hoặc kéo thả vào cửa sổ)")).clicked() {
+            if ui.button(crate::icons::rich(tr("📂 Mở file"))).on_hover_text(tr("Mở file .ifc trên máy (hoặc kéo thả vào cửa sổ)")).clicked() {
                 app.io.pick_ifc(Pick::Open);
             }
-            let nas = if app.server.settings.accounts { tr("🗄 Dự án") } else { "🗄 NAS" };
+            let nas = if app.server.settings.accounts { tr("🗄 Dự án") } else { "\u{E1DE} NAS" };
             if ui.button(nas).on_hover_text(tr("Danh sách file trên NAS")).clicked() {
                 app.show_left = true;
                 app.left_tab = LeftTab::Server;
@@ -35,10 +35,10 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
             }
             ui.separator();
             let has_scene = app.scene.is_some();
-            if ui.add_enabled(has_scene, egui::Button::new(tr("🔍 Vừa khung"))).on_hover_text(tr("Phím F")).clicked() {
+            if ui.add_enabled(has_scene, egui::Button::new(crate::icons::rich(tr("🔍 Vừa khung")))).on_hover_text(tr("Phím F")).clicked() {
                 app.fit_view();
             }
-            if ui.add_enabled(has_scene, egui::Button::new(tr("👁 Hiện tất cả"))).on_hover_text("Shift+H").clicked() {
+            if ui.add_enabled(has_scene, egui::Button::new(crate::icons::rich(tr("👁 Hiện tất cả")))).on_hover_text("Shift+H").clicked() {
                 if let Some(s) = &mut app.scene {
                     s.show_all();
                 }
@@ -54,13 +54,10 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
                 app.measure.tool = None;
             }
             measure_menu(app, ui, has_scene);
-            if ui.add_enabled(has_scene, egui::Button::new(tr("📊 Xuất Excel"))).on_hover_text(tr("Chọn phần tử và thuộc tính để xuất ra file Excel")).clicked() {
-                app.export.open = true;
-            }
             ui.add_enabled_ui(has_scene, |ui| {
-                ui.menu_button(tr("📋 Phân tích ▾"), |ui| {
+                ui.menu_button(crate::icons::rich(tr("📋 Phân tích ▾")), |ui| {
                     if ui
-                        .button(tr("🏗 Thống kê khối lượng"))
+                        .button(crate::icons::rich(tr("🏗 Thống kê khối lượng")))
                         .on_hover_text(tr("Chiều dài, thể tích, khối lượng thép / bê tông theo profile, vật liệu, tầng…"))
                         .clicked()
                     {
@@ -69,7 +66,7 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
                         ui.close();
                     }
                     if ui
-                        .button(tr("💥 Kiểm tra va chạm"))
+                        .button(crate::icons::rich(tr("💥 Kiểm tra va chạm")))
                         .on_hover_text(tr("Tìm cấu kiện xuyên vào nhau giữa hai nhóm file / thư mục (ví dụ STR với MEP)"))
                         .clicked()
                     {
@@ -141,18 +138,20 @@ pub fn status_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
 pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
     egui::Panel::left("left-panel").default_size(360.0).min_size(280.0).resizable(true).frame(crate::theme::side_frame()).show(root, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut app.left_tab, LeftTab::Tree, tr("🌳 Cấu trúc"));
-            ui.selectable_value(&mut app.left_tab, LeftTab::Filters, tr("⏷ Bộ lọc"));
-            let nas = if app.server.settings.accounts { tr("🗄 Dự án") } else { "🗄 NAS" };
-            ui.selectable_value(&mut app.left_tab, LeftTab::Server, nas);
+            ui.selectable_value(&mut app.left_tab, LeftTab::Tree, crate::icons::rich(tr("🌳 Cấu trúc")));
+            ui.selectable_value(&mut app.left_tab, LeftTab::Filters, crate::icons::rich(tr("⏷ Bộ lọc")));
+            let nas = if app.server.settings.accounts { tr("🗄 Dự án") } else { "\u{E1DE} NAS" };
+            ui.selectable_value(&mut app.left_tab, LeftTab::Server, crate::icons::rich(nas));
             let n = app.dir.files.len();
-            let dir_label = if n > 0 { format!("📁 Directory ({n})") } else { "📁 Directory".to_owned() };
-            ui.selectable_value(&mut app.left_tab, LeftTab::Directory, dir_label)
+            let dir_label = if n > 0 { format!("\u{E24A} Directory ({n})") } else { "\u{E24A} Directory".to_owned() };
+            ui.selectable_value(&mut app.left_tab, LeftTab::Directory, crate::icons::rich(&dir_label))
                 .on_hover_text(tr("Xem nhiều file cùng lúc, xếp theo thư mục"));
-            ui.selectable_value(&mut app.left_tab, LeftTab::Views, tr("📷 View đã lưu"));
+            ui.selectable_value(&mut app.left_tab, LeftTab::Views, crate::icons::rich(tr("📷 View đã lưu")));
             let nn = app.notes.list(&app.dir.key()).len();
             let notes_label = if nn > 0 { trf!("📝 Ghi chú ({nn})"; nn = nn) } else { tr("📝 Ghi chú").to_owned() };
-            ui.selectable_value(&mut app.left_tab, LeftTab::Notes, notes_label);
+            ui.selectable_value(&mut app.left_tab, LeftTab::Notes, crate::icons::rich(&notes_label));
+            ui.selectable_value(&mut app.left_tab, LeftTab::Export, crate::icons::rich(tr("📊 Xuất")))
+                .on_hover_text(tr("Chọn phần tử và thuộc tính để xuất ra file Excel"));
         });
         ui.separator();
         match app.left_tab {
@@ -171,6 +170,13 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
             }
             LeftTab::Views => app.views_tab(ui),
             LeftTab::Notes => notes_tab(app, ui),
+            LeftTab::Export => match app.scene.as_ref() {
+                Some(scene) => app.export.panel(ui, scene, &app.io),
+                None => {
+                    ui.add_space(8.0);
+                    ui.weak(tr("Mở một mô hình để xuất dữ liệu."));
+                }
+            },
         }
     });
 }
@@ -203,7 +209,7 @@ fn tree_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         for f in &app.dir.files {
             let Some(part) = &f.part else { continue };
             let reveal_here = app.reveal.is_some_and(|r| part.contains(r));
-            let mut text = RichText::new(format!("📄 {}", f.display())).strong();
+            let mut text = RichText::new(format!("\u{E23A} {}", f.display())).strong();
             if !app.dir.is_shown(f) {
                 text = text.color(Color32::from_gray(150));
             }
@@ -319,7 +325,7 @@ fn element_row(
         } else {
             scene.hidden_elements.contains(&e)
         };
-        let eye = if hidden { "◌" } else { "👁" };
+        let eye = if hidden { "◌" } else { "\u{E220}" };
         if ui.small_button(eye).on_hover_text(tr("Ẩn/hiện")).clicked() {
             actions.push(TreeAction::ToggleHidden(e));
         }
@@ -448,8 +454,8 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
                     ui.painter().circle(r.center(), 5.0, Color32::from_rgb(c[0], c[1], c[2]), egui::Stroke::new(1.0, Color32::from_gray(90)));
                 }
                 let label = match alpha {
-                    Some(t) => format!("🎨 ◌{t}%"),
-                    None => "🎨".to_owned(),
+                    Some(t) => format!("\u{E6C8} ◌{t}%"),
+                    None => "\u{E6C8}".to_owned(),
                 };
                 let edit = crate::app::color_menu(ui, &label, cur.or(Some(default_color(ty))).filter(|_| cur.is_some()), alpha);
                 if let Some(c) = edit.color {
@@ -587,7 +593,7 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         });
     });
     ui.horizontal(|ui| {
-        if ui.button(tr("🔄 Kết nối / làm mới")).clicked() {
+        if ui.button(crate::icons::rich(tr("🔄 Kết nối / làm mới"))).clicked() {
             app.connect_server();
         }
         if app.server.busy {
@@ -627,7 +633,7 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 ui.weak(if upload_enabled { tr("Chưa có file nào. Bấm Import để đưa mô hình lên NAS.") } else { tr("Chưa có file nào.") });
             } else {
                 ui.weak(trf!("{n} file của dự án nằm trong tab"; n = n));
-                if ui.link("📁 Directory").clicked() {
+                if ui.link("\u{E24A} Directory").clicked() {
                     app.left_tab = LeftTab::Directory;
                 }
                 ui.weak(tr("(bấm 👁 để nạp)."));
@@ -686,7 +692,7 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         ui.horizontal_wrapped(|ui| {
             ui.weak(trf!("Quyền của bạn: {}", crate::i18n::role(p.role)));
             if p.role == Role::Manager {
-                if ui.small_button(tr("🗑 Xoá dự án…")).clicked() {
+                if ui.small_button(crate::icons::rich(tr("🗑 Xoá dự án…"))).clicked() {
                     delete = Some((p.id, p.name.clone()));
                 }
             }
@@ -720,7 +726,7 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         }
         egui::Grid::new("project-members-inline").num_columns(2).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
             for m in list {
-                let icon = if m.team_id.is_some() { "👥" } else { "👤" };
+                let icon = if m.team_id.is_some() { "\u{E4D6}" } else { "\u{E4C2}" };
                 let mine = m.user_id == Some(me.user.id);
                 let name = if mine { trf!("{icon} {} (bạn)", m.name; icon = icon) } else { format!("{icon} {}", m.name) };
                 ui.label(name);
@@ -760,7 +766,7 @@ pub(crate) fn confirm_delete_window(app: &mut ViewerApp, ctx: &egui::Context) {
         ui.set_max_width(320.0);
         ui.label(text);
         ui.horizontal(|ui| {
-            if ui.button(tr("🗑 Xoá")).clicked() {
+            if ui.button(crate::icons::rich(tr("🗑 Xoá"))).clicked() {
                 match &c {
                     ConfirmDelete::File(p, id) => {
                         app.io.delete_file(&app.server.settings, p);
@@ -907,7 +913,7 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     };
     let files: Vec<&crate::directory::ModelFile> = app.dir.selected_files.iter().filter_map(|id| app.dir.file(*id)).collect();
     if let ([f], [r]) = (files.as_slice(), scene.selected_ranges.as_slice()) {
-        ui.label(RichText::new(format!("📄 {}", f.display())).strong());
+        ui.label(RichText::new(format!("\u{E23A} {}", f.display())).strong());
         egui::Grid::new("file-attrs").num_columns(2).striped(true).show(ui, |ui| {
             let mut row = |k: &str, v: String| {
                 ui.label(RichText::new(k).weak());
@@ -951,7 +957,7 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         let n: u32 = counts.values().sum();
         ui.label(RichText::new(trf!("{n} cấu kiện đang chọn"; n = n)).strong());
         for f in &files {
-            ui.label(format!("📄 {}", f.display()));
+            ui.label(format!("\u{E23A} {}", f.display()));
         }
         ui.weak(tr("H: ẩn · I: chỉ hiện · F: phóng tới · Esc: bỏ chọn · chuột phải lên phần đang chọn để thêm thao tác"));
         ui.add_space(4.0);
@@ -1022,8 +1028,8 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
 
     for pset in m.property_sets_of(sel) {
         let icon = match pset.kind {
-            PropertySetKind::Properties => "📋",
-            PropertySetKind::Quantities => "📐",
+            PropertySetKind::Properties => "\u{E198}",
+            PropertySetKind::Quantities => "\u{E7BC}",
         };
         let title = if pset.from_type { format!("{icon} {} (Type)", pset.name) } else { format!("{icon} {}", pset.name) };
         egui::CollapsingHeader::new(title).id_salt(("pset", pset.express_id, pset.from_type)).default_open(true).show(ui, |ui| {
@@ -1069,7 +1075,7 @@ fn measure_menu(app: &mut ViewerApp, ui: &mut egui::Ui, has_scene: bool) {
                 app.measure.tool = None;
                 ui.close();
             }
-            if ui.add_enabled(!app.measure.items.is_empty(), egui::Button::new(tr("🗑 Xoá tất cả phép đo"))).clicked() {
+            if ui.add_enabled(!app.measure.items.is_empty(), egui::Button::new(crate::icons::rich(tr("🗑 Xoá tất cả phép đo")))).clicked() {
                 app.measure.clear();
                 ui.close();
             }
@@ -1084,7 +1090,7 @@ fn measure_list(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let mut remove = None;
     for (i, it) in app.measure.items.iter().enumerate() {
         ui.horizontal_top(|ui| {
-            if ui.small_button("✖").on_hover_text(tr("Xoá phép đo")).clicked() {
+            if ui.small_button("\u{E4F8}").on_hover_text(tr("Xoá phép đo")).clicked() {
                 remove = Some(i);
             }
             ui.add(egui::Label::new(it.describe(z0)).wrap());
@@ -1093,7 +1099,7 @@ fn measure_list(app: &mut ViewerApp, ui: &mut egui::Ui) {
     if let Some(i) = remove {
         app.measure.items.remove(i);
     }
-    if ui.small_button(tr("🗑 Xoá tất cả")).clicked() {
+    if ui.small_button(crate::icons::rich(tr("🗑 Xoá tất cả"))).clicked() {
         app.measure.clear();
     }
 }
@@ -1129,7 +1135,7 @@ fn notes_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
             egui::Frame::group(ui.style()).fill(fill).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 if let Some(a) = &n.author {
-                    ui.label(RichText::new(format!("👤 {a} · {}", crate::shared::format_time(n.created))).small());
+                    ui.label(RichText::new(format!("\u{E4C2} {a} · {}", crate::shared::format_time(n.created))).small());
                 }
                 if let Some(l) = &n.element_label {
                     ui.label(RichText::new(l).small().weak());
@@ -1142,17 +1148,17 @@ fn notes_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
                     });
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if ui.small_button(tr("🎯 Tới")).on_hover_text(tr("Quay camera về ghi chú")).clicked() {
+                    if ui.small_button(crate::icons::rich(tr("🎯 Tới"))).on_hover_text(tr("Quay camera về ghi chú")).clicked() {
                         focus = Some(n.anchor);
                     }
                     let (label, tip) = if n.is_done() { (tr("↺ Mở lại"), tr("Đánh dấu chưa xử lý")) } else { (tr("✔ Đã xử lý"), tr("Đánh dấu đã xử lý")) };
                     if ui.small_button(label).on_hover_text(tip).clicked() {
                         toggle = Some(n.id);
                     }
-                    if ui.add_enabled(can_edit, egui::Button::new(tr("✏ Sửa")).small()).on_disabled_hover_text(tr("Chỉ người tạo hoặc người Sửa")).clicked() {
+                    if ui.add_enabled(can_edit, egui::Button::new(crate::icons::rich(tr("✏ Sửa"))).small()).on_disabled_hover_text(tr("Chỉ người tạo hoặc người Sửa")).clicked() {
                         app.note_editor.edit(n);
                     }
-                    if ui.add_enabled(can_edit, egui::Button::new(tr("🗑 Xoá")).small()).on_disabled_hover_text(tr("Chỉ người tạo hoặc người Sửa")).clicked() {
+                    if ui.add_enabled(can_edit, egui::Button::new(crate::icons::rich(tr("🗑 Xoá"))).small()).on_disabled_hover_text(tr("Chỉ người tạo hoặc người Sửa")).clicked() {
                         remove = Some(n.id);
                     }
                 });

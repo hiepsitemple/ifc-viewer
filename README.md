@@ -113,6 +113,7 @@ Dự án dùng thư viện [`ifc-lite`](https://github.com/LTplus-AG/ifc-lite) (
 
 Font giao diện [Inter](https://github.com/rsms/inter) (`crates/viewer-engine/assets/fonts/Inter.ttf`) theo giấy phép **SIL Open Font License 1.1**, xem `crates/viewer-engine/assets/fonts/OFL-Inter.txt`.
 Font tiếng Nhật [M PLUS 1p](https://github.com/google/fonts/tree/main/ofl/mplus1p) (`crates/viewer-engine/assets/fonts/MPLUS1p-Regular.ttf`) theo giấy phép **SIL Open Font License 1.1**, xem `crates/viewer-engine/assets/fonts/OFL-MPLUS1p.txt`. Bản web chỉ tải font này khi người dùng chọn tiếng Nhật.
+Biểu tượng giao diện [Phosphor Icons](https://phosphoricons.com) (bản Fill, qua crate `egui-phosphor`) theo giấy phép **MIT**, xem `crates/viewer-engine/assets/fonts/LICENSE-Phosphor.txt`. File `Phosphor-Fill-icons.ttf` là bản đã bỏ ánh xạ chữ cái ASCII để đặt trước font Inter.
 
 ### Ngôn ngữ giao diện
 

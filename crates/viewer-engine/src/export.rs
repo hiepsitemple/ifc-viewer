@@ -37,7 +37,6 @@ impl Default for ExportChoice {
 
 #[derive(Default)]
 pub struct ExportDialog {
-    pub open: bool,
     pub choice: ExportChoice,
     filter: String,
     /// Danh mục Pset của phạm vi hiện tại: (phạm vi, số phần tử, danh mục).
@@ -70,26 +69,9 @@ impl ExportDialog {
         Self { choice, ..Default::default() }
     }
 
-    pub fn show_dialog(&mut self, ctx: &egui::Context, scene: Option<&Scene>, io: &Io) {
-        if !self.open {
-            return;
-        }
-        let Some(scene) = scene else {
-            self.open = false;
-            return;
-        };
-        let mut open = true;
-        egui::Window::new(tr("📊 Xuất Excel"))
-            .open(&mut open)
-            .default_width(460.0)
-            .default_height(560.0)
-            .resizable(true)
-            .collapsible(false)
-            .show(ctx, |ui| self.body(ui, scene, io));
-        self.open &= open;
-        if !self.open {
-            self.catalog = None;
-        }
+    /// Nội dung tab Export ở thanh bên trái.
+    pub fn panel(&mut self, ui: &mut egui::Ui, scene: &Scene, io: &Io) {
+        self.body(ui, scene, io);
     }
 
     fn body(&mut self, ui: &mut egui::Ui, scene: &Scene, io: &Io) {
@@ -137,7 +119,7 @@ impl ExportDialog {
             ui.weak(trf!("({} nhóm)", catalog.len()));
         });
         ui.horizontal(|ui| {
-            ui.label("🔍");
+            ui.label("\u{E30C}");
             ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr("lọc theo tên Pset hoặc thuộc tính")).desired_width(220.0));
             let f = self.filter.to_lowercase();
             let matches = |ps: &str, p: &str| f.is_empty() || ps.to_lowercase().contains(&f) || p.to_lowercase().contains(&f);

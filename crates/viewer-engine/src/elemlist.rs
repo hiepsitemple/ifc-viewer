@@ -594,7 +594,7 @@ impl ListFilter {
 
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
-            if ui.button(tr("📂 Mở Excel / CSV…")).clicked() {
+            if ui.button(crate::icons::rich(tr("📂 Mở Excel / CSV…"))).clicked() {
                 let slot = self.loaded.clone();
                 io.pick_file(tr("Danh sách"), &["xlsx", "xlsm", "xls", "ods", "csv", "txt", "tsv"], move |name, bytes| {
                     let r = read_file(&name, bytes).map(|s| (name, s));
@@ -603,7 +603,7 @@ impl ListFilter {
                     }
                 });
             }
-            if self.file.is_some() && ui.button(tr("✏ Dán tay")).on_hover_text(tr("Bỏ file, dùng danh sách dán tay")).clicked() {
+            if self.file.is_some() && ui.button(crate::icons::rich(tr("✏ Dán tay"))).on_hover_text(tr("Bỏ file, dùng danh sách dán tay")).clicked() {
                 self.file = None;
                 self.data_changed();
             }
@@ -615,7 +615,7 @@ impl ListFilter {
         let mut sheet_changed = false;
         if let Some((name, sheets)) = &self.file {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(format!("📄 {name}")).strong());
+                ui.label(RichText::new(format!("\u{E23A} {name}")).strong());
                 if sheets.len() > 1 {
                     egui::ComboBox::from_id_salt("list-sheet").selected_text(&sheets[self.sheet.min(sheets.len() - 1)].name).show_ui(ui, |ui| {
                         for (i, s) in sheets.iter().enumerate() {
@@ -675,7 +675,7 @@ impl ListFilter {
                 if let Some(k) = key_combo(ui, ui.make_persistent_id("list-key"), keys, &self.key, &mut self.key_search) {
                     self.key = k;
                 }
-                if ui.small_button(tr("🔍 Tự tìm")).on_hover_text(tr("Tìm cột và thuộc tính khớp nhiều giá trị nhất")).clicked() {
+                if ui.small_button(crate::icons::rich(tr("🔍 Tự tìm"))).on_hover_text(tr("Tìm cột và thuộc tính khớp nhiều giá trị nhất")).clicked() {
                     self.run_auto(m);
                 }
             });
@@ -730,10 +730,10 @@ impl ListFilter {
                         ui.label(RichText::new(&g.label).strong());
                         ui.weak(trf!("{} cấu kiện · {}/{} dòng", g.elements.len(), g.found, g.rows));
                         ui.add_enabled_ui(!g.elements.is_empty(), |ui| {
-                            if ui.small_button("🎯").on_hover_text(tr("Chỉ hiện nhóm này")).clicked() {
+                            if ui.small_button("\u{E1D6}").on_hover_text(tr("Chỉ hiện nhóm này")).clicked() {
                                 action = Some(FilterAction::Isolate(g.elements.clone()));
                             }
-                            if ui.small_button("👆").on_hover_text(tr("Chọn nhóm này")).clicked() {
+                            if ui.small_button("\u{E29A}").on_hover_text(tr("Chọn nhóm này")).clicked() {
                                 action = Some(FilterAction::Select(g.elements.clone()));
                             }
                         });
@@ -746,7 +746,7 @@ impl ListFilter {
             egui::CollapsingHeader::new(RichText::new(trf!("⚠ Không tìm thấy ({})", res.missing.len())).color(Color32::from_rgb(200, 110, 20)))
                 .id_salt("list-missing")
                 .show(ui, |ui| {
-                    if ui.small_button(tr("📋 Chép danh sách")).clicked() {
+                    if ui.small_button(crate::icons::rich(tr("📋 Chép danh sách"))).clicked() {
                         ui.ctx().copy_text(res.missing.join("\n"));
                     }
                     egui::ScrollArea::vertical().id_salt("list-missing-scroll").max_height(140.0).show(ui, |ui| {
@@ -762,16 +762,16 @@ impl ListFilter {
 
         ui.add_enabled_ui(!all.is_empty(), |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button(tr("🎯 Chỉ hiện")).clicked() {
+                if ui.button(crate::icons::rich(tr("🎯 Chỉ hiện"))).clicked() {
                     action = Some(FilterAction::Isolate(all.clone()));
                 }
-                if ui.button(tr("🙈 Ẩn")).clicked() {
+                if ui.button(crate::icons::rich(tr("🙈 Ẩn"))).clicked() {
                     action = Some(FilterAction::Hide(all.clone()));
                 }
-                if ui.button(tr("👻 Trong suốt phần còn lại")).clicked() {
+                if ui.button(crate::icons::rich(tr("👻 Trong suốt phần còn lại"))).clicked() {
                     action = Some(FilterAction::GhostOthers(all.clone()));
                 }
-                if ui.button(tr("👆 Chọn")).clicked() {
+                if ui.button(crate::icons::rich(tr("👆 Chọn"))).clicked() {
                     action = Some(FilterAction::Select(all.clone()));
                 }
             });
@@ -787,10 +787,10 @@ impl ListFilter {
             });
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button(tr("🧽 Bỏ màu đã tô")).clicked() {
+            if ui.button(crate::icons::rich(tr("🧽 Bỏ màu đã tô"))).clicked() {
                 action = Some(FilterAction::ClearColors);
             }
-            if ui.button(tr("↺ Bỏ lọc")).on_hover_text(tr("Hiện lại tất cả, bỏ trong suốt")).clicked() {
+            if ui.button(crate::icons::rich(tr("↺ Bỏ lọc"))).on_hover_text(tr("Hiện lại tất cả, bỏ trong suốt")).clicked() {
                 action = Some(FilterAction::Reset);
             }
         });

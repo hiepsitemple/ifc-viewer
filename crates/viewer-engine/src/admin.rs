@@ -72,7 +72,7 @@ fn users_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 ui.weak(tr("(bạn)"));
             }
             ui.horizontal(|ui| {
-                if ui.small_button(tr("🔑 Đặt lại mật khẩu")).clicked() {
+                if ui.small_button(crate::icons::rich(tr("🔑 Đặt lại mật khẩu"))).clicked() {
                     app.server.admin.reset = Some((u.id, String::new()));
                 }
                 if Some(u.id) != me {
@@ -164,7 +164,7 @@ fn teams_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
                     if role != m.role {
                         app.io.admin_set_member(&s, t.id, m.user_id, role);
                     }
-                    if ui.small_button("✖").on_hover_text(tr("Bỏ khỏi nhóm")).clicked() {
+                    if ui.small_button("\u{E4F8}").on_hover_text(tr("Bỏ khỏi nhóm")).clicked() {
                         app.io.admin_remove_member(&s, t.id, m.user_id);
                     }
                 });
@@ -182,13 +182,13 @@ fn teams_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
                         ui.selectable_value(&mut entry.1, r, crate::i18n::role(r));
                     }
                 });
-                if ui.add_enabled(entry.0.is_some(), egui::Button::new(tr("➕ Thêm"))).clicked() {
+                if ui.add_enabled(entry.0.is_some(), egui::Button::new(crate::icons::rich(tr("➕ Thêm")))).clicked() {
                     if let Some(u) = entry.0.take() {
                         app.io.admin_set_member(&s, t.id, u, entry.1);
                     }
                 }
             });
-            if ui.small_button(tr("🗑 Xoá nhóm")).on_hover_text(tr("Chỉ xoá được khi nhóm không còn dự án")).clicked() {
+            if ui.small_button(crate::icons::rich(tr("🗑 Xoá nhóm"))).on_hover_text(tr("Chỉ xoá được khi nhóm không còn dự án")).clicked() {
                 delete_team = Some(t.id);
             }
         });
@@ -200,7 +200,7 @@ fn teams_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         ui.label(tr("Nhóm mới"));
         ui.text_edit_singleline(&mut app.server.admin.new_team);
         let ok = !app.server.admin.new_team.trim().is_empty();
-        if ui.add_enabled(ok, egui::Button::new(tr("➕ Tạo"))).clicked() {
+        if ui.add_enabled(ok, egui::Button::new(crate::icons::rich(tr("➕ Tạo")))).clicked() {
             app.io.admin_create_team(&s, &app.server.admin.new_team);
             app.server.admin.new_team.clear();
         }

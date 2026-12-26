@@ -626,3 +626,5 @@ Chuột phải: xoay · Lăn: zoom · F: vừa khung	Right: orbit · Wheel: zoom
 {} phần tử · {} tam giác	{} elements · {} triangles	{} éléments · {} triangles	{} elementos · {} triángulos	{} 要素 · 三角形 {} 個	{} элементов · {} треугольников
 , {fails} phần tử không dựng được hình	, {fails} elements could not be built	, {fails} éléments sans géométrie	, {fails} elementos sin geometría	、形状を生成できない要素 {fails} 個	, без геометрии: {fails}
  (dừng ở {LIMIT} — thu hẹp nhóm hoặc tăng dung sai)	 (stopped at {LIMIT} — narrow the groups or raise the tolerance)	 (arrêt à {LIMIT} — réduisez les groupes ou augmentez la tolérance)	 (detenido en {LIMIT}: reduce los grupos o aumenta la tolerancia)	（{LIMIT} 件で停止 — グループを絞るか許容値を上げてください）	 (остановлено на {LIMIT} — сузьте группы или увеличьте допуск)
+📊 Xuất	📊 Export	📊 Export	📊 Exportar	📊 エクスポート	📊 Экспорт
+Mở một mô hình để xuất dữ liệu.	Open a model to export its data.	Ouvrez un modèle pour exporter ses données.	Abra un modelo para exportar sus datos.	データを出力するにはモデルを開いてください。	Откройте модель, чтобы экспортировать данные.

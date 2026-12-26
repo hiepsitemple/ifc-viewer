@@ -220,7 +220,7 @@ pub fn draw_home(painter: &egui::Painter, r: Rect, hovered: bool, dark: bool) {
     } else {
         Color32::from_rgb(80, 88, 100)
     };
-    painter.text(r.center(), egui::Align2::CENTER_CENTER, "🏠", egui::FontId::proportional(15.0), c);
+    painter.text(r.center(), egui::Align2::CENTER_CENTER, "\u{E2C2}", egui::FontId::proportional(15.0), c);
 }
 
 #[cfg(test)]

@@ -82,6 +82,7 @@ pub enum LeftTab {
     Directory,
     Views,
     Notes,
+    Export,
 }
 
 /// File chờ nạp. `add`: thêm vào cảnh đang xem (false: mở mới, thay cảnh cũ).
@@ -262,6 +263,8 @@ struct ContextTarget {
     element: Option<ifc_core::ElementIndex>,
     point: Vec3,
     normal: Vec3,
+    /// true: bấm phải trúng bề mặt (có điểm và pháp tuyến thật để cắt).
+    picked: bool,
 }
 
 /// Lệnh chọn từ menu chuột phải.
@@ -269,8 +272,6 @@ enum Cmd {
     Isolate(ifc_core::ElementIndex),
     Hide(ifc_core::ElementIndex),
     Fit(ifc_core::ElementIndex),
-    IsolateType(String),
-    HideType(String),
     BoxAround(ifc_core::ElementIndex),
     Section(SectionMode),
     ExportSelection,
@@ -283,8 +284,6 @@ enum Cmd {
     AlphaElement(ifc_core::ElementIndex, Option<u8>),
     AlphaType(String, Option<u8>),
     ClearColors,
-    Ghost(ifc_core::ElementIndex, bool),
-    GhostOthers(ifc_core::ElementIndex),
     ClearGhost,
     /// Thao tác trên mọi phần tử đang chọn (chọn nhiều).
     IsolateSelection,
@@ -1366,18 +1365,29 @@ impl ViewerApp {
         if response.secondary_clicked() {
             let pos = response.interact_pointer_pos().or(hover);
             let hit = pos.and_then(|p| self.pick_at(ndc_of(p), aspect));
-            self.context = Some(ContextTarget {
-                element: hit.map(|h| h.element),
-                point: hit.map(|h| h.point).unwrap_or(Vec3::ZERO),
-                normal: hit.map(|h| h.normal).unwrap_or(Vec3::Z),
+            // Phần tử đang chọn (lựa chọn nhiều: phần tử chính, hoặc phần tử đầu tiên).
+            let current = self.scene.as_ref().and_then(|s| {
+                s.selected.filter(|&e| s.is_selected(e)).or_else(|| s.selection_elements().first().copied())
             });
-            if let Some(h) = hit {
-                // Bấm phải vào phần tử đang nằm trong lựa chọn nhiều: giữ nguyên lựa chọn.
-                let keep = self.scene.as_ref().is_some_and(|s| s.multi_selection() && s.is_selected(h.element));
-                if !keep {
-                    self.set_selection(Some(h.element));
+            match hit {
+                Some(h) => {
+                    self.context = Some(ContextTarget { element: Some(h.element), point: h.point, normal: h.normal, picked: true });
+                    // Bấm phải vào phần tử đang chọn: giữ nguyên lựa chọn.
+                    let keep = self.scene.as_ref().is_some_and(|s| s.is_selected(h.element));
+                    if !keep {
+                        self.set_selection(Some(h.element));
+                    }
+                    self.reveal = Some(h.element);
                 }
-                self.reveal = Some(h.element);
+                // Bấm phải ra chỗ trống nhưng đang có lựa chọn: menu dành cho lựa chọn đó.
+                None => {
+                    let point = current
+                        .and_then(|e| self.scene.as_ref().map(|s| s.bounds_of(e)))
+                        .filter(|b| b.is_valid())
+                        .map(|b| Vec3::from(b.center()))
+                        .unwrap_or(Vec3::ZERO);
+                    self.context = Some(ContextTarget { element: current, point, normal: Vec3::Z, picked: false });
+                }
             }
         }
         let mut cmd = None;
@@ -1625,11 +1635,12 @@ impl ViewerApp {
             ui.weak(tr("Chưa mở mô hình."));
             return None;
         };
-        let target = self.context.unwrap_or(ContextTarget { element: None, point: Vec3::ZERO, normal: Vec3::Z });
+        let target = self.context.unwrap_or(ContextTarget { element: None, point: Vec3::ZERO, normal: Vec3::Z, picked: false });
         let mut color_cmd = None;
         let has_colors = !scene.element_colors.is_empty() || !self.type_colors.is_empty();
+        ui.set_min_width(270.0);
         let mut item = |ui: &mut egui::Ui, text: &str, c: Cmd| {
-            if ui.button(text).clicked() {
+            if ui.button(crate::icons::rich(text)).clicked() {
                 cmd = Some(c);
                 ui.close();
             }
@@ -1654,32 +1665,22 @@ impl ViewerApp {
             item(ui, tr("🙈 Ẩn phần tử này"), Cmd::Hide(e));
             item(ui, tr("🔍 Phóng tới phần tử này"), Cmd::Fit(e));
             ui.separator();
-            item(ui, &trf!("Chỉ hiện các {}", el.ifc_type), Cmd::IsolateType(el.ifc_type.clone()));
-            item(ui, &trf!("Ẩn tất cả {}", el.ifc_type), Cmd::HideType(el.ifc_type.clone()));
-            if let Some(st) = el.storey {
-                item(ui, &trf!("Chỉ hiện tầng {}", scene.model.element(st).label()), Cmd::Isolate(st));
+            if target.picked {
+                item(ui, tr("✂ Cắt tại mặt vừa bấm"), Cmd::Section(SectionMode::from_pick(target.point, target.normal)));
+                item(
+                    ui,
+                    tr("✂ Cắt ngang tại cao độ này"),
+                    Cmd::Section(SectionMode::Plane { axis: Axis::Z, offset: target.point.z, flip: false }),
+                );
             }
-            ui.separator();
-            item(ui, tr("✂ Cắt tại mặt vừa bấm"), Cmd::Section(SectionMode::from_pick(target.point, target.normal)));
-            item(
-                ui,
-                tr("✂ Cắt ngang tại cao độ này"),
-                Cmd::Section(SectionMode::Plane { axis: Axis::Z, offset: target.point.z, flip: false }),
-            );
             item(ui, tr("✂ Hộp cắt quanh phần tử"), Cmd::BoxAround(e));
             ui.separator();
-            if ui.button(tr("📋 Sao chép GlobalId")).clicked() {
+            if ui.button(crate::icons::rich(tr("📋 Sao chép GlobalId"))).clicked() {
                 ui.ctx().copy_text(el.global_id.clone());
                 ui.close();
             }
             item(ui, tr("📊 Xuất Excel phần tử này…"), Cmd::ExportSelection);
             ui.separator();
-            if scene.is_ghost(e) {
-                item(ui, tr("👻 Bỏ trong suốt phần tử này"), Cmd::Ghost(e, false));
-            } else {
-                item(ui, tr("👻 Làm trong suốt phần tử này"), Cmd::Ghost(e, true));
-            }
-            item(ui, tr("👻 Trong suốt mọi thứ trừ phần tử này"), Cmd::GhostOthers(e));
             let note_label = if scene.multi_selection() && scene.is_selected(e) { tr("📝 Thêm ghi chú cho riêng phần tử này…") } else { tr("📝 Thêm ghi chú…") };
             item(ui, note_label, Cmd::AddNote(e, target.point));
             ui.separator();
@@ -1760,7 +1761,8 @@ impl ViewerApp {
             }
             Cmd::ExportSelection => {
                 self.export.choice.scope = Scope::Selection;
-                self.export.open = true;
+                self.show_left = true;
+                self.left_tab = LeftTab::Export;
                 return;
             }
             Cmd::SaveView => {
@@ -1820,17 +1822,6 @@ impl ViewerApp {
                 scene.select(None);
                 scene.touch();
             }
-            Cmd::IsolateType(t) => {
-                let set = (0..scene.model.elements.len() as u32).filter(|&i| scene.model.element(i).ifc_type == t).collect();
-                scene.isolated = Some(set);
-                scene.hidden_types.remove(&t);
-                scene.touch();
-            }
-            Cmd::HideType(t) => {
-                scene.hidden_types.insert(t);
-                scene.select(None);
-                scene.touch();
-            }
             Cmd::BoxAround(e) => {
                 let b = scene.bounds_of(e);
                 if b.is_valid() {
@@ -1843,26 +1834,6 @@ impl ViewerApp {
                 }
             }
             Cmd::ShowAll => scene.show_all(),
-            Cmd::Ghost(e, on) => {
-                let targets = scene.model.descendants(e);
-                for t in targets {
-                    if on {
-                        scene.element_transparency.insert(t, GHOST);
-                    } else {
-                        scene.element_transparency.remove(&t);
-                    }
-                }
-                if on {
-                    scene.select(None);
-                }
-                scene.touch();
-            }
-            Cmd::GhostOthers(e) => {
-                let keep: rustc_hash::FxHashSet<_> = scene.model.descendants(e).into_iter().collect();
-                scene.element_transparency =
-                    (0..scene.model.elements.len() as u32).filter(|i| !keep.contains(i)).map(|i| (i, GHOST)).collect();
-                scene.touch();
-            }
             Cmd::AlphaElement(e, a) => {
                 for t in scene.model.descendants(e) {
                     match a {
@@ -2042,7 +2013,6 @@ impl eframe::App for ViewerApp {
             crate::ui::right_panel(self, ui);
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewport(ui, frame));
-        self.export.show_dialog(ctx, self.scene.as_ref(), &self.io);
         crate::admin::admin_window(self, ctx);
         crate::members::members_window(self, ctx);
         crate::members::teams_window(self, ctx);
@@ -2105,7 +2075,7 @@ pub(crate) fn plugin_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
 /// Menu màu + thanh kéo độ trong suốt (0–100 %).
 pub(crate) fn color_menu(ui: &mut egui::Ui, label: &str, current: Option<[u8; 3]>, transparency: Option<u8>) -> crate::directory::ColorEdit {
     let mut out = crate::directory::ColorEdit::default();
-    ui.menu_button(label, |ui| {
+    ui.menu_button(crate::icons::rich(label), |ui| {
         crate::directory::color_transparency_editor(ui, current, transparency, &mut out);
         if out.close {
             ui.close();

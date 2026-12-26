@@ -108,7 +108,7 @@ impl Item {
             Item::Distance { a, b } => {
                 let d = b - a;
                 format!(
-                    "📏 {} (ΔX {} · ΔY {} · ΔZ {})",
+                    "\u{E6B8} {} (ΔX {} · ΔY {} · ΔZ {})",
                     mm(self.value()),
                     mm(d.x.abs()),
                     mm(d.y.abs()),
@@ -262,7 +262,7 @@ impl Measure {
                 if pointer.is_some_and(|p| label_rect.expand(14.0).contains(p)) {
                     let x = Rect::from_center_size(label_rect.right_top() + egui::vec2(8.0, 0.0), egui::vec2(16.0, 16.0));
                     painter.circle_filled(x.center(), 8.0, Color32::from_rgb(200, 50, 50));
-                    painter.text(x.center(), egui::Align2::CENTER_CENTER, "✖", egui::FontId::proportional(12.0), Color32::WHITE);
+                    painter.text(x.center(), egui::Align2::CENTER_CENTER, "\u{E4F8}", egui::FontId::proportional(12.0), Color32::WHITE);
                     self.delete_rects.push((i, x));
                 }
             }

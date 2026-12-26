@@ -139,7 +139,7 @@ pub struct StripState {
 pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState) -> Option<ViewAction> {
     let mut action = None;
     if ui
-        .button(tr("📷 Lưu view hiện tại"))
+        .button(crate::icons::rich(tr("📷 Lưu view hiện tại")))
         .on_hover_text(tr("Lưu góc nhìn, mặt cắt và trạng thái ẩn/hiện hiện tại"))
         .clicked()
     {
@@ -170,15 +170,15 @@ pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState) 
                         action = Some(ViewAction::Restore(i));
                     }
                     resp.context_menu(|ui| {
-                        if ui.button(tr("✏ Đổi tên")).clicked() {
+                        if ui.button(crate::icons::rich(tr("✏ Đổi tên"))).clicked() {
                             state.renaming = Some((i, v.name.clone()));
                             ui.close();
                         }
-                        if ui.button(tr("🔄 Cập nhật theo view hiện tại")).clicked() {
+                        if ui.button(crate::icons::rich(tr("🔄 Cập nhật theo view hiện tại"))).clicked() {
                             action = Some(ViewAction::Update(i));
                             ui.close();
                         }
-                        if ui.button(tr("🗑 Xoá")).clicked() {
+                        if ui.button(crate::icons::rich(tr("🗑 Xoá"))).clicked() {
                             action = Some(ViewAction::Delete(i));
                             ui.close();
                         }

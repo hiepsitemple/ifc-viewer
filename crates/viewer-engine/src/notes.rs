@@ -155,7 +155,7 @@ pub fn draw(painter: &egui::Painter, notes: &[Note], vp: &Mat4, rect: Rect, poin
     hits.deletes.clear();
     for n in notes {
         let Some(anchor) = project(vp, rect, Vec3::from(n.anchor)) else { continue };
-        let text = if n.is_done() { format!("✔ {}", n.text) } else { n.text.clone() };
+        let text = if n.is_done() { format!("\u{E182} {}", n.text) } else { n.text.clone() };
         let galley = painter.layout(text, egui::FontId::proportional(15.0), Color32::from_gray(20), 260.0);
         let box_size = galley.size() + egui::vec2(12.0, 8.0);
         let center = anchor + egui::vec2(n.offset[0], n.offset[1]);
@@ -185,7 +185,7 @@ pub fn draw(painter: &egui::Painter, notes: &[Note], vp: &Mat4, rect: Rect, poin
         if hot {
             let x = Rect::from_center_size(r.right_top() + egui::vec2(2.0, -2.0), egui::vec2(16.0, 16.0));
             painter.circle_filled(x.center(), 8.0, Color32::from_rgb(200, 50, 50));
-            painter.text(x.center(), egui::Align2::CENTER_CENTER, "✖", egui::FontId::proportional(12.0), Color32::WHITE);
+            painter.text(x.center(), egui::Align2::CENTER_CENTER, "\u{E4F8}", egui::FontId::proportional(12.0), Color32::WHITE);
             hits.deletes.push((n.id, x));
         }
     }

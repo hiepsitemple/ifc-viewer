@@ -433,13 +433,13 @@ pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<Stri
     ui.horizontal_wrapped(|ui| {
         let into = dir.active_folder;
         if ui
-            .button(tr("➕ Thêm file"))
+            .button(crate::icons::rich(tr("➕ Thêm file")))
             .on_hover_text(trf!("Chọn một hoặc nhiều file .ifc trên máy để xem cùng, thêm vào: {}", dir.folder_name(into)))
             .clicked()
         {
             cmds.push(Cmd::Action(DirAction::AddFiles(into)));
         }
-        if ui.button(tr("📁 Thư mục mới")).clicked() {
+        if ui.button(crate::icons::rich(tr("📁 Thư mục mới"))).clicked() {
             cmds.push(Cmd::NewFolder(None));
         }
     });
@@ -447,7 +447,7 @@ pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<Stri
     if let Some(a) = dir.active_folder {
         ui.horizontal(|ui| {
             ui.label(RichText::new(trf!("➜ File mới sẽ vào: 📁 {}", dir.folder_name(Some(a)))).color(Color32::from_rgb(30, 100, 200)));
-            if ui.small_button("✖").on_hover_text(tr("Bỏ chọn thư mục")).clicked() {
+            if ui.small_button("\u{E4F8}").on_hover_text(tr("Bỏ chọn thư mục")).clicked() {
                 cmds.push(Cmd::SetActive(None));
             }
         });
@@ -545,7 +545,7 @@ fn folder_block(
             }
         }
         let mut text = RichText::new(format!(
-            "📁 {}  ({n_files}){}",
+            "\u{E24A} {}  ({n_files}){}",
             folder.name,
             folder.transparency.filter(|t| *t > 0).map(|t| format!("  ◌{t}%")).unwrap_or_default()
         ))
@@ -587,15 +587,15 @@ fn folder_block(
 }
 
 fn folder_menu(ui: &mut egui::Ui, dir: &Directory, folder: &Folder, cmds: &mut Vec<Cmd>) {
-    if ui.button(tr("➕ Thêm file vào thư mục này…")).clicked() {
+    if ui.button(crate::icons::rich(tr("➕ Thêm file vào thư mục này…"))).clicked() {
         cmds.push(Cmd::Action(DirAction::AddFiles(Some(folder.id))));
         ui.close();
     }
-    if ui.button(tr("📁 Thư mục con mới")).clicked() {
+    if ui.button(crate::icons::rich(tr("📁 Thư mục con mới"))).clicked() {
         cmds.push(Cmd::NewFolder(Some(folder.id)));
         ui.close();
     }
-    if ui.button(tr("✏ Đổi tên")).clicked() {
+    if ui.button(crate::icons::rich(tr("✏ Đổi tên"))).clicked() {
         cmds.push(Cmd::StartRename(Item::Folder(folder.id)));
         ui.close();
     }
@@ -605,7 +605,7 @@ fn folder_menu(ui: &mut egui::Ui, dir: &Directory, folder: &Folder, cmds: &mut V
     let inside = |f: &&ModelFile| f.folder.is_some_and(|fo| sub.contains(&fo));
     let n_local = dir.files.iter().filter(inside).filter(|f| f.remote.is_none()).count();
     let n_remote = dir.files.iter().filter(inside).filter(|f| f.remote.is_some()).count();
-    ui.menu_button(tr("🗑 Xoá thư mục…"), |ui| {
+    ui.menu_button(crate::icons::rich(tr("🗑 Xoá thư mục…")), |ui| {
         ui.label(trf!("Xoá \"{}\" và các thư mục con?", folder.name));
         if n_local > 0 {
             ui.label(trf!("{n_local} file mở từ máy bên trong bị bỏ khỏi danh sách."; n_local = n_local));
@@ -635,7 +635,7 @@ fn file_row(
                 cmds.push(Cmd::ToggleFile(f.id));
             }
         } else {
-            let text = RichText::new("👁").color(Color32::from_gray(200));
+            let text = RichText::new("\u{E220}").color(Color32::from_gray(200));
             if ui.add(egui::Button::new(text).frame(false)).on_hover_text(tr("Chưa nạp – bấm để nạp vào mô hình")).clicked() {
                 cmds.push(Cmd::Action(DirAction::Reload(f.id)));
             }
@@ -651,9 +651,9 @@ fn file_row(
         }
         let selected = dir.selected_files.contains(&f.id);
         let ghost = dir.file_transparency(f).map(|t| format!("  ◌{t}%")).unwrap_or_default();
-        let mut text = RichText::new(format!("📄 {}{ghost}", f.display()));
+        let mut text = RichText::new(format!("\u{E23A} {}{ghost}", f.display()));
         if !loaded {
-            text = RichText::new(format!("📄 {}", f.display())).color(Color32::from_gray(150));
+            text = RichText::new(format!("\u{E23A} {}", f.display())).color(Color32::from_gray(150));
         } else if !dir.is_shown(f) {
             text = text.color(Color32::from_gray(150));
         }
@@ -687,21 +687,21 @@ fn file_row(
 fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, can_delete_remote: bool, cmds: &mut Vec<Cmd>) {
     let loaded = f.part.is_some();
     if loaded {
-        if ui.button(tr("☑ Chọn toàn bộ cấu kiện")).clicked() {
+        if ui.button(crate::icons::rich(tr("☑ Chọn toàn bộ cấu kiện"))).clicked() {
             cmds.push(Cmd::ClickFile(f.id, false));
             ui.close();
         }
-        if ui.button(tr("🔍 Phóng tới file này")).clicked() {
+        if ui.button(crate::icons::rich(tr("🔍 Phóng tới file này"))).clicked() {
             cmds.push(Cmd::Action(DirAction::Fit(f.id)));
             ui.close();
         }
-        if ui.button(tr("🎯 Chỉ hiện file này")).clicked() {
+        if ui.button(crate::icons::rich(tr("🎯 Chỉ hiện file này"))).clicked() {
             cmds.push(Cmd::Solo(f.id));
             ui.close();
         }
         let others: Vec<&ModelFile> = dir.files.iter().filter(|o| o.id != f.id && o.part.is_some()).collect();
         if !others.is_empty() {
-            ui.menu_button(tr("⚖ So sánh: file này là bản cũ, bản mới là…"), |ui| {
+            ui.menu_button(crate::icons::rich(tr("⚖ So sánh: file này là bản cũ, bản mới là…")), |ui| {
                 for o in others {
                     if ui.button(o.display()).clicked() {
                         cmds.push(Cmd::Action(DirAction::Compare(f.id, o.id)));
@@ -717,13 +717,13 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, can_delete_remot
             ui.close();
         }
     }
-    if ui.button(tr("✏ Đổi tên")).clicked() {
+    if ui.button(crate::icons::rich(tr("✏ Đổi tên"))).clicked() {
         cmds.push(Cmd::StartRename(Item::File(f.id)));
         ui.close();
     }
     color_menu(ui, Item::File(f.id), f.color, f.transparency, cmds);
     if !dir.folders.is_empty() {
-        ui.menu_button(tr("📁 Chuyển vào thư mục"), |ui| {
+        ui.menu_button(crate::icons::rich(tr("📁 Chuyển vào thư mục")), |ui| {
             for fo in &dir.folders {
                 if ui.add_enabled(f.folder != Some(fo.id), egui::Button::new(&fo.name)).clicked() {
                     cmds.push(Cmd::Move(Item::File(f.id), Some(fo.id)));
@@ -737,7 +737,7 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, can_delete_remot
         });
     }
     ui.separator();
-    if loaded && ui.button(tr("⏏ Unload (bỏ khỏi mô hình, giữ trong danh sách)")).clicked() {
+    if loaded && ui.button(crate::icons::rich(tr("⏏ Unload (bỏ khỏi mô hình, giữ trong danh sách)"))).clicked() {
         cmds.push(Cmd::Action(DirAction::Unload(f.id)));
         ui.close();
     }
@@ -755,7 +755,7 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, can_delete_remot
 
 /// Menu màu: bảng chọn màu, bên cạnh là thanh kéo độ trong suốt 0–100 %.
 fn color_menu(ui: &mut egui::Ui, item: Item, current: Option<[u8; 3]>, transparency: Option<u8>, cmds: &mut Vec<Cmd>) {
-    ui.menu_button(tr("🎨 Màu hiển thị"), |ui| {
+    ui.menu_button(crate::icons::rich(tr("🎨 Màu hiển thị")), |ui| {
         let mut out = ColorEdit::default();
         color_transparency_editor(ui, current, transparency, &mut out);
         if let Some(c) = out.color {
@@ -827,7 +827,7 @@ fn color_dot(ui: &mut egui::Ui, c: [u8; 3]) {
 
 /// Nút con mắt bật/tắt.
 fn eye(ui: &mut egui::Ui, on: bool) -> egui::Response {
-    let text = if on { RichText::new("👁") } else { RichText::new("👁").color(Color32::from_gray(185)) };
+    let text = if on { RichText::new("\u{E220}") } else { RichText::new("\u{E220}").color(Color32::from_gray(185)) };
     ui.add(egui::Button::new(text).frame(false)).on_hover_text(if on { tr("Đang hiện – bấm để ẩn") } else { tr("Đang ẩn – bấm để hiện") })
 }
 

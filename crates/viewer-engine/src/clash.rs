@@ -31,8 +31,8 @@ impl Set {
     pub fn label(self, dir: &Directory) -> String {
         match self {
             Set::All => tr("Tất cả file đang nạp").into(),
-            Set::Folder(id) => format!("📁 {}", dir.folder_name(Some(id))),
-            Set::File(id) => dir.file(id).map(|f| format!("📄 {}", f.display())).unwrap_or_else(|| tr("(file đã gỡ)").into()),
+            Set::Folder(id) => format!("\u{E24A} {}", dir.folder_name(Some(id))),
+            Set::File(id) => dir.file(id).map(|f| format!("\u{E23A} {}", f.display())).unwrap_or_else(|| tr("(file đã gỡ)").into()),
         }
     }
 
@@ -356,7 +356,7 @@ pub fn clash_window(app: &mut ViewerApp, ctx: &egui::Context) {
                             focus = Some(k);
                         }
                         ui.weak(format!("{:.0} mm", cl.depth * 1000.0));
-                        if ui.small_button("📝").on_hover_text(tr("Tạo ghi chú tại chỗ va chạm")).clicked() {
+                        if ui.small_button("\u{E34C}").on_hover_text(tr("Tạo ghi chú tại chỗ va chạm")).clicked() {
                             note = Some(k);
                         }
                     });

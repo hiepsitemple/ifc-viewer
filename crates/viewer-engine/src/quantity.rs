@@ -469,7 +469,7 @@ pub fn quantity_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     }
                 }
             });
-            if ui.button("↻").on_hover_text(tr("Tính lại (sau khi ẩn / hiện, chọn khác)")).clicked() {
+            if ui.button("\u{E036}").on_hover_text(tr("Tính lại (sau khi ẩn / hiện, chọn khác)")).clicked() {
                 q.dirty = true;
             }
         });

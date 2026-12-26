@@ -72,7 +72,7 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
             ui.add_space(4.0);
             egui::Grid::new("project-members").num_columns(3).striped(true).show(ui, |ui| {
                 for m in &st.members {
-                    let icon = if m.team_id.is_some() { "👥" } else { "👤" };
+                    let icon = if m.team_id.is_some() { "\u{E4D6}" } else { "\u{E4C2}" };
                     ui.label(format!("{icon} {}", m.name));
                     let is_me = me.is_some_and(|(id, admin)| !admin && m.user_id == Some(id));
                     if m.fixed {
@@ -93,7 +93,7 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
                         if role != m.role {
                             set = Some(SetProjectMember { user_id: m.user_id, team_id: m.team_id, role });
                         }
-                        if ui.add_enabled(!is_me, egui::Button::new("✖").small()).on_hover_text(tr("Bỏ khỏi dự án")).clicked() {
+                        if ui.add_enabled(!is_me, egui::Button::new("\u{E4F8}").small()).on_hover_text(tr("Bỏ khỏi dự án")).clicked() {
                             remove = Some((m.user_id, m.team_id));
                         }
                     }
@@ -106,12 +106,12 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
             ui.separator();
             ui.strong(tr("➕ Thêm người hoặc nhóm"));
             ui.horizontal(|ui| {
-                ui.label("🔍");
+                ui.label("\u{E30C}");
                 ui.add(egui::TextEdit::singleline(&mut st.filter).hint_text(tr("tìm tên")).desired_width(150.0));
             });
             let f = st.filter.to_lowercase();
             let label = |p: Pick, people: &People| match p {
-                Pick::User(id) => people.users.iter().find(|u| u.id == id).map(|u| format!("👤 {} ({})", u.display_name, u.username)),
+                Pick::User(id) => people.users.iter().find(|u| u.id == id).map(|u| format!("\u{E4C2} {} ({})", u.display_name, u.username)),
                 Pick::Team(id) => people.teams.iter().find(|t| t.id == id).map(|t| trf!("👥 Nhóm {}", t.name)),
             };
             let already = |p: Pick, members: &[ProjectMember]| match p {
@@ -132,7 +132,7 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     }) {
                         let p = Pick::User(u.id);
                         if !already(p, &st.members) {
-                            ui.selectable_value(&mut st.pick, Some(p), format!("👤 {} ({})", u.display_name, u.username));
+                            ui.selectable_value(&mut st.pick, Some(p), format!("\u{E4C2} {} ({})", u.display_name, u.username));
                         }
                     }
                 });
@@ -195,7 +195,7 @@ pub fn teams_window(app: &mut ViewerApp, ctx: &egui::Context) {
         let st = &mut app.server.teams;
         ui.weak(tr("Xem: chỉ xem danh sách · Sửa: thêm người mới, tạo dự án nhóm · Quản lý: đổi quyền, bỏ người."));
         ui.horizontal(|ui| {
-            ui.label("🔍");
+            ui.label("\u{E30C}");
             ui.add(egui::TextEdit::singleline(&mut st.filter).hint_text(tr("tìm người để thêm")).desired_width(160.0));
         });
         let f = st.filter.to_lowercase();
@@ -210,7 +210,7 @@ pub fn teams_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     .show(ui, |ui| {
                         egui::Grid::new(("team-members", t.id)).num_columns(3).striped(true).show(ui, |ui| {
                             for m in &t.members {
-                                ui.label(format!("👤 {} ({})", m.display_name, m.username));
+                                ui.label(format!("\u{E4C2} {} ({})", m.display_name, m.username));
                                 let is_me = m.user_id == me.user.id;
                                 if manager && !is_me {
                                     let mut role = m.role;
@@ -222,7 +222,7 @@ pub fn teams_window(app: &mut ViewerApp, ctx: &egui::Context) {
                                     if role != m.role {
                                         set = Some((t.id, m.user_id, role));
                                     }
-                                    if ui.small_button("✖").on_hover_text(tr("Bỏ khỏi nhóm")).clicked() {
+                                    if ui.small_button("\u{E4F8}").on_hover_text(tr("Bỏ khỏi nhóm")).clicked() {
                                         remove = Some((t.id, m.user_id));
                                     }
                                 } else {
@@ -253,7 +253,7 @@ pub fn teams_window(app: &mut ViewerApp, ctx: &egui::Context) {
                                     ui.selectable_value(role, *r, crate::i18n::role(*r));
                                 }
                             });
-                            if ui.add_enabled(pick.is_some(), egui::Button::new(tr("➕ Thêm vào nhóm"))).clicked() {
+                            if ui.add_enabled(pick.is_some(), egui::Button::new(crate::icons::rich(tr("➕ Thêm vào nhóm")))).clicked() {
                                 if let Some(u) = pick.take() {
                                     set = Some((t.id, u, *role));
                                 }

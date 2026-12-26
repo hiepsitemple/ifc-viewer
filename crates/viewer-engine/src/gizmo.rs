@@ -272,7 +272,7 @@ pub fn draw_cut_preview(painter: &egui::Painter, vp: &Mat4, rect: Rect, pointer:
     }
     // Cái kéo đặt giữa ô vuông, đúng điểm sẽ cắt.
     let font = egui::FontId::proportional(18.0);
-    painter.text(pointer, egui::Align2::CENTER_CENTER, "✂", font, Color32::BLACK);
+    painter.text(pointer, egui::Align2::CENTER_CENTER, "\u{EAE0}", font, Color32::BLACK);
 }
 
 /// Màu viền của mặt cắt (theo trục nếu vuông góc với trục, ngược lại đen).
