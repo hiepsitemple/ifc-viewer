@@ -219,3 +219,27 @@ fn materials_become_property_set() {
     assert_eq!(value(b, "Profile").as_deref(), Some("HEA200"));
     assert_eq!(value(b, "Bộ vật liệu").as_deref(), Some("Thep hinh"));
 }
+
+/// Tekla: dầm/cột cắt vát là `IfcBooleanClippingResult`, style gắn vào khối gốc bên trong.
+/// Màu phải lấy từ khối gốc, không rơi về màu mặc định theo loại.
+#[test]
+fn clipped_solid_keeps_inner_style_color() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/nha-mau-2-tang.ifc");
+    let text = std::fs::read_to_string(path).unwrap();
+    // Tường trục 1: thay khối #114 (có style) bằng phép cắt lồng hai lần quanh nó; mặt cắt nằm xa, không cắt gì.
+    let text = text.replace(
+        "#116=IFCSHAPEREPRESENTATION(#6,'Body','SweptSolid',(#114));",
+        "#99101=IFCCARTESIANPOINT((0.,0.,50.));\n\
+#99102=IFCAXIS2PLACEMENT3D(#99101,#1,#2);\n\
+#99103=IFCPLANE(#99102);\n\
+#99104=IFCHALFSPACESOLID(#99103,.F.);\n\
+#99105=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#114,#99104);\n\
+#99106=IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,#99105,#99104);\n\
+#116=IFCSHAPEREPRESENTATION(#6,'Body','Clipping',(#99106));",
+    );
+    assert!(text.contains("#99106"));
+    let l = load(text.as_bytes(), &|_| {}).expect("load");
+    let wall_1 = find(&l.model, "Tường trục 1");
+    let v = l.geometry.vertices.iter().find(|v| v.element == wall_1).expect("tường có hình");
+    assert_eq!(v.color, [237, 230, 214, 255]);
+}

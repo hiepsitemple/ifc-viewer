@@ -4,6 +4,9 @@
 //! 1. Style gắn trực tiếp vào geometry item (hoặc vào vật liệu nếu sub-mesh theo lớp vật liệu).
 //! 2. Màu vật liệu gán cho phần tử (`IfcRelAssociatesMaterial`).
 //! 3. Màu mặc định theo lớp IFC ([`default_color`]).
+//!
+//! Kết quả phép cắt (`IfcBooleanResult` / `IfcBooleanClippingResult`, Tekla dùng cho dầm cột cắt vát)
+//! thường không có style riêng: style nằm ở toán hạng đầu (khối gốc). Khi đó lấy màu của khối gốc.
 
 use ifc_lite_core::{keyword_eq, EntityDecoder, EntityScanner};
 use rustc_hash::FxHashMap;
@@ -32,12 +35,15 @@ impl StyleIndex {
 
     pub fn build(content: &[u8], decoder: &mut EntityDecoder) -> Self {
         let mut styled = Vec::new();
+        let mut booleans = Vec::new();
         let mut mat_defs = Vec::new();
         let mut assoc = Vec::new();
         let mut scanner = EntityScanner::new(content);
         while let Some((_, t, s, e)) = scanner.next_entity() {
             if keyword_eq(t, "IFCSTYLEDITEM") {
                 styled.push((s, e));
+            } else if keyword_eq(t, "IFCBOOLEANCLIPPINGRESULT") || keyword_eq(t, "IFCBOOLEANRESULT") {
+                booleans.push((s, e));
             } else if keyword_eq(t, "IFCMATERIALDEFINITIONREPRESENTATION") {
                 mat_defs.push((s, e));
             } else if keyword_eq(t, "IFCRELASSOCIATESMATERIAL") {
@@ -53,6 +59,35 @@ impl StyleIndex {
             let Some(target) = item.get_ref(0) else { continue };
             if let Some(c) = first_color(decoder, &refs(&item, 1), &mut memo) {
                 idx.item_colors.insert(target, c);
+            }
+        }
+
+        // Phép cắt không có style riêng: lấy màu của toán hạng đầu (đệ quy qua các phép cắt lồng nhau).
+        let mut first_operand: FxHashMap<u32, u32> = FxHashMap::default();
+        let mut boolean_ids = Vec::new();
+        for (s, e) in booleans {
+            let Ok(b) = decoder.decode_at(s, e) else { continue };
+            if let Some(first) = b.get_ref(1) {
+                first_operand.insert(b.id, first);
+                boolean_ids.push(b.id);
+            }
+        }
+        for id in boolean_ids {
+            if idx.item_colors.contains_key(&id) {
+                continue;
+            }
+            let mut cur = id;
+            for _ in 0..32 {
+                match first_operand.get(&cur) {
+                    Some(&next) => {
+                        if let Some(c) = idx.item_colors.get(&next).copied() {
+                            idx.item_colors.insert(id, c);
+                            break;
+                        }
+                        cur = next;
+                    }
+                    None => break,
+                }
             }
         }
 
