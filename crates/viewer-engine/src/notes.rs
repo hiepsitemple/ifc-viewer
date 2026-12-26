@@ -217,9 +217,10 @@ fn fields(m: &IfcModel, e: ElementIndex) -> Vec<Field> {
             let v = prop.value.to_string();
             let v = match &prop.unit {
                 Some(u) if v != "—" => format!("{v} {u}"),
-                _ => v,
+                // "Có" / "Không" của giá trị đúng-sai cũng được dịch.
+                _ => crate::i18n::tr_dyn(&v),
             };
-            push(&ps.name, &prop.name, Some(v));
+            push(&ps.name, &crate::i18n::tr_dyn(&prop.name), Some(v));
         }
     }
     out

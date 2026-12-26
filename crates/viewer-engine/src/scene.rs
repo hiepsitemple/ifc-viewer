@@ -356,6 +356,26 @@ impl Scene {
         !self.multi.is_empty() || !self.selected_ranges.is_empty()
     }
 
+    /// Các mục được chọn trực tiếp (không kể phần tử con): cấu kiện, assembly, tầng…
+    /// Chọn cả file thì là các phần tử cấp cao nhất có hình của file đó.
+    pub fn selection_roots(&self) -> Vec<ElementIndex> {
+        let mut out: Vec<ElementIndex> = self.multi.iter().copied().collect();
+        if let Some(s) = self.selected {
+            out.push(s);
+        }
+        for r in &self.selected_ranges {
+            for e in r.clone() {
+                let el = self.model.element(e);
+                if el.has_geometry && el.parent.is_none_or(|p| self.model.element(p).is_spatial) {
+                    out.push(e);
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// Các phần tử đang chọn có hình (để ẩn / cô lập / phóng tới).
     pub fn selection_elements(&self) -> Vec<ElementIndex> {
         let mut out: Vec<ElementIndex> = self.selected_ranges.iter().flat_map(|r| r.clone()).collect();

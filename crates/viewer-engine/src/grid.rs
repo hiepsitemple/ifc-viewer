@@ -1,5 +1,7 @@
 //! Vẽ lưới trục (`IfcGrid`) lên khung 3D: đường gạch chấm và vòng tròn ghi tên trục ở hai đầu.
 
+use std::collections::BTreeSet;
+
 use egui::{Color32, Pos2, Rect, Stroke};
 use glam::{Mat4, Vec3, Vec4};
 
@@ -49,8 +51,75 @@ fn dashed(painter: &egui::Painter, a: Pos2, b: Pos2, stroke: Stroke) {
     }
 }
 
-pub fn draw(painter: &egui::Painter, scene: &Scene, vp: &Mat4, rect: Rect, dark: bool) {
-    let lines = &scene.geometry.grid_lines;
+/// Khoá cao độ của một đường trục (cm, toạ độ cảnh).
+fn level_key(z: f32) -> i64 {
+    (z as f64 * 100.0).round() as i64
+}
+
+/// Các cao độ có lưới trục: (khoá, cao độ thật theo file, mét), từ thấp lên cao.
+pub fn levels(scene: &Scene) -> Vec<(i64, f64)> {
+    let oz = scene.geometry.origin[2];
+    let mut keys: Vec<i64> = scene.geometry.grid_lines.iter().filter(|l| !scene.in_hidden_file(l.element)).map(|l| level_key(l.start[2])).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    keys.into_iter().map(|k| (k, k as f64 / 100.0 + oz)).collect()
+}
+
+/// Cao độ đang hiện: lựa chọn của người dùng, hoặc mặc định một cao độ gần ±0.000 nhất.
+pub fn shown_levels(scene: &Scene, chosen: &Option<BTreeSet<i64>>) -> BTreeSet<i64> {
+    let all = levels(scene);
+    if let Some(c) = chosen {
+        if all.iter().any(|(k, _)| c.contains(k)) {
+            return c.clone();
+        }
+    }
+    all.iter()
+        .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+        .map(|(k, _)| BTreeSet::from([*k]))
+        .unwrap_or_default()
+}
+
+/// Danh sách tích chọn cao độ lưới trục (menu chuột phải của nút Lưới trục và của khung 3D).
+pub fn level_menu(ui: &mut egui::Ui, scene: &Scene, chosen: &mut Option<BTreeSet<i64>>, show: &mut bool) {
+    let all = levels(scene);
+    if all.is_empty() {
+        ui.weak(crate::i18n::tr("File không có lưới trục"));
+        return;
+    }
+    let mut shown = shown_levels(scene, chosen);
+    let mut changed = false;
+    ui.weak(crate::i18n::tr("Cao độ hiện lưới trục:"));
+    for (k, z) in all.iter().rev() {
+        let mut on = shown.contains(k);
+        if ui.checkbox(&mut on, format!("{z:+.3} m")).changed() {
+            if on {
+                shown.insert(*k);
+            } else {
+                shown.remove(k);
+            }
+            changed = true;
+        }
+    }
+    ui.separator();
+    ui.horizontal(|ui| {
+        if ui.small_button(crate::i18n::tr("Tất cả")).clicked() {
+            shown = all.iter().map(|(k, _)| *k).collect();
+            changed = true;
+        }
+        if ui.small_button(crate::i18n::tr("Mặc định")).clicked() {
+            *chosen = None;
+            shown = shown_levels(scene, chosen);
+            *show = true;
+        }
+    });
+    if changed {
+        *show = !shown.is_empty() || *show;
+        *chosen = Some(shown);
+    }
+}
+
+pub fn draw(painter: &egui::Painter, scene: &Scene, vp: &Mat4, rect: Rect, dark: bool, levels: &BTreeSet<i64>) {
+    let lines: Vec<_> = scene.geometry.grid_lines.iter().filter(|l| levels.contains(&level_key(l.start[2]))).collect();
     if lines.is_empty() {
         return;
     }
@@ -61,7 +130,7 @@ pub fn draw(painter: &egui::Painter, scene: &Scene, vp: &Mat4, rect: Rect, dark:
     // Nhiều lưới cùng trục ở các cao độ khác nhau (Tekla xuất mỗi cao độ một lưới):
     // vẽ mọi đường, nhưng chỉ ghi tên ở lưới thấp nhất.
     let mut labelled: Vec<(&str, [f32; 2], [f32; 2], f32)> = Vec::new();
-    for l in lines {
+    for &l in &lines {
         if scene.in_hidden_file(l.element) {
             continue;
         }
@@ -72,7 +141,7 @@ pub fn draw(painter: &egui::Painter, scene: &Scene, vp: &Mat4, rect: Rect, dark:
         }
     }
     let stroke = Stroke::new(1.0, line_color);
-    for l in lines {
+    for &l in &lines {
         if scene.in_hidden_file(l.element) {
             continue;
         }

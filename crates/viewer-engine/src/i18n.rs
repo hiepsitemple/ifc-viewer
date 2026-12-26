@@ -148,8 +148,87 @@ pub fn tr_dyn(key: &str) -> String {
     match table().get(key) {
         Some(row) if !row[col].is_empty() => row[col].clone(),
         Some(row) => row[0].clone(),
-        None => key.to_owned(),
+        None if col == 0 => key.to_owned(),
+        None => tr_template(key, col).unwrap_or_else(|| key.to_owned()),
     }
+}
+
+/// Chuỗi có tham số đã điền sẵn (ví dụ lỗi server "mật khẩu tối thiểu 8 ký tự"): tìm mẫu
+/// trong bảng có cùng phần chữ (`{…}` khớp với bất kỳ đoạn nào), rồi điền lại tham số vào
+/// bản dịch theo tên (hoặc theo thứ tự với `{}`).
+fn tr_template(text: &str, col: usize) -> Option<String> {
+    for (key, row) in table() {
+        if !key.contains('{') || row[col].is_empty() {
+            continue;
+        }
+        let Some(values) = match_template(key, text) else { continue };
+        let mut out = row[col].clone();
+        // Giá trị cũng có thể là chữ cần dịch (ví dụ tên quyền "Sửa").
+        let values: Vec<(String, String)> = values
+            .into_iter()
+            .map(|(n, v)| {
+                let t = table().get(v.as_str()).map(|r| if r[col].is_empty() { v.clone() } else { r[col].clone() }).unwrap_or(v);
+                (n, t)
+            })
+            .collect();
+        let mut anon = values.iter().filter(|(n, _)| n.is_empty()).map(|(_, v)| v.as_str());
+        for (name, value) in &values {
+            if !name.is_empty() {
+                out = out.replace(&format!("{{{name}}}"), value);
+            }
+        }
+        while let Some(i) = out.find("{}") {
+            let Some(v) = anon.next() else { break };
+            out.replace_range(i..i + 2, v);
+        }
+        return Some(out);
+    }
+    None
+}
+
+/// Khớp `text` với mẫu `key` (`{ten}` / `{}` là chỗ trống). Trả về (tên, giá trị) theo thứ tự.
+fn match_template(key: &str, text: &str) -> Option<Vec<(String, String)>> {
+    // Tách mẫu thành các đoạn chữ cố định và tên tham số.
+    let mut parts: Vec<(&str, Option<&str>)> = Vec::new();
+    let mut rest = key;
+    while let Some(a) = rest.find('{') {
+        let b = rest[a..].find('}')? + a;
+        let name = rest[a + 1..b].split(':').next().unwrap_or("");
+        parts.push((&rest[..a], Some(name)));
+        rest = &rest[b + 1..];
+    }
+    parts.push((rest, None));
+    let mut pos = 0;
+    let mut values = Vec::new();
+    let mut pending: Option<&str> = None;
+    for (lit, name) in parts {
+        match pending.take() {
+            None => {
+                if !text[pos..].starts_with(lit) {
+                    return None;
+                }
+                pos += lit.len();
+            }
+            Some(n) => {
+                // Tham số trước đó kéo dài tới lần xuất hiện đầu tiên của đoạn chữ này
+                // (đoạn cuối thì phải khớp đúng phần đuôi).
+                let at = if name.is_none() {
+                    if !text[pos..].ends_with(lit) {
+                        return None;
+                    }
+                    text.len() - lit.len()
+                } else if lit.is_empty() {
+                    return None;
+                } else {
+                    pos + text[pos..].find(lit)?
+                };
+                values.push((n.to_owned(), text[pos..at].to_owned()));
+                pos = at + lit.len();
+            }
+        }
+        pending = name;
+    }
+    (pos == text.len()).then_some(values)
 }
 
 /// Điền tham số vào mẫu đã dịch: `{}` theo thứ tự, `{0}` theo vị trí, `{ten}` theo tên,
@@ -217,6 +296,16 @@ macro_rules! trf {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn filled_in_messages_are_matched_against_templates() {
+        let v = super::match_template("mật khẩu tối thiểu {MIN_PASSWORD} ký tự", "mật khẩu tối thiểu 8 ký tự").unwrap();
+        assert_eq!(v, vec![("MIN_PASSWORD".to_owned(), "8".to_owned())]);
+        let v = super::match_template("cần quyền \"{}\" trong dự án", "cần quyền \"Sửa\" trong dự án").unwrap();
+        assert_eq!(v[0].1, "Sửa");
+        assert!(super::match_template("mật khẩu tối thiểu {n} ký tự", "tên nhóm đã có").is_none());
+        assert!(super::match_template("{n} ghi chú", "3 ghi chú khác").is_none());
+    }
+
     use super::*;
 
     #[test]

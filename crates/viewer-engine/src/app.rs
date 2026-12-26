@@ -221,6 +221,8 @@ pub struct ViewerApp {
     section_selected: bool,
     /// Công cụ kéo ✂: bấm lên bề mặt để đặt mặt cắt.
     pub(crate) cut_tool: bool,
+    /// Cao độ lưới trục đang hiện (`None`: mặc định một cao độ gần ±0.000 nhất).
+    pub(crate) grid_levels: Option<std::collections::BTreeSet<i64>>,
     /// Yêu cầu mở mục "Mặt cắt" ở bảng phải (một lần).
     pub(crate) open_section_panel: bool,
     /// Đối tượng dưới chuột khi mở menu chuột phải.
@@ -357,6 +359,7 @@ impl ViewerApp {
             gizmo_drag: None,
             section_selected: false,
             cut_tool: false,
+            grid_levels: None,
             open_section_panel: false,
             context: None,
             cut_hover: None,
@@ -866,7 +869,7 @@ impl ViewerApp {
             }
             Err(e) => {
                 let name = meta.map(|m| m.name).unwrap_or_default();
-                self.notify(trf!("Không mở được {name}: {e}"; name = name, e = e), true);
+                self.notify(trf!("Không mở được {name}: {e}"; name = name, e = crate::i18n::tr_dyn(&e)), true);
             }
         }
         self.pump_queue(ctx);
@@ -1244,7 +1247,7 @@ impl ViewerApp {
         if response.drag_stopped() {
             if let (Some((r, crossing)), Some(scene)) = (box_rect.filter(|_| self.box_select.is_some()), &mut self.scene) {
                 if r.width() > 3.0 || r.height() > 3.0 {
-                    let mut list = box_pick(scene, &vp, rect, r, crossing);
+                    let mut list = box_pick(scene, &vp, rect, r, crossing, &self.section.planes());
                     if self.prefs.select_assemblies {
                         list = list.into_iter().map(|e| scene.assembly_of(e)).collect();
                         list.sort_unstable();
@@ -1470,7 +1473,8 @@ impl ViewerApp {
         }
         if self.prefs.show_grid {
             if let Some(scene) = &self.scene {
-                crate::grid::draw(&painter, scene, &vp, rect, self.prefs.background.is_dark());
+                let levels = crate::grid::shown_levels(scene, &self.grid_levels);
+                crate::grid::draw(&painter, scene, &vp, rect, self.prefs.background.is_dark(), &levels);
             }
         }
         if self.notes.visible {
@@ -1803,6 +1807,12 @@ impl ViewerApp {
             item(ui, tr("✂ Tắt mặt cắt"), Cmd::SectionOff);
         }
         item(ui, tr("📷 Lưu view này"), Cmd::SaveView);
+        if !scene.geometry.grid_lines.is_empty() {
+            ui.separator();
+            ui.menu_button(crate::icons::rich(tr("▦ Cao độ lưới trục")), |ui| {
+                crate::grid::level_menu(ui, scene, &mut self.grid_levels, &mut self.prefs.show_grid);
+            });
+        }
         color_cmd.or(cmd)
     }
 
@@ -1852,9 +1862,11 @@ impl ViewerApp {
             }
             Cmd::AddNoteSelection(e, p) => {
                 let Some(scene) = &self.scene else { return };
+                // Một ghi chú cho mỗi mục được chọn (cấu kiện hoặc cả assembly), không phải
+                // cho từng phần tử con của assembly.
                 let mut targets = vec![(e, p)];
-                for x in scene.selection_elements() {
-                    let b = &scene.geometry.element_bounds[x as usize];
+                for x in scene.selection_roots() {
+                    let b = scene.bounds_of(x);
                     if x != e && b.is_valid() {
                         // Chỉ vào giữa mặt trên của hộp bao (dầm, cột: dễ thấy mũi tên).
                         let c = b.center();
@@ -1987,8 +1999,10 @@ impl ViewerApp {
 pub(crate) const GHOST: u8 = 75;
 
 /// Chọn phần tử bằng khung: `crossing` = chạm khung là chọn, ngược lại phải nằm trọn trong
-/// khung (theo hộp bao của phần tử chiếu lên màn hình).
-fn box_pick(scene: &Scene, vp: &glam::Mat4, viewport: Rect, sel: Rect, crossing: bool) -> Vec<ifc_core::ElementIndex> {
+/// khung. Hộp bao chỉ dùng để loại nhanh; quyết định cuối cùng theo đúng các tam giác của
+/// phần tử (hộp bao của dầm xiên, giằng chéo lớn hơn nhiều so với hình thật). Phần bị mặt
+/// cắt bỏ đi không tính.
+fn box_pick(scene: &Scene, vp: &glam::Mat4, viewport: Rect, sel: Rect, crossing: bool, clip: &crate::section::ClipPlanes) -> Vec<ifc_core::ElementIndex> {
     let to_screen = |p: Vec3| -> Option<Pos2> {
         let c = *vp * p.extend(1.0);
         if c.w <= 1e-6 {
@@ -2000,6 +2014,7 @@ fn box_pick(scene: &Scene, vp: &glam::Mat4, viewport: Rect, sel: Rect, crossing:
             viewport.top() + (1.0 - n.y) * 0.5 * viewport.height(),
         ))
     };
+    let no_clip = clip.planes.is_empty();
     let mut out = Vec::new();
     for (i, b) in scene.geometry.element_bounds.iter().enumerate() {
         let e = i as ifc_core::ElementIndex;
@@ -2020,12 +2035,75 @@ fn box_pick(scene: &Scene, vp: &glam::Mat4, viewport: Rect, sel: Rect, crossing:
                 None => behind = true,
             }
         }
-        let hit = if crossing { !behind && r.intersects(sel) } else { !behind && sel.contains_rect(r) };
+        // Loại nhanh / nhận nhanh theo hộp bao.
+        if !behind && !r.intersects(sel) {
+            continue;
+        }
+        if !behind && no_clip && sel.contains_rect(r) {
+            out.push(e);
+            continue;
+        }
+        let hit = if crossing {
+            scene.pick.any_triangle(&scene.geometry, e, |t| {
+                if !no_clip && !t.iter().any(|&p| clip.keeps(p)) {
+                    return false;
+                }
+                match (to_screen(t[0]), to_screen(t[1]), to_screen(t[2])) {
+                    (Some(a), Some(b), Some(c)) => triangle_hits_rect([a, b, c], sel),
+                    _ => false,
+                }
+            })
+        } else {
+            // Nằm trọn: mọi đỉnh còn lại (không bị cắt) đều ở trước camera và trong khung.
+            let mut any = false;
+            let outside = scene.pick.any_triangle(&scene.geometry, e, |t| {
+                t.iter().any(|&p| {
+                    if !no_clip && !clip.keeps(p) {
+                        return false;
+                    }
+                    any = true;
+                    !to_screen(p).is_some_and(|s| sel.contains(s))
+                })
+            });
+            any && !outside
+        };
         if hit {
             out.push(e);
         }
     }
     out
+}
+
+/// Tam giác (toạ độ màn hình) có chạm hình chữ nhật không.
+fn triangle_hits_rect(t: [Pos2; 3], r: Rect) -> bool {
+    if t.iter().any(|&p| r.contains(p)) {
+        return true;
+    }
+    let tb = Rect::from_points(&t);
+    if !tb.intersects(r) {
+        return false;
+    }
+    let cross = |o: Pos2, a: Pos2, b: Pos2| (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+    let corners = [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()];
+    // Một góc khung nằm trong tam giác.
+    let inside = |p: Pos2| {
+        let (d1, d2, d3) = (cross(t[0], t[1], p), cross(t[1], t[2], p), cross(t[2], t[0], p));
+        let neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+        let pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+        !(neg && pos)
+    };
+    if corners.iter().any(|&c| inside(c)) {
+        return true;
+    }
+    // Cạnh tam giác cắt cạnh khung.
+    let seg = |p1: Pos2, p2: Pos2, q1: Pos2, q2: Pos2| {
+        let d1 = cross(q1, q2, p1);
+        let d2 = cross(q1, q2, p2);
+        let d3 = cross(p1, p2, q1);
+        let d4 = cross(p1, p2, q2);
+        (d1 > 0.0) != (d2 > 0.0) && (d3 > 0.0) != (d4 > 0.0)
+    };
+    (0..3).any(|i| (0..4).any(|j| seg(t[i], t[(i + 1) % 3], corners[j], corners[(j + 1) % 4])))
 }
 
 fn pick_scene(scene: &Scene, camera: &OrbitCamera, section: &SectionMode, ndc: GVec2, aspect: f32) -> Option<crate::picking::Hit> {
@@ -2254,4 +2332,23 @@ pub(crate) fn decode_png(bytes: &[u8]) -> Result<egui::ColorImage, String> {
         }
         png::ColorType::Indexed => return Err("bảng màu chưa được mở rộng".into()),
     })
+}
+
+#[cfg(test)]
+mod box_tests {
+    use super::triangle_hits_rect;
+    use egui::{Pos2, Rect};
+
+    #[test]
+    fn a_long_diagonal_only_hits_boxes_it_actually_crosses() {
+        // Thanh xiên mảnh từ (0,0) tới (100,100): hộp bao phủ cả khung (60..80, 10..30)
+        // nhưng hình thật không đi qua đó.
+        let t = [Pos2::new(0.0, 0.0), Pos2::new(100.0, 100.0), Pos2::new(101.0, 100.0)];
+        assert!(!triangle_hits_rect(t, Rect::from_min_max(Pos2::new(60.0, 10.0), Pos2::new(80.0, 30.0))));
+        // Khung cắt ngang qua thân thanh (không chứa đỉnh nào).
+        assert!(triangle_hits_rect(t, Rect::from_min_max(Pos2::new(40.0, 45.0), Pos2::new(60.0, 55.0))));
+        // Khung nằm hẳn bên trong một tam giác lớn.
+        let big = [Pos2::new(0.0, 0.0), Pos2::new(200.0, 0.0), Pos2::new(0.0, 200.0)];
+        assert!(triangle_hits_rect(big, Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(20.0, 20.0))));
+    }
 }

@@ -62,13 +62,16 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
             }
             let grid_lines = app.scene.as_ref().map_or(0, |s| s.geometry.grid_lines.len());
             let grid_hint = if grid_lines > 0 { trf!("Hiện / ẩn lưới trục ({n} trục)"; n = grid_lines) } else { tr("File không có lưới trục").to_owned() };
-            if ui
+            let grid_btn = ui
                 .add_enabled(grid_lines > 0, egui::Button::selectable(app.prefs.show_grid && grid_lines > 0, crate::icons::rich(tr("▦ Lưới trục"))))
-                .on_hover_text(grid_hint)
-                .on_disabled_hover_text(tr("File không có lưới trục"))
-                .clicked()
-            {
+                .on_hover_text(format!("{grid_hint}\n{}", tr("Chuột phải: chọn cao độ hiện lưới trục")))
+                .on_disabled_hover_text(tr("File không có lưới trục"));
+            if grid_btn.clicked() {
                 app.prefs.show_grid = !app.prefs.show_grid;
+            }
+            if let Some(scene) = &app.scene {
+                let (levels, show) = (&mut app.grid_levels, &mut app.prefs.show_grid);
+                grid_btn.context_menu(|ui| crate::grid::level_menu(ui, scene, levels, show));
             }
             ui.separator();
             let cut = egui::Button::selectable(app.cut_tool, tr("✂ Kéo cắt"));
@@ -995,9 +998,28 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 ui.end_row();
             }
         });
-        if let Some(sel) = scene.selected {
+        // Từng mục đang chọn (cấu kiện hoặc assembly), mở ra để xem thuộc tính.
+        let roots = scene.selection_roots();
+        let mut go_storey = None;
+        if !roots.is_empty() {
             ui.separator();
-            ui.weak(trf!("Phần tử bấm sau cùng: {}", scene.model.element(sel).label()));
+            let open = roots.len() <= 3;
+            for &e in roots.iter().take(500) {
+                let el = scene.model.element(e);
+                let title = format!("{} · {}", el.label(), el.ifc_type);
+                egui::CollapsingHeader::new(title).id_salt(("multi-item", e)).default_open(open).show(ui, |ui| {
+                    if let Some(s) = element_details(ui, scene, &app.dir, e, false) {
+                        go_storey = Some(s);
+                    }
+                });
+            }
+            if roots.len() > 500 {
+                ui.weak(trf!("… và {n} mục khác"; n = roots.len() - 500));
+            }
+        }
+        if let Some(s) = go_storey {
+            app.set_selection(Some(s));
+            app.reveal = Some(s);
         }
         return;
     }
@@ -1005,17 +1027,32 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         ui.weak(tr("Bấm vào một đối tượng trong khung 3D hoặc trong cây để xem thuộc tính.\nGiữ Ctrl + bấm hoặc kéo chuột trái quét vùng để chọn nhiều."));
         return;
     };
+    let go_storey = element_details(ui, scene, &app.dir, sel, true);
+    if let Some(s) = go_storey {
+        app.set_selection(Some(s));
+        app.reveal = Some(s);
+    }
+}
+
+/// Thuộc tính của một phần tử (thuộc tính cơ bản, tầng, Pset / Qto). Trả về tầng được bấm.
+fn element_details(
+    ui: &mut egui::Ui,
+    scene: &crate::scene::Scene,
+    dir: &crate::directory::Directory,
+    sel: ifc_core::ElementIndex,
+    open_psets: bool,
+) -> Option<ifc_core::ElementIndex> {
     let m = &scene.model;
     let el = m.element(sel);
     let mut go_storey = None;
-    egui::Grid::new("attrs").num_columns(2).striped(true).show(ui, |ui| {
+    egui::Grid::new(("attrs", sel)).num_columns(2).striped(true).show(ui, |ui| {
         let mut row = |k: &str, v: String| {
             ui.label(RichText::new(k).weak());
             ui.add(egui::Label::new(v).wrap());
             ui.end_row();
         };
-        if app.dir.files.len() > 1 {
-            if let Some(f) = app.dir.file_of(sel) {
+        if dir.files.len() > 1 {
+            if let Some(f) = dir.file_of(sel) {
                 row("File", f.display().to_owned());
             }
         }
@@ -1059,8 +1096,8 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
             PropertySetKind::Quantities => "\u{E7BC}",
         };
         let title = if pset.from_type { format!("{icon} {} (Type)", pset.name) } else { format!("{icon} {}", pset.name) };
-        egui::CollapsingHeader::new(title).id_salt(("pset", pset.express_id, pset.from_type)).default_open(true).show(ui, |ui| {
-            egui::Grid::new(("pset-grid", pset.express_id, pset.from_type)).num_columns(2).striped(true).show(ui, |ui| {
+        egui::CollapsingHeader::new(title).id_salt(("pset", sel, pset.express_id, pset.from_type)).default_open(open_psets).show(ui, |ui| {
+            egui::Grid::new(("pset-grid", sel, pset.express_id, pset.from_type)).num_columns(2).striped(true).show(ui, |ui| {
                 for p in &pset.properties {
                     ui.label(RichText::new(crate::i18n::tr_dyn(&p.name)).weak());
                     let v = match &p.unit {
@@ -1074,10 +1111,7 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
             });
         });
     }
-    if let Some(s) = go_storey {
-        app.set_selection(Some(s));
-        app.reveal = Some(s);
-    }
+    go_storey
 }
 
 // ---------------------------------------------------------------------------
@@ -1149,7 +1183,41 @@ fn notes_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         return;
     }
     let open = list.iter().filter(|n| !n.is_done()).count();
-    ui.label(trf!("{open} đang mở · {} đã xử lý", list.len() - open; open = open));
+    let mut remove_all = false;
+    ui.horizontal(|ui| {
+        ui.label(trf!("{open} đang mở · {} đã xử lý", list.len() - open; open = open));
+        // Xoá tất cả: bấm lần đầu hỏi lại, bấm "Xoá" lần nữa mới xoá.
+        let confirm_id = ui.make_persistent_id("notes-remove-all");
+        let confirming = ui.data(|d| d.get_temp::<bool>(confirm_id)).unwrap_or(false);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if confirming {
+                if ui.small_button(tr("Huỷ")).clicked() {
+                    ui.data_mut(|d| d.remove::<bool>(confirm_id));
+                }
+                let n = list.len();
+                if ui.add(egui::Button::new(RichText::new(trf!("Xoá {n} ghi chú"; n = n)).color(Color32::WHITE)).small().fill(Color32::from_rgb(200, 60, 50))).clicked() {
+                    remove_all = true;
+                    ui.data_mut(|d| d.remove::<bool>(confirm_id));
+                }
+            } else if ui.small_button(crate::icons::rich(tr("🗑 Xoá tất cả"))).on_hover_text(tr("Xoá mọi ghi chú của tập file này")).clicked() {
+                ui.data_mut(|d| d.insert_temp(confirm_id, true));
+            }
+        });
+    });
+    if remove_all {
+        let mut skipped = 0;
+        for n in &list {
+            if app.can_edit_shared(n.author_id) {
+                app.delete_note(n.id);
+            } else {
+                skipped += 1;
+            }
+        }
+        if skipped > 0 {
+            app.notify(trf!("Bỏ qua {n} ghi chú của người khác (chỉ người tạo hoặc người Sửa mới xoá được)"; n = skipped), true);
+        }
+        return;
+    }
     let mut remove = None;
     let mut focus = None;
     let mut toggle = None;

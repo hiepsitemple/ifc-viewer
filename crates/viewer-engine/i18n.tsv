@@ -646,3 +646,22 @@ Hiện / ẩn lưới trục ({n} trục)	Show / hide grid ({n} axes)	Afficher /
 ▦ Lưới trục	▦ Grid	▦ Quadrillage	▦ Rejilla	▦ 通り芯	▦ Сетка осей
 🧊 Cấu kiện	🧊 Parts	🧊 Pièces	🧊 Piezas	🧊 部材	🧊 Детали
 🧩 Assembly	🧩 Assemblies	🧩 Assemblages	🧩 Ensamblajes	🧩 アセンブリ	🧩 Сборки
+Bỏ qua {n} ghi chú của người khác (chỉ người tạo hoặc người Sửa mới xoá được)	Skipped {n} notes by other people (only the author or an Editor can delete them)	{n} notes d’autres personnes ignorées (seul l’auteur ou un Éditeur peut les supprimer)	Se omitieron {n} notas de otras personas (solo el autor o un Editor puede eliminarlas)	他のユーザーのメモ {n} 件をスキップしました（削除できるのは作成者か編集者のみ）	Пропущено заметок других пользователей: {n} (удалить может только автор или редактор)
+Cao độ hiện lưới trục:	Grid levels shown:	Niveaux de quadrillage affichés :	Niveles de rejilla visibles:	表示する通り芯の高さ:	Показывать сетку осей на отметках:
+Chuột phải: chọn cao độ hiện lưới trục	Right-click: choose which levels show the grid	Clic droit : choisir les niveaux du quadrillage	Clic derecho: elegir los niveles de la rejilla	右クリック: 通り芯を表示する高さを選択	Правый клик: выбрать отметки сетки осей
+Mặc định	Default	Par défaut	Predeterminado	既定	По умолчанию
+Xoá mọi ghi chú của tập file này	Delete every note for this set of files	Supprimer toutes les notes de cet ensemble de fichiers	Eliminar todas las notas de este conjunto de archivos	このファイル群のメモをすべて削除	Удалить все заметки этого набора файлов
+Xoá {n} ghi chú	Delete {n} notes	Supprimer {n} notes	Eliminar {n} notas	メモ {n} 件を削除	Удалить заметки: {n}
+… và {n} mục khác	… and {n} more	… et {n} de plus	… y {n} más	… ほか {n} 件	… и ещё {n}
+▦ Cao độ lưới trục	▦ Grid levels	▦ Niveaux du quadrillage	▦ Niveles de rejilla	▦ 通り芯の高さ	▦ Отметки сетки осей
+đăng nhập sai quá nhiều lần, thử lại sau {} phút	too many failed sign-ins, try again in {} min	trop d’échecs de connexion, réessayez dans {} min	demasiados intentos fallidos, vuelva a intentarlo en {} min	ログイン失敗が多すぎます。{} 分後に再試行してください	слишком много неудачных входов, повторите через {} мин
+cần quyền \"{}\" trong dự án	requires the \"{}\" role in the project	rôle \"{}\" requis dans le projet	se requiere el rol \"{}\" en el proyecto	プロジェクトで「{}」権限が必要です	нужна роль \"{}\" в проекте
+dự án chưa có ảnh	the project has no image yet	le projet n’a pas encore d’image	el proyecto aún no tiene imagen	プロジェクトにはまだ画像がありません	у проекта ещё нет изображения
+chỉ người Sửa trở lên mới đổi được ảnh dự án	only Editors or Managers can change the project image	seuls les Éditeurs ou Gestionnaires peuvent changer l’image du projet	solo los Editores o Gestores pueden cambiar la imagen del proyecto	プロジェクト画像を変更できるのは編集者以上のみです	изменять изображение проекта могут только редакторы и менеджеры
+ảnh quá lớn (tối đa 2 MB)	image too large (max 2 MB)	image trop grande (2 Mo max.)	imagen demasiado grande (máx. 2 MB)	画像が大きすぎます（最大 2 MB）	изображение слишком большое (макс. 2 МБ)
+ảnh phải là file PNG	the image must be a PNG file	l’image doit être un fichier PNG	la imagen debe ser un archivo PNG	画像は PNG ファイルである必要があります	изображение должно быть файлом PNG
+mật khẩu tối thiểu {MIN_PASSWORD} ký tự	password must be at least {MIN_PASSWORD} characters	le mot de passe doit contenir au moins {MIN_PASSWORD} caractères	la contraseña debe tener al menos {MIN_PASSWORD} caracteres	パスワードは {MIN_PASSWORD} 文字以上必要です	пароль должен содержать не менее {MIN_PASSWORD} символов
+nhóm còn {projects} dự án: xoá hoặc chuyển dự án trước	the team still has {projects} projects: delete or move them first	l’équipe a encore {projects} projets : supprimez-les ou déplacez-les d’abord	el equipo aún tiene {projects} proyectos: elimínelos o muévalos primero	チームにはまだ {projects} 件のプロジェクトがあります。先に削除または移動してください	в команде ещё есть проекты ({projects}): сначала удалите или перенесите их
+panic trong bộ dựng hình	geometry builder crashed	plantage du générateur de géométrie	fallo del generador de geometría	形状生成でクラッシュしました	сбой построителя геометрии
+không phải file IFC (thiếu header ISO-10303-21)	not an IFC file (missing ISO-10303-21 header)	pas un fichier IFC (en-tête ISO-10303-21 manquant)	no es un archivo IFC (falta la cabecera ISO-10303-21)	IFC ファイルではありません（ISO-10303-21 ヘッダーがありません）	не файл IFC (нет заголовка ISO-10303-21)
+file IFC không có phần tử nào	the IFC file has no elements	le fichier IFC ne contient aucun élément	el archivo IFC no tiene elementos	IFC ファイルに要素がありません	в файле IFC нет элементов

@@ -243,7 +243,7 @@ impl ExportDialog {
 fn column_header(c: &Column) -> String {
     match c {
         Column::Attr(a) => crate::i18n::tr_dyn(a.label()),
-        Column::Prop { .. } => c.header(),
+        Column::Prop { pset, name } => format!("{pset}.{}", crate::i18n::tr_dyn(name)),
     }
 }
 
