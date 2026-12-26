@@ -3,6 +3,7 @@
 //! Bắt điểm (snap) theo thứ tự ưu tiên: đỉnh → trung điểm cạnh → cạnh → mặt. "Cạnh" là cạnh gãy
 //! thật của hình (hai mặt kề nhau lệch góc), không tính đường chéo do chia tam giác.
 
+use crate::i18n::tr;
 use egui::{Color32, Pos2, Rect, Stroke};
 use glam::{Mat4, Vec3};
 use ifc_core::{ElementIndex, ModelGeometry};
@@ -29,23 +30,23 @@ impl Tool {
 
     pub fn label(self) -> &'static str {
         match self {
-            Tool::Distance => "📏 Khoảng cách 2 điểm",
-            Tool::PointPlane => "📐 Điểm → mặt phẳng",
-            Tool::PointLine => "📐 Điểm → đường thẳng (cạnh)",
-            Tool::Elevation => "▽ Cao độ điểm",
+            Tool::Distance => tr("📏 Khoảng cách 2 điểm"),
+            Tool::PointPlane => tr("📐 Điểm → mặt phẳng"),
+            Tool::PointLine => tr("📐 Điểm → đường thẳng (cạnh)"),
+            Tool::Elevation => tr("▽ Cao độ điểm"),
         }
     }
 
     /// Hướng dẫn theo số điểm đã bấm.
     fn hint(self, step: usize) -> &'static str {
         match (self, step) {
-            (Tool::Distance, 0) => "📏 Bấm điểm thứ nhất",
-            (Tool::Distance, _) => "📏 Bấm điểm thứ hai",
-            (Tool::PointPlane, 0) => "📐 Bấm điểm cần đo",
-            (Tool::PointPlane, _) => "📐 Bấm lên mặt phẳng tham chiếu",
-            (Tool::PointLine, 0) => "📐 Bấm điểm cần đo",
-            (Tool::PointLine, _) => "📐 Bấm gần một cạnh để làm đường thẳng tham chiếu",
-            (Tool::Elevation, _) => "▽ Bấm điểm cần biết cao độ",
+            (Tool::Distance, 0) => tr("📏 Bấm điểm thứ nhất"),
+            (Tool::Distance, _) => tr("📏 Bấm điểm thứ hai"),
+            (Tool::PointPlane, 0) => tr("📐 Bấm điểm cần đo"),
+            (Tool::PointPlane, _) => tr("📐 Bấm lên mặt phẳng tham chiếu"),
+            (Tool::PointLine, 0) => tr("📐 Bấm điểm cần đo"),
+            (Tool::PointLine, _) => tr("📐 Bấm gần một cạnh để làm đường thẳng tham chiếu"),
+            (Tool::Elevation, _) => tr("▽ Bấm điểm cần biết cao độ"),
         }
     }
 }
@@ -114,9 +115,9 @@ impl Item {
                     mm(d.z.abs())
                 )
             }
-            Item::PointPlane { .. } => format!("📐 Điểm → mặt: {}", mm(self.value())),
-            Item::PointLine { .. } => format!("📐 Điểm → cạnh: {}", mm(self.value())),
-            Item::Elevation { p } => format!("▽ Cao độ {}", elevation(p.z, z0)),
+            Item::PointPlane { .. } => trf!("📐 Điểm → mặt: {}", mm(self.value())),
+            Item::PointLine { .. } => trf!("📐 Điểm → cạnh: {}", mm(self.value())),
+            Item::Elevation { p } => trf!("▽ Cao độ {}", elevation(p.z, z0)),
         }
     }
 }
@@ -228,7 +229,7 @@ impl Measure {
     pub fn click(&mut self, snap: Option<Snap>) -> Option<&'static str> {
         let tool = self.tool?;
         let Some(s) = snap else {
-            return Some("Bấm trúng bề mặt mô hình (Esc để thoát công cụ đo).");
+            return Some(tr("Bấm trúng bề mặt mô hình (Esc để thoát công cụ đo)."));
         };
         match (tool, self.pending.first().copied()) {
             (Tool::Elevation, _) => self.items.push(Item::Elevation { p: s.point }),
@@ -246,7 +247,7 @@ impl Measure {
                     self.items.push(Item::PointLine { p: a.point, a: e0, b: e1 });
                     self.pending.clear();
                 }
-                None => return Some("Bấm gần một cạnh của cấu kiện (cạnh sẽ được tô sáng)."),
+                None => return Some(tr("Bấm gần một cạnh của cấu kiện (cạnh sẽ được tô sáng).")),
             },
         }
         None

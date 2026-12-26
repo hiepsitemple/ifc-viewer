@@ -1,0 +1,628 @@
+# Bảng dịch giao diện. Cột (cách nhau bằng TAB): vi (khoá, đúng như trong code) · en · fr · es · ja · ru
+# Viết \n cho xuống dòng, \" cho dấu ngoặc kép. Giữ nguyên các tham số {…} trong mọi bản dịch.
+Xanh nhạt (mặc định)	Light blue (default)	Bleu clair (par défaut)	Azul claro (predeterminado)	ライトブルー（既定）	Светло-синий (по умолчанию)
+Trắng	White	Blanc	Blanco	白	Белый
+Xám	Grey	Gris	Gris	グレー	Серый
+Tối	Dark	Sombre	Oscuro	ダーク	Тёмный
+👤 Tài khoản	👤 Account	👤 Compte	👤 Cuenta	👤 アカウント	👤 Учётная запись
+Thông tin	Profile	Profil	Perfil	プロフィール	Профиль
+Tên đăng nhập	Username	Identifiant	Usuario	ユーザー名	Имя пользователя
+Tên hiển thị	Display name	Nom affiché	Nombre visible	表示名	Отображаемое имя
+Lưu	Save	Enregistrer	Guardar	保存	Сохранить
+Quyền	Role	Rôle	Rol	権限	Роль
+Quản trị hệ thống	System administrator	Administrateur système	Administrador del sistema	システム管理者	Системный администратор
+Người dùng	User	Utilisateur	Usuario	ユーザー	Пользователь
+Nhóm	Teams	Équipes	Equipos	チーム	Команды
+Chưa thuộc nhóm nào	Not in any team	Membre d'aucune équipe	No pertenece a ningún equipo	どのチームにも所属していません	Не состоит ни в одной команде
+Tên hiển thị là tên mọi người thấy trên ghi chú, view và danh sách thành viên.	Your display name is what others see on notes, views and member lists.	Le nom affiché est celui que les autres voient sur les notes, les vues et les listes de membres.	El nombre visible es el que los demás ven en notas, vistas y listas de miembros.	表示名は、メモ・ビュー・メンバー一覧で他の人に表示される名前です。	Отображаемое имя видят другие в заметках, видах и списках участников.
+🔑 Đổi mật khẩu	🔑 Change password	🔑 Changer le mot de passe	🔑 Cambiar contraseña	🔑 パスワード変更	🔑 Смена пароля
+Mật khẩu hiện tại	Current password	Mot de passe actuel	Contraseña actual	現在のパスワード	Текущий пароль
+Mật khẩu mới	New password	Nouveau mot de passe	Nueva contraseña	新しいパスワード	Новый пароль
+Nhập lại mật khẩu mới	Repeat new password	Confirmer le nouveau mot de passe	Repetir nueva contraseña	新しいパスワード（確認）	Повторите новый пароль
+Hai mật khẩu mới không giống nhau	The two new passwords do not match	Les deux mots de passe ne correspondent pas	Las dos contraseñas no coinciden	新しいパスワードが一致しません	Новые пароли не совпадают
+Tối thiểu 8 ký tự. Các phiên đăng nhập khác của bạn sẽ bị đăng xuất.	At least 8 characters. Your other sessions will be signed out.	Au moins 8 caractères. Vos autres sessions seront déconnectées.	Mínimo 8 caracteres. Se cerrarán tus otras sesiones.	8文字以上。他のセッションはすべてログアウトされます。	Не менее 8 символов. Другие ваши сеансы будут завершены.
+Đổi mật khẩu	Change password	Changer le mot de passe	Cambiar contraseña	パスワードを変更	Сменить пароль
+🎛 Tuỳ chỉnh (lưu trên máy này)	🎛 Preferences (saved on this device)	🎛 Préférences (enregistrées sur cet appareil)	🎛 Preferencias (guardadas en este equipo)	🎛 設定（この端末に保存）	🎛 Настройки (сохраняются на этом устройстве)
+Cỡ giao diện	Interface size	Taille de l'interface	Tamaño de la interfaz	表示サイズ	Размер интерфейса
+Nền khung 3D	3D view background	Fond de la vue 3D	Fondo de la vista 3D	3Dビューの背景	Фон 3D-вида
+Tốc độ xoay	Orbit speed	Vitesse d'orbite	Velocidad de órbita	回転速度	Скорость вращения
+Tốc độ zoom	Zoom speed	Vitesse du zoom	Velocidad de zoom	ズーム速度	Скорость масштабирования
+Đảo chiều lăn chuột khi zoom	Invert mouse wheel zoom	Inverser le zoom de la molette	Invertir el zoom de la rueda	ホイールのズーム方向を反転	Инвертировать масштаб колесом
+Đăng nhập xong mở lại dự án lần trước	Reopen last project after signing in	Rouvrir le dernier projet après connexion	Reabrir el último proyecto al iniciar sesión	ログイン後に前回のプロジェクトを開く	После входа открывать последний проект
+↺ Về mặc định	↺ Reset to defaults	↺ Valeurs par défaut	↺ Restablecer valores	↺ 既定に戻す	↺ По умолчанию
+🔒 Phiên đăng nhập	🔒 Sessions	🔒 Sessions	🔒 Sesiones	🔒 セッション	🔒 Сеансы
+Đăng xuất các thiết bị khác	Sign out other devices	Déconnecter les autres appareils	Cerrar sesión en otros dispositivos	他の端末からログアウト	Выйти на других устройствах
+Máy tính, trình duyệt khác đang đăng nhập tài khoản này phải đăng nhập lại	Other computers and browsers signed in to this account will have to sign in again	Les autres ordinateurs et navigateurs connectés à ce compte devront se reconnecter	Otros equipos y navegadores con esta cuenta tendrán que volver a iniciar sesión	このアカウントでログイン中の他のPCやブラウザは再ログインが必要になります	Другим компьютерам и браузерам с этой учётной записью придётся войти заново
+Đăng xuất	Sign out	Se déconnecter	Cerrar sesión	ログアウト	Выйти
+⚙ Quản trị tài khoản	⚙ Account administration	⚙ Administration des comptes	⚙ Administración de cuentas	⚙ アカウント管理	⚙ Управление учётными записями
+Tài khoản	Accounts	Comptes	Cuentas	アカウント	Учётные записи
+Thành viên	Member	Membre	Miembro	メンバー	Участник
+🔓 Mở khoá	🔓 Unlock	🔓 Débloquer	🔓 Desbloquear	🔓 ロック解除	🔓 Разблокировать
+Cho đăng nhập lại	Allow signing in again	Autoriser à nouveau la connexion	Permitir iniciar sesión de nuevo	再びログインを許可	Разрешить вход снова
+🔒 Khoá	🔒 Lock	🔒 Bloquer	🔒 Bloquear	🔒 ロック	🔒 Заблокировать
+Chặn đăng nhập và huỷ mọi phiên	Block sign-in and end all sessions	Bloquer la connexion et fermer toutes les sessions	Bloquear el acceso y cerrar todas las sesiones	ログインを禁止し、全セッションを終了	Запретить вход и завершить все сеансы
+(bạn)	(you)	(vous)	(tú)	（あなた）	(вы)
+🔑 Đặt lại mật khẩu	🔑 Reset password	🔑 Réinitialiser le mot de passe	🔑 Restablecer contraseña	🔑 パスワードをリセット	🔑 Сбросить пароль
+Bỏ quyền admin	Remove admin rights	Retirer les droits admin	Quitar permisos de admin	管理者権限を外す	Снять права администратора
+Cho làm admin	Make admin	Nommer admin	Hacer admin	管理者にする	Сделать администратором
+Mật khẩu mới cho {who}:	New password for {who}:	Nouveau mot de passe pour {who} :	Nueva contraseña para {who}:	{who} の新しいパスワード:	Новый пароль для {who}:
+Tối thiểu 8 ký tự	At least 8 characters	Au moins 8 caractères	Mínimo 8 caracteres	8文字以上	Не менее 8 символов
+Huỷ	Cancel	Annuler	Cancelar	キャンセル	Отмена
+➕ Tạo tài khoản	➕ Create account	➕ Créer un compte	➕ Crear cuenta	➕ アカウント作成	➕ Создать учётную запись
+Mật khẩu	Password	Mot de passe	Contraseña	パスワード	Пароль
+Quyền admin	Admin rights	Droits admin	Permisos de admin	管理者権限	Права администратора
+Tạo tài khoản	Create account	Créer le compte	Crear cuenta	アカウントを作成	Создать учётную запись
+Tên đăng nhập ≥ 2 ký tự, mật khẩu ≥ 8 ký tự	Username ≥ 2 characters, password ≥ 8 characters	Identifiant ≥ 2 caractères, mot de passe ≥ 8 caractères	Usuario ≥ 2 caracteres, contraseña ≥ 8 caracteres	ユーザー名2文字以上、パスワード8文字以上	Имя ≥ 2 символов, пароль ≥ 8 символов
+Gửi tên đăng nhập và mật khẩu cho người dùng; họ tự đổi mật khẩu sau khi đăng nhập.	Send the username and password to the user; they change the password after signing in.	Transmettez l'identifiant et le mot de passe à l'utilisateur ; il le changera après sa connexion.	Envía el usuario y la contraseña al usuario; podrá cambiarla tras iniciar sesión.	ユーザー名とパスワードを本人に伝えてください。ログイン後に本人がパスワードを変更します。	Передайте имя и пароль пользователю; он сменит пароль после входа.
+Nhóm (équipe)	Teams	Équipes	Equipos	チーム	Команды
+Thành viên nhóm thấy các dự án của nhóm. Quyền: Xem = mở/tải file · Sửa = thêm/xoá file · Quản lý = tạo/xoá dự án của nhóm.	Team members see the team's projects. Roles: View = open/download files · Edit = add/delete files · Manage = create/delete team projects.	Les membres voient les projets de l'équipe. Rôles : Lecture = ouvrir/télécharger · Édition = ajouter/supprimer des fichiers · Gestion = créer/supprimer les projets de l'équipe.	Los miembros ven los proyectos del equipo. Roles: Ver = abrir/descargar archivos · Editar = añadir/eliminar archivos · Gestionar = crear/eliminar proyectos del equipo.	メンバーはチームのプロジェクトを閲覧できます。権限: 閲覧 = ファイルを開く/ダウンロード · 編集 = ファイルの追加/削除 · 管理 = チームのプロジェクト作成/削除。	Участники видят проекты команды. Роли: Просмотр = открывать/скачивать · Правка = добавлять/удалять файлы · Управление = создавать/удалять проекты команды.
+👥 {} · {} người	👥 {} · {} people	👥 {} · {} personnes	👥 {} · {} personas	👥 {} · {}人	👥 {} · {} чел.
+Bỏ khỏi nhóm	Remove from team	Retirer de l'équipe	Quitar del equipo	チームから外す	Исключить из команды
+Chọn người…	Choose a person…	Choisir une personne…	Elegir persona…	ユーザーを選択…	Выберите человека…
+➕ Thêm	➕ Add	➕ Ajouter	➕ Añadir	➕ 追加	➕ Добавить
+🗑 Xoá nhóm	🗑 Delete team	🗑 Supprimer l'équipe	🗑 Eliminar equipo	🗑 チームを削除	🗑 Удалить команду
+Chỉ xoá được khi nhóm không còn dự án	Only possible when the team has no projects left	Possible uniquement si l'équipe n'a plus de projet	Solo es posible si el equipo ya no tiene proyectos	プロジェクトが残っていない場合のみ削除できます	Можно удалить, только если у команды нет проектов
+Nhóm mới	New team	Nouvelle équipe	Nuevo equipo	新しいチーム	Новая команда
+➕ Tạo	➕ Create	➕ Créer	➕ Crear	➕ 作成	➕ Создать
+không có GPU	no GPU	pas de GPU	sin GPU	GPUなし	нет GPU
+Không đọc được {path}: {e}	Could not read {path}: {e}	Impossible de lire {path} : {e}	No se pudo leer {path}: {e}	{path} を読み込めません: {e}	Не удалось прочитать {path}: {e}
+Đang kết nối…	Connecting…	Connexion…	Conectando…	接続中…	Подключение…
+Đã kết nối {} v{}	Connected to {} v{}	Connecté à {} v{}	Conectado a {} v{}	{} v{} に接続しました	Подключено: {} v{}
+Không kết nối được: {e}	Could not connect: {e}	Connexion impossible : {e}	No se pudo conectar: {e}	接続できません: {e}	Не удалось подключиться: {e}
+Xin chào {}	Hello {}	Bonjour {}	Hola {}	こんにちは、{} さん	Здравствуйте, {}
+Đã đổi tên hiển thị thành {}	Display name changed to {}	Nom affiché changé en {}	Nombre visible cambiado a {}	表示名を {} に変更しました	Отображаемое имя изменено на {}
+Không đổi được tên: {e}	Could not change the name: {e}	Impossible de changer le nom : {e}	No se pudo cambiar el nombre: {e}	名前を変更できません: {e}	Не удалось изменить имя: {e}
+Lỗi tải danh sách dự án: {e}	Error loading projects: {e}	Erreur de chargement des projets : {e}	Error al cargar los proyectos: {e}	プロジェクト一覧の読み込みエラー: {e}	Ошибка загрузки проектов: {e}
+Đã tạo dự án {}	Project {} created	Projet {} créé	Proyecto {} creado	プロジェクト {} を作成しました	Проект {} создан
+Không tạo được dự án: {e}	Could not create the project: {e}	Impossible de créer le projet : {e}	No se pudo crear el proyecto: {e}	プロジェクトを作成できません: {e}	Не удалось создать проект: {e}
+Đã đăng xuất	Signed out	Déconnecté	Sesión cerrada	ログアウトしました	Вы вышли
+Đã xoá {p} trên NAS	Deleted {p} on the NAS	{p} supprimé sur le NAS	{p} eliminado en el NAS	NAS上の {p} を削除しました	{p} удалён на NAS
+Đã xoá dự án	Project deleted	Projet supprimé	Proyecto eliminado	プロジェクトを削除しました	Проект удалён
+Đã đổi mật khẩu	Password changed	Mot de passe changé	Contraseña cambiada	パスワードを変更しました	Пароль изменён
+Đã đăng xuất các thiết bị khác	Other devices signed out	Autres appareils déconnectés	Sesión cerrada en otros dispositivos	他の端末をログアウトしました	Другие устройства отключены
+Đã lưu tài khoản {}	Account {} saved	Compte {} enregistré	Cuenta {} guardada	アカウント {} を保存しました	Учётная запись {} сохранена
+Lỗi liệt kê file: {e}	Error listing files: {e}	Erreur de liste des fichiers : {e}	Error al listar archivos: {e}	ファイル一覧のエラー: {e}	Ошибка списка файлов: {e}
+Đã tải lên NAS: {}	Uploaded to NAS: {}	Envoyé sur le NAS : {}	Subido al NAS: {}	NASにアップロードしました: {}	Загружено на NAS: {}
+Upload lỗi: {e}	Upload error: {e}	Erreur d'envoi : {e}	Error de subida: {e}	アップロードエラー: {e}	Ошибка загрузки: {e}
+Đang tải lên {path} ({:.1} MB)…	Uploading {path} ({:.1} MB)…	Envoi de {path} ({:.1} Mo)…	Subiendo {path} ({:.1} MB)…	{path} をアップロード中 ({:.1} MB)…	Загрузка {path} ({:.1} МБ)…
+Đã thêm	Added	Ajouté	Añadido	追加	Добавлено
+Đã mở	Opened	Ouvert	Abierto	読み込み	Открыто
+{verb} {} trong {:.1} s: {} tam giác	{verb} {} in {:.1} s: {} triangles	{verb} {} en {:.1} s : {} triangles	{verb} {} en {:.1} s: {} triángulos	{verb}: {}（{:.1} 秒、三角形 {} 個）	{verb} {} за {:.1} с: {} треугольников
+Không mở được {name}: {e}	Could not open {name}: {e}	Impossible d'ouvrir {name} : {e}	No se pudo abrir {name}: {e}	{name} を開けません: {e}	Не удалось открыть {name}: {e}
+Không đọc được file: {e}	Could not read the file: {e}	Impossible de lire le fichier : {e}	No se pudo leer el archivo: {e}	ファイルを読み込めません: {e}	Не удалось прочитать файл: {e}
+Chỉ người tạo ghi chú hoặc người Sửa mới xoá được	Only the note's author or an Editor can delete it	Seul l'auteur de la note ou un éditeur peut la supprimer	Solo el autor de la nota o un editor puede eliminarla	メモを削除できるのは作成者か編集権限のある人だけです	Удалить заметку может только автор или редактор
+Đã đặt mặt cắt. Kéo tay nắm tròn để dịch mặt cắt.	Section plane placed. Drag the round handle to move it.	Plan de coupe placé. Faites glisser la poignée ronde pour le déplacer.	Plano de corte colocado. Arrastra el tirador redondo para moverlo.	断面を配置しました。丸いハンドルをドラッグして移動します。	Секущая плоскость задана. Перетащите круглую ручку, чтобы сдвинуть её.
+Bấm trúng bề mặt mô hình để đặt mặt cắt (Esc để huỷ).	Click on a model surface to place the section (Esc to cancel).	Cliquez sur une surface du modèle pour placer la coupe (Échap pour annuler).	Haz clic en una superficie del modelo para colocar el corte (Esc para cancelar).	モデルの面をクリックして断面を配置します（Escで取消）。	Щёлкните по поверхности модели, чтобы задать разрез (Esc — отмена).
+Không khởi tạo được GPU	Could not initialise the GPU	Impossible d'initialiser le GPU	No se pudo inicializar la GPU	GPUを初期化できません	Не удалось инициализировать GPU
+Kéo thả file .ifc vào đây\nhoặc bấm 👁 cạnh file trong tab 📁 Directory	Drop .ifc files here\nor click 👁 next to a file in the 📁 Directory tab	Déposez des fichiers .ifc ici\nou cliquez sur 👁 à côté d'un fichier dans l'onglet 📁 Directory	Suelta archivos .ifc aquí\no pulsa 👁 junto a un archivo en la pestaña 📁 Directory	ここに .ifc ファイルをドロップ\nまたは 📁 Directory タブでファイル横の 👁 をクリック	Перетащите сюда файлы .ifc\nили нажмите 👁 рядом с файлом на вкладке 📁 Directory
+{h} · Esc để thoát	{h} · Esc to exit	{h} · Échap pour quitter	{h} · Esc para salir	{h} · Escで終了	{h} · Esc — выход
+✂ Bấm lên một bề mặt để đặt mặt cắt tại đó · Esc để huỷ	✂ Click a surface to place a section there · Esc to cancel	✂ Cliquez sur une surface pour y placer une coupe · Échap pour annuler	✂ Haz clic en una superficie para cortar ahí · Esc para cancelar	✂ 面をクリックするとそこに断面を配置 · Escで取消	✂ Щёлкните по поверхности, чтобы сделать там разрез · Esc — отмена
+Về góc nhìn mặc định	Back to default view	Revenir à la vue par défaut	Volver a la vista predeterminada	既定の視点に戻る	Вернуться к виду по умолчанию
+Mở mô hình để lưu view.	Open a model to save views.	Ouvrez un modèle pour enregistrer des vues.	Abre un modelo para guardar vistas.	ビューを保存するにはモデルを開いてください。	Откройте модель, чтобы сохранять виды.
+Đã lưu \"{name}\"	Saved \"{name}\"	« {name} » enregistrée	\"{name}\" guardada	「{name}」を保存しました	«{name}» сохранён
+Chỉ người tạo view hoặc người Sửa mới cập nhật được	Only the view's author or an Editor can update it	Seul l'auteur de la vue ou un éditeur peut la mettre à jour	Solo el autor de la vista o un editor puede actualizarla	ビューを更新できるのは作成者か編集権限のある人だけです	Обновить вид может только автор или редактор
+Đã cập nhật \"{}\"	Updated \"{}\"	« {} » mise à jour	\"{}\" actualizada	「{}」を更新しました	«{}» обновлён
+Chỉ người tạo view hoặc người Sửa mới xoá được	Only the view's author or an Editor can delete it	Seul l'auteur de la vue ou un éditeur peut la supprimer	Solo el autor de la vista o un editor puede eliminarla	ビューを削除できるのは作成者か編集権限のある人だけです	Удалить вид может только автор или редактор
+Chỉ người tạo view hoặc người Sửa mới đổi tên được	Only the view's author or an Editor can rename it	Seul l'auteur de la vue ou un éditeur peut la renommer	Solo el autor de la vista o un editor puede renombrarla	ビュー名を変更できるのは作成者か編集権限のある人だけです	Переименовать вид может только автор или редактор
+Chưa mở mô hình.	No model open.	Aucun modèle ouvert.	No hay ningún modelo abierto.	モデルが開かれていません。	Модель не открыта.
+{n} phần tử đang chọn	{n} elements selected	{n} éléments sélectionnés	{n} elementos seleccionados	{n} 個の要素を選択中	Выбрано элементов: {n}
+🎯 Chỉ hiện các phần tử đang chọn	🎯 Show only selected elements	🎯 Isoler les éléments sélectionnés	🎯 Mostrar solo los seleccionados	🎯 選択要素のみ表示	🎯 Показать только выбранные
+🙈 Ẩn các phần tử đang chọn	🙈 Hide selected elements	🙈 Masquer les éléments sélectionnés	🙈 Ocultar los seleccionados	🙈 選択要素を非表示	🙈 Скрыть выбранные
+🔍 Phóng tới lựa chọn	🔍 Zoom to selection	🔍 Zoomer sur la sélection	🔍 Ampliar la selección	🔍 選択範囲にズーム	🔍 Приблизить к выбранному
+👻 Làm trong suốt các phần tử đang chọn	👻 Make selected elements transparent	👻 Rendre la sélection transparente	👻 Hacer transparentes los seleccionados	👻 選択要素を透明にする	👻 Сделать выбранные прозрачными
+📊 Xuất Excel các phần tử đang chọn…	📊 Export selected elements to Excel…	📊 Exporter la sélection vers Excel…	📊 Exportar los seleccionados a Excel…	📊 選択要素をExcelに出力…	📊 Экспорт выбранных в Excel…
+📝 Thêm ghi chú cho các phần tử đang chọn…	📝 Add notes to the selected elements…	📝 Ajouter des notes aux éléments sélectionnés…	📝 Añadir notas a los seleccionados…	📝 選択要素にメモを追加…	📝 Добавить заметки к выбранным…
+🎯 Chỉ hiện phần tử này	🎯 Show only this element	🎯 Isoler cet élément	🎯 Mostrar solo este elemento	🎯 この要素のみ表示	🎯 Показать только этот элемент
+🙈 Ẩn phần tử này	🙈 Hide this element	🙈 Masquer cet élément	🙈 Ocultar este elemento	🙈 この要素を非表示	🙈 Скрыть этот элемент
+🔍 Phóng tới phần tử này	🔍 Zoom to this element	🔍 Zoomer sur cet élément	🔍 Ampliar este elemento	🔍 この要素にズーム	🔍 Приблизить к элементу
+Chỉ hiện các {}	Show only {}	Isoler les {}	Mostrar solo {}	{} のみ表示	Показать только {}
+Ẩn tất cả {}	Hide all {}	Masquer tous les {}	Ocultar todos los {}	すべての {} を非表示	Скрыть все {}
+Chỉ hiện tầng {}	Show only storey {}	Isoler le niveau {}	Mostrar solo la planta {}	階 {} のみ表示	Показать только этаж {}
+✂ Cắt tại mặt vừa bấm	✂ Cut at the clicked face	✂ Couper sur la face cliquée	✂ Cortar en la cara pulsada	✂ クリックした面で切断	✂ Разрез по выбранной грани
+✂ Cắt ngang tại cao độ này	✂ Horizontal cut at this elevation	✂ Coupe horizontale à cette altitude	✂ Corte horizontal a esta cota	✂ この高さで水平に切断	✂ Горизонтальный разрез на этой отметке
+✂ Hộp cắt quanh phần tử	✂ Section box around element	✂ Boîte de coupe autour de l'élément	✂ Caja de corte alrededor del elemento	✂ 要素の周囲に断面ボックス	✂ Секущий короб вокруг элемента
+📋 Sao chép GlobalId	📋 Copy GlobalId	📋 Copier le GlobalId	📋 Copiar GlobalId	📋 GlobalIdをコピー	📋 Копировать GlobalId
+📊 Xuất Excel phần tử này…	📊 Export this element to Excel…	📊 Exporter cet élément vers Excel…	📊 Exportar este elemento a Excel…	📊 この要素をExcelに出力…	📊 Экспорт элемента в Excel…
+👻 Bỏ trong suốt phần tử này	👻 Make this element opaque	👻 Rendre cet élément opaque	👻 Quitar transparencia de este elemento	👻 この要素の透明を解除	👻 Убрать прозрачность элемента
+👻 Làm trong suốt phần tử này	👻 Make this element transparent	👻 Rendre cet élément transparent	👻 Hacer transparente este elemento	👻 この要素を透明にする	👻 Сделать элемент прозрачным
+👻 Trong suốt mọi thứ trừ phần tử này	👻 Make everything transparent except this element	👻 Tout rendre transparent sauf cet élément	👻 Todo transparente excepto este elemento	👻 この要素以外をすべて透明に	👻 Всё прозрачное, кроме этого элемента
+📝 Thêm ghi chú cho riêng phần tử này…	📝 Add a note to this element only…	📝 Ajouter une note à cet élément seul…	📝 Añadir nota solo a este elemento…	📝 この要素だけにメモを追加…	📝 Заметка только к этому элементу…
+📝 Thêm ghi chú…	📝 Add note…	📝 Ajouter une note…	📝 Añadir nota…	📝 メモを追加…	📝 Добавить заметку…
+🎨 Màu / trong suốt phần tử này	🎨 Colour / transparency of this element	🎨 Couleur / transparence de cet élément	🎨 Color / transparencia de este elemento	🎨 この要素の色 / 透明度	🎨 Цвет / прозрачность элемента
+🎨 Màu / trong suốt cho tất cả {}	🎨 Colour / transparency for all {}	🎨 Couleur / transparence de tous les {}	🎨 Color / transparencia de todos los {}	🎨 すべての {} の色 / 透明度	🎨 Цвет / прозрачность всех {}
+🎨 Bỏ màu tuỳ chỉnh (phần tử, loại)	🎨 Clear custom colours (element, type)	🎨 Effacer les couleurs personnalisées (élément, type)	🎨 Quitar colores personalizados (elemento, tipo)	🎨 カスタム色を解除（要素・種類）	🎨 Сбросить свои цвета (элемент, тип)
+👻 Bỏ trong suốt tất cả	👻 Clear all transparency	👻 Supprimer toute transparence	👻 Quitar toda la transparencia	👻 すべての透明を解除	👻 Убрать всю прозрачность
+👁 Hiện tất cả	👁 Show all	👁 Tout afficher	👁 Mostrar todo	👁 すべて表示	👁 Показать всё
+🔍 Xem toàn bộ mô hình	🔍 View the whole model	🔍 Voir tout le modèle	🔍 Ver todo el modelo	🔍 モデル全体を表示	🔍 Показать всю модель
+✂ Tắt mặt cắt	✂ Turn off section	✂ Désactiver la coupe	✂ Desactivar el corte	✂ 断面をオフ	✂ Выключить разрез
+📷 Lưu view này	📷 Save this view	📷 Enregistrer cette vue	📷 Guardar esta vista	📷 このビューを保存	📷 Сохранить этот вид
+Tất cả file đang nạp	All loaded files	Tous les fichiers chargés	Todos los archivos cargados	読み込み済みのすべてのファイル	Все загруженные файлы
+(file đã gỡ)	(file removed)	(fichier retiré)	(archivo quitado)	（削除されたファイル）	(файл удалён)
+💥 Kiểm tra va chạm	💥 Clash detection	💥 Détection de collisions	💥 Detección de colisiones	💥 干渉チェック	💥 Проверка коллизий
+Nhóm A	Group A	Groupe A	Grupo A	グループA	Группа A
+Nhóm B	Group B	Groupe B	Grupo B	グループB	Группа B
+Dung sai	Tolerance	Tolérance	Tolerancia	許容値	Допуск
+chồng nhau mỏng hơn mức này thì bỏ qua	overlaps thinner than this are ignored	les chevauchements plus fins sont ignorés	se ignoran los solapes más finos	これより薄い重なりは無視します	более тонкие пересечения игнорируются
+Bỏ qua bu lông, phụ kiện (IfcFastener, IfcDiscreteAccessory…)	Ignore bolts and accessories (IfcFastener, IfcDiscreteAccessory…)	Ignorer boulons et accessoires (IfcFastener, IfcDiscreteAccessory…)	Ignorar pernos y accesorios (IfcFastener, IfcDiscreteAccessory…)	ボルト・付属品を除外（IfcFastener、IfcDiscreteAccessory…）	Пропускать болты и детали (IfcFastener, IfcDiscreteAccessory…)
+▶ Kiểm tra	▶ Check	▶ Vérifier	▶ Comprobar	▶ チェック	▶ Проверить
+A = B: tìm va chạm giữa các cấu kiện trong cùng nhóm	A = B: find clashes between elements of the same group	A = B : collisions entre éléments du même groupe	A = B: colisiones entre elementos del mismo grupo	A = B: 同じグループ内の要素同士の干渉を検索	A = B: коллизии между элементами одной группы
+✔ Không có va chạm.	✔ No clashes.	✔ Aucune collision.	✔ No hay colisiones.	✔ 干渉はありません。	✔ Коллизий нет.
+Chồng nhau ~{:.0} mm	Overlap ~{:.0} mm	Chevauchement ~{:.0} mm	Solape ~{:.0} mm	重なり 約{:.0} mm	Пересечение ~{:.0} мм
+Tạo ghi chú tại chỗ va chạm	Create a note at the clash	Créer une note à l'emplacement de la collision	Crear una nota en la colisión	干渉箇所にメモを作成	Создать заметку в месте коллизии
+Chỉ hiện 1000 dòng đầu.	Only the first 1000 rows are shown.	Seules les 1000 premières lignes sont affichées.	Solo se muestran las primeras 1000 filas.	最初の1000行のみ表示しています。	Показаны только первые 1000 строк.
+Không có va chạm	No clashes	Aucune collision	No hay colisiones	干渉なし	Коллизий нет
+Tìm thấy {} va chạm	Found {} clashes	{} collisions trouvées	{} colisiones encontradas	{} 件の干渉が見つかりました	Найдено коллизий: {}
+Va chạm: {} ↔ {} (~{:.0} mm)	Clash: {} ↔ {} (~{:.0} mm)	Collision : {} ↔ {} (~{:.0} mm)	Colisión: {} ↔ {} (~{:.0} mm)	干渉: {} ↔ {}（約{:.0} mm）	Коллизия: {} ↔ {} (~{:.0} мм)
+Đã tạo ghi chú tại chỗ va chạm	Note created at the clash	Note créée à l'emplacement de la collision	Nota creada en la colisión	干渉箇所にメモを作成しました	Заметка создана в месте коллизии
+Loại	Type	Type	Tipo	種類	Тип
+Tên	Name	Nom	Nombre	名前	Имя
+Tầng	Storey	Niveau	Planta	階	Этаж
+{}.{}: {va} → (bỏ)	{}.{}: {va} → (removed)	{}.{} : {va} → (supprimé)	{}.{}: {va} → (eliminado)	{}.{}: {va} → （削除）	{}.{}: {va} → (удалено)
+{}.{}: (mới) {vb}	{}.{}: (new) {vb}	{}.{} : (nouveau) {vb}	{}.{}: (nuevo) {vb}	{}.{}: （新規） {vb}	{}.{}: (новое) {vb}
+Hình học: có ↔ không có	Geometry: present ↔ missing	Géométrie : présente ↔ absente	Geometría: sí ↔ no	形状: あり ↔ なし	Геометрия: есть ↔ нет
+Vị trí / kích thước: lệch tới {:.0} mm	Position / size: off by up to {:.0} mm	Position / dimensions : écart jusqu'à {:.0} mm	Posición / tamaño: desviación de hasta {:.0} mm	位置 / サイズ: 最大 {:.0} mm のずれ	Положение / размер: отклонение до {:.0} мм
+⚖ So sánh phiên bản	⚖ Compare versions	⚖ Comparer les versions	⚖ Comparar versiones	⚖ バージョン比較	⚖ Сравнение версий
+Bản cũ: {}	Old version: {}	Ancienne version : {}	Versión anterior: {}	旧版: {}	Старая версия: {}
+Bản mới: {}	New version: {}	Nouvelle version : {}	Versión nueva: {}	新版: {}	Новая версия: {}
+Thêm mới	Added	Ajoutés	Añadidos	追加	Добавлено
+Bị xoá	Removed	Supprimés	Eliminados	削除	Удалено
+Đã sửa	Modified	Modifiés	Modificados	変更	Изменено
+Không đổi	Unchanged	Inchangés	Sin cambios	変更なし	Без изменений
+Đã sửa ({})	Modified ({})	Modifiés ({})	Modificados ({})	変更 ({})	Изменено ({})
+Thêm ({})	Added ({})	Ajoutés ({})	Añadidos ({})	追加 ({})	Добавлено ({})
+Xoá ({})	Removed ({})	Supprimés ({})	Eliminados ({})	削除 ({})	Удалено ({})
+🔎 lọc theo tên, loại, thay đổi	🔎 filter by name, type, change	🔎 filtrer par nom, type, modification	🔎 filtrar por nombre, tipo, cambio	🔎 名前・種類・変更内容で絞り込み	🔎 фильтр по имени, типу, изменению
+… và {} thay đổi khác	… and {} more changes	… et {} autres modifications	… y {} cambios más	… ほか {} 件の変更	… и ещё изменений: {}
+Chỉ hiện {LIMIT} dòng đầu; gõ vào ô lọc để thu hẹp.	Only the first {LIMIT} rows are shown; type in the filter to narrow down.	Seules les {LIMIT} premières lignes sont affichées ; utilisez le filtre pour affiner.	Solo se muestran las primeras {LIMIT} filas; escribe en el filtro para acotar.	最初の {LIMIT} 行のみ表示しています。絞り込み欄に入力してください。	Показаны только первые {LIMIT} строк; введите текст в фильтр, чтобы сузить.
+Không có.	None.	Aucun.	Ninguno.	なし。	Нет.
+✖ Kết thúc so sánh	✖ End comparison	✖ Terminer la comparaison	✖ Terminar comparación	✖ 比較を終了	✖ Завершить сравнение
+Hai file phải đang nạp trong mô hình	Both files must be loaded in the model	Les deux fichiers doivent être chargés dans le modèle	Ambos archivos deben estar cargados en el modelo	両方のファイルをモデルに読み込んでください	Оба файла должны быть загружены в модель
+So sánh: {} thêm, {} xoá, {} sửa, {} không đổi	Comparison: {} added, {} removed, {} modified, {} unchanged	Comparaison : {} ajoutés, {} supprimés, {} modifiés, {} inchangés	Comparación: {} añadidos, {} eliminados, {} modificados, {} sin cambios	比較: 追加 {}、削除 {}、変更 {}、変更なし {}	Сравнение: добавлено {}, удалено {}, изменено {}, без изменений {}
+{} + {} file	{} + {} files	{} + {} fichiers	{} + {} archivos	{} + {} ファイル	{} + файлов: {}
+(ngoài cùng)	(top level)	(racine)	(nivel superior)	（最上位）	(верхний уровень)
+➕ Thêm file	➕ Add files	➕ Ajouter des fichiers	➕ Añadir archivos	➕ ファイルを追加	➕ Добавить файлы
+Chọn một hoặc nhiều file .ifc trên máy để xem cùng, thêm vào: {}	Choose one or more .ifc files on this computer to view together, added to: {}	Choisir un ou plusieurs fichiers .ifc sur cet ordinateur pour les afficher ensemble, ajoutés à : {}	Elige uno o varios archivos .ifc de este equipo para verlos juntos, se añaden a: {}	このPCの .ifc ファイルを1つ以上選んで重ねて表示します。追加先: {}	Выберите один или несколько файлов .ifc на компьютере для совместного просмотра, добавить в: {}
+📁 Thư mục mới	📁 New folder	📁 Nouveau dossier	📁 Nueva carpeta	📁 新しいフォルダー	📁 Новая папка
+👁 bật/tắt hoặc nạp file · Ctrl + bấm: chọn nhiều · kéo file / thư mục thả vào vùng của thư mục khác để xếp lại.	👁 show/hide or load a file · Ctrl + click: multi-select · drag files / folders onto another folder's area to reorganise.	👁 afficher/masquer ou charger · Ctrl + clic : sélection multiple · glissez fichiers / dossiers sur la zone d'un autre dossier pour les ranger.	👁 mostrar/ocultar o cargar · Ctrl + clic: selección múltiple · arrastra archivos / carpetas sobre otra carpeta para reorganizar.	👁 表示/非表示・読み込み · Ctrl+クリック: 複数選択 · ファイル/フォルダーを別フォルダーの領域へドラッグして整理。	👁 показать/скрыть или загрузить · Ctrl + щелчок: выбор нескольких · перетащите файлы / папки на другую папку, чтобы упорядочить.
+➜ File mới sẽ vào: 📁 {}	➜ New files go into: 📁 {}	➜ Les nouveaux fichiers iront dans : 📁 {}	➜ Los archivos nuevos irán a: 📁 {}	➜ 新しいファイルの追加先: 📁 {}	➜ Новые файлы попадут в: 📁 {}
+Bỏ chọn thư mục	Deselect folder	Désélectionner le dossier	Deseleccionar carpeta	フォルダーの選択を解除	Снять выбор папки
+Chưa có file nào.	No files yet.	Aucun fichier pour l'instant.	Todavía no hay archivos.	ファイルはまだありません。	Файлов пока нет.
+Bấm: chọn làm nơi thêm file · bấm đúp: đổi tên · kéo: chuyển vào thư mục khác	Click: set as target for new files · double-click: rename · drag: move into another folder	Clic : destination des nouveaux fichiers · double-clic : renommer · glisser : déplacer dans un autre dossier	Clic: destino de archivos nuevos · doble clic: renombrar · arrastrar: mover a otra carpeta	クリック: 追加先に設定 · ダブルクリック: 名前変更 · ドラッグ: 別フォルダーへ移動	Щелчок: сюда добавлять файлы · двойной щелчок: переименовать · перетащить: в другую папку
+(trống – kéo file vào đây)	(empty – drag files here)	(vide – glissez des fichiers ici)	(vacía – arrastra archivos aquí)	（空 – ここにファイルをドラッグ）	(пусто – перетащите сюда файлы)
+➕ Thêm file vào thư mục này…	➕ Add files to this folder…	➕ Ajouter des fichiers à ce dossier…	➕ Añadir archivos a esta carpeta…	➕ このフォルダーにファイルを追加…	➕ Добавить файлы в эту папку…
+📁 Thư mục con mới	📁 New subfolder	📁 Nouveau sous-dossier	📁 Nueva subcarpeta	📁 新しいサブフォルダー	📁 Новая вложенная папка
+✏ Đổi tên	✏ Rename	✏ Renommer	✏ Renombrar	✏ 名前を変更	✏ Переименовать
+🗑 Xoá thư mục…	🗑 Delete folder…	🗑 Supprimer le dossier…	🗑 Eliminar carpeta…	🗑 フォルダーを削除…	🗑 Удалить папку…
+Xoá \"{}\" và các thư mục con?	Delete \"{}\" and its subfolders?	Supprimer « {} » et ses sous-dossiers ?	¿Eliminar \"{}\" y sus subcarpetas?	「{}」とサブフォルダーを削除しますか？	Удалить «{}» и вложенные папки?
+{n_local} file mở từ máy bên trong bị bỏ khỏi danh sách.	{n_local} local file(s) inside will be removed from the list.	{n_local} fichier(s) local(aux) à l'intérieur seront retirés de la liste.	{n_local} archivo(s) local(es) dentro se quitarán de la lista.	中にあるローカルファイル {n_local} 件は一覧から外されます。	Локальные файлы внутри ({n_local}) будут убраны из списка.
+{n_remote} file của dự án được đưa ra ngoài cùng (vẫn còn trên NAS).	{n_remote} project file(s) will be moved to the top level (they stay on the NAS).	{n_remote} fichier(s) du projet seront déplacés à la racine (ils restent sur le NAS).	{n_remote} archivo(s) del proyecto pasarán al nivel superior (siguen en el NAS).	プロジェクトファイル {n_remote} 件は最上位に移動します（NASには残ります）。	Файлы проекта ({n_remote}) будут перенесены на верхний уровень (останутся на NAS).
+Xoá	Delete	Supprimer	Eliminar	削除	Удалить
+Chưa nạp – bấm để nạp vào mô hình	Not loaded – click to load into the model	Non chargé – cliquez pour le charger dans le modèle	No cargado – pulsa para cargarlo en el modelo	未読み込み – クリックでモデルに読み込み	Не загружен – щёлкните, чтобы загрузить в модель
+ · {} tam giác	 · {} triangles	 · {} triangles	 · {} triángulos	 · 三角形 {} 個	 · {} треугольников
+ · chưa nạp	 · not loaded	 · non chargé	 · no cargado	 · 未読み込み	 · не загружен
+ · {} phần tử	 · {} elements	 · {} éléments	 · {} elementos	 · {} 要素	 · {} элементов
+\nTrên NAS: {}	\nOn the NAS: {}	\nSur le NAS : {}	\nEn el NAS: {}	\nNAS上: {}	\nНа NAS: {}
+Bấm: chọn toàn bộ cấu kiện (Ctrl: chọn nhiều file) · bấm đúp: phóng tới · kéo vào thư mục để xếp	Click: select all its elements (Ctrl: several files) · double-click: zoom to · drag onto a folder to organise	Clic : sélectionner tous ses éléments (Ctrl : plusieurs fichiers) · double-clic : zoomer · glisser sur un dossier pour ranger	Clic: seleccionar todos sus elementos (Ctrl: varios archivos) · doble clic: ampliar · arrastrar a una carpeta para ordenar	クリック: 全要素を選択（Ctrl: 複数ファイル） · ダブルクリック: ズーム · フォルダーへドラッグして整理	Щелчок: выбрать все элементы (Ctrl: несколько файлов) · двойной щелчок: приблизить · перетащить в папку
+Bấm 👁 hoặc bấm đúp để nạp · kéo vào thư mục để xếp	Click 👁 or double-click to load · drag onto a folder to organise	Cliquez 👁 ou double-cliquez pour charger · glissez sur un dossier pour ranger	Pulsa 👁 o doble clic para cargar · arrastra a una carpeta para ordenar	👁 またはダブルクリックで読み込み · フォルダーへドラッグして整理	Нажмите 👁 или дважды щёлкните, чтобы загрузить · перетащите в папку
+☑ Chọn toàn bộ cấu kiện	☑ Select all elements	☑ Sélectionner tous les éléments	☑ Seleccionar todos los elementos	☑ すべての要素を選択	☑ Выбрать все элементы
+🔍 Phóng tới file này	🔍 Zoom to this file	🔍 Zoomer sur ce fichier	🔍 Ampliar este archivo	🔍 このファイルにズーム	🔍 Приблизить к файлу
+🎯 Chỉ hiện file này	🎯 Show only this file	🎯 Isoler ce fichier	🎯 Mostrar solo este archivo	🎯 このファイルのみ表示	🎯 Показать только этот файл
+⚖ So sánh: file này là bản cũ, bản mới là…	⚖ Compare: this file is the old version, the new one is…	⚖ Comparer : ce fichier est l'ancienne version, la nouvelle est…	⚖ Comparar: este archivo es la versión anterior, la nueva es…	⚖ 比較: このファイルを旧版とし、新版は…	⚖ Сравнить: этот файл — старая версия, новая —…
+⟳ Nạp vào mô hình	⟳ Load into the model	⟳ Charger dans le modèle	⟳ Cargar en el modelo	⟳ モデルに読み込む	⟳ Загрузить в модель
+📁 Chuyển vào thư mục	📁 Move to folder	📁 Déplacer vers un dossier	📁 Mover a carpeta	📁 フォルダーへ移動	📁 Переместить в папку
+⏏ Unload (bỏ khỏi mô hình, giữ trong danh sách)	⏏ Unload (remove from the model, keep in the list)	⏏ Décharger (retirer du modèle, garder dans la liste)	⏏ Descargar (quitar del modelo, mantener en la lista)	⏏ アンロード（モデルから外し、一覧には残す）	⏏ Выгрузить (убрать из модели, оставить в списке)
+🗑 Xoá file khỏi dự án (trên NAS)…	🗑 Delete file from the project (on the NAS)…	🗑 Supprimer le fichier du projet (sur le NAS)…	🗑 Eliminar el archivo del proyecto (en el NAS)…	🗑 プロジェクトからファイルを削除（NAS上）…	🗑 Удалить файл из проекта (на NAS)…
+🗑 Xoá file khỏi danh sách	🗑 Remove file from the list	🗑 Retirer le fichier de la liste	🗑 Quitar el archivo de la lista	🗑 一覧からファイルを外す	🗑 Убрать файл из списка
+🎨 Màu hiển thị	🎨 Display colour	🎨 Couleur d'affichage	🎨 Color de visualización	🎨 表示色	🎨 Цвет отображения
+Bỏ màu (dùng màu gốc)	Clear colour (use original colours)	Retirer la couleur (couleurs d'origine)	Quitar color (usar colores originales)	色を解除（元の色を使用）	Сбросить цвет (исходные цвета)
+Trong suốt	Transparency	Transparence	Transparencia	透明度	Прозрачность
+Bỏ trong suốt	Clear transparency	Retirer la transparence	Quitar transparencia	透明を解除	Убрать прозрачность
+Đang hiện – bấm để ẩn	Visible – click to hide	Visible – cliquez pour masquer	Visible – pulsa para ocultar	表示中 – クリックで非表示	Видимо – щёлкните, чтобы скрыть
+Đang ẩn – bấm để hiện	Hidden – click to show	Masqué – cliquez pour afficher	Oculto – pulsa para mostrar	非表示 – クリックで表示	Скрыто – щёлкните, чтобы показать
+Thư mục {k}	Folder {k}	Dossier {k}	Carpeta {k}	フォルダー {k}	Папка {k}
+Phần dán	Pasted	Collé	Pegado	貼り付け	Вставлено
+Không đọc được file Excel: {e}	Could not read the Excel file: {e}	Impossible de lire le fichier Excel : {e}	No se pudo leer el archivo Excel: {e}	Excelファイルを読み込めません: {e}	Не удалось прочитать файл Excel: {e}
+File Excel không có dữ liệu.	The Excel file has no data.	Le fichier Excel ne contient aucune donnée.	El archivo Excel no tiene datos.	Excelファイルにデータがありません。	В файле Excel нет данных.
+File không có dữ liệu.	The file has no data.	Le fichier ne contient aucune donnée.	El archivo no tiene datos.	ファイルにデータがありません。	В файле нет данных.
+Cột {}	Column {}	Colonne {}	Columna {}	列 {}	Столбец {}
+(trống)	(empty)	(vide)	(vacío)	（空）	(пусто)
+Tự nhận: cột {} khớp thuộc tính «{}» ({n}/{total} giá trị mẫu).	Auto-detected: column {} matches property «{}» ({n}/{total} sample values).	Détection auto : la colonne {} correspond à la propriété « {} » ({n}/{total} valeurs testées).	Detección automática: la columna {} coincide con la propiedad «{}» ({n}/{total} valores de muestra).	自動検出: 列 {} がプロパティ「{}」に一致（サンプル {n}/{total} 件）。	Автоопределение: столбец {} совпадает со свойством «{}» ({n}/{total} значений из выборки).
+Không tìm thấy thuộc tính nào khớp với danh sách. Hãy chọn tay cột và thuộc tính.	No property matches the list. Choose the column and property manually.	Aucune propriété ne correspond à la liste. Choisissez la colonne et la propriété manuellement.	Ninguna propiedad coincide con la lista. Elige la columna y la propiedad a mano.	一覧に一致するプロパティがありません。列とプロパティを手動で選んでください。	Ни одно свойство не совпадает со списком. Выберите столбец и свойство вручную.
+📂 Mở Excel / CSV…	📂 Open Excel / CSV…	📂 Ouvrir Excel / CSV…	📂 Abrir Excel / CSV…	📂 Excel / CSV を開く…	📂 Открыть Excel / CSV…
+Danh sách	List	Liste	Lista	リスト	Список
+✏ Dán tay	✏ Paste manually	✏ Coller à la main	✏ Pegar a mano	✏ 手動で貼り付け	✏ Вставить вручную
+Bỏ file, dùng danh sách dán tay	Drop the file, use a pasted list	Abandonner le fichier, utiliser une liste collée	Quitar el archivo y usar una lista pegada	ファイルをやめて貼り付けたリストを使う	Отказаться от файла, использовать вставленный список
+Dán danh sách vào đây, mỗi dòng một cấu kiện.\nChép nhiều cột từ Excel cũng được (vd: Tag ⇥ Nhóm).	Paste the list here, one element per line.\nSeveral columns copied from Excel also work (e.g. Tag ⇥ Group).	Collez la liste ici, un élément par ligne.\nPlusieurs colonnes copiées depuis Excel fonctionnent aussi (ex. : Repère ⇥ Groupe).	Pega la lista aquí, un elemento por línea.\nTambién sirven varias columnas copiadas de Excel (p. ej. Marca ⇥ Grupo).	ここにリストを貼り付け（1行に1要素）。\nExcelから複数列をコピーしても使えます（例: Tag ⇥ グループ）。	Вставьте список сюда, по одному элементу в строке.\nМожно вставить несколько столбцов из Excel (напр.: Марка ⇥ Группа).
+Chưa có danh sách.	No list yet.	Pas encore de liste.	Todavía no hay lista.	リストはまだありません。	Списка пока нет.
+Dòng đầu là tiêu đề	First row is a header	La première ligne est un en-tête	La primera fila es un encabezado	1行目は見出し	Первая строка — заголовок
+{} dòng	{} rows	{} lignes	{} filas	{} 行	Строк: {}
+Cột giá trị:	Value column:	Colonne des valeurs :	Columna de valores:	値の列:	Столбец значений:
+Khớp với:	Match against:	Comparer avec :	Comparar con:	照合先:	Сопоставлять с:
+🔍 Tự tìm	🔍 Auto-detect	🔍 Détecter	🔍 Detectar	🔍 自動検出	🔍 Определить
+Tìm cột và thuộc tính khớp nhiều giá trị nhất	Find the column and property that match the most values	Trouver la colonne et la propriété qui correspondent au plus de valeurs	Buscar la columna y la propiedad que coinciden con más valores	最も多くの値に一致する列とプロパティを探します	Найти столбец и свойство с наибольшим числом совпадений
+Cách khớp:	Matching:	Correspondance :	Coincidencia:	照合方法:	Сравнение:
+Đúng bằng	Equals	Égal à	Igual a	完全一致	Равно
+Không phân biệt hoa thường. Dùng * hoặc ? làm ký tự đại diện, vd: HEA*	Case-insensitive. Use * or ? as wildcards, e.g. HEA*	Sans distinction de casse. Utilisez * ou ? comme jokers, ex. : HEA*	No distingue mayúsculas. Usa * o ? como comodines, p. ej. HEA*	大文字小文字を区別しません。* と ? をワイルドカードに使えます（例: HEA*）	Без учёта регистра. * и ? — подстановочные знаки, напр.: HEA*
+Chứa	Contains	Contient	Contiene	含む	Содержит
+Cột nhóm / màu:	Group / colour column:	Colonne groupe / couleur :	Columna de grupo / color:	グループ / 色の列:	Столбец группы / цвета:
+(không chia nhóm)	(no grouping)	(pas de groupes)	(sin grupos)	（グループなし）	(без групп)
+Khớp: {} cấu kiện · {found}/{} dòng tìm thấy	Match: {} elements · {found}/{} rows found	Correspondance : {} éléments · {found}/{} lignes trouvées	Coincidencias: {} elementos · {found}/{} filas encontradas	一致: {} 要素 · {found}/{} 行が見つかりました	Совпадения: {} элементов · найдено строк {found}/{}
+{} cấu kiện · {}/{} dòng	{} elements · {}/{} rows	{} éléments · {}/{} lignes	{} elementos · {}/{} filas	{} 要素 · {}/{} 行	{} элементов · {}/{} строк
+Chỉ hiện nhóm này	Show only this group	Isoler ce groupe	Mostrar solo este grupo	このグループのみ表示	Показать только эту группу
+Chọn nhóm này	Select this group	Sélectionner ce groupe	Seleccionar este grupo	このグループを選択	Выбрать эту группу
+⚠ Không tìm thấy ({})	⚠ Not found ({})	⚠ Introuvables ({})	⚠ No encontrados ({})	⚠ 見つからない ({})	⚠ Не найдено ({})
+📋 Chép danh sách	📋 Copy list	📋 Copier la liste	📋 Copiar lista	📋 リストをコピー	📋 Копировать список
+… và {} giá trị nữa	… and {} more values	… et {} autres valeurs	… y {} valores más	… ほか {} 件	… и ещё значений: {}
+🎯 Chỉ hiện	🎯 Show only	🎯 Isoler	🎯 Mostrar solo	🎯 これのみ表示	🎯 Показать только
+🙈 Ẩn	🙈 Hide	🙈 Masquer	🙈 Ocultar	🙈 非表示	🙈 Скрыть
+👻 Trong suốt phần còn lại	👻 Ghost the rest	👻 Reste en transparence	👻 Resto transparente	👻 その他を透明に	👻 Остальное прозрачным
+👆 Chọn	👆 Select	👆 Sélectionner	👆 Seleccionar	👆 選択	👆 Выбрать
+🎨 Tô màu theo nhóm	🎨 Colour by group	🎨 Colorer par groupe	🎨 Colorear por grupo	🎨 グループ別に色分け	🎨 Раскрасить по группам
+🎨 Tô màu	🎨 Colour	🎨 Colorer	🎨 Colorear	🎨 色付け	🎨 Раскрасить
+🧽 Bỏ màu đã tô	🧽 Clear applied colours	🧽 Effacer les couleurs appliquées	🧽 Quitar colores aplicados	🧽 付けた色を解除	🧽 Сбросить раскраску
+↺ Bỏ lọc	↺ Reset filter	↺ Réinitialiser le filtre	↺ Quitar filtro	↺ フィルター解除	↺ Сбросить фильтр
+Hiện lại tất cả, bỏ trong suốt	Show everything again, clear transparency	Tout réafficher, retirer la transparence	Mostrar todo de nuevo, quitar transparencia	すべて再表示し、透明を解除	Снова показать всё, убрать прозрачность
+📊 Xuất Excel	📊 Export to Excel	📊 Exporter vers Excel	📊 Exportar a Excel	📊 Excelに出力	📊 Экспорт в Excel
+Xuất những phần tử nào	Which elements to export	Éléments à exporter	Elementos a exportar	出力する要素	Какие элементы экспортировать
+Đang hiển thị ({})	Visible ({})	Affichés ({})	Visibles ({})	表示中 ({})	Видимые ({})
+Tất cả ({})	All ({})	Tous ({})	Todos ({})	すべて ({})	Все ({})
+Đang chọn ({})	Selected ({})	Sélectionnés ({})	Seleccionados ({})	選択中 ({})	Выбранные ({})
+Thuộc tính cơ bản	Basic attributes	Attributs de base	Atributos básicos	基本属性	Основные атрибуты
+({} nhóm)	({} sets)	({} groupes)	({} grupos)	（{} グループ）	(наборов: {})
+lọc theo tên Pset hoặc thuộc tính	filter by Pset or property name	filtrer par nom de Pset ou de propriété	filtrar por nombre de Pset o propiedad	Pset名・プロパティ名で絞り込み	фильтр по имени Pset или свойства
+Chọn hết	Select all	Tout cocher	Marcar todo	すべて選択	Выбрать все
+Chọn mọi thuộc tính đang hiện trong danh sách	Select every property shown in the list	Cocher toutes les propriétés affichées dans la liste	Marcar todas las propiedades mostradas en la lista	一覧に表示中のプロパティをすべて選択	Отметить все свойства в списке
+Bỏ hết	Clear all	Tout décocher	Desmarcar todo	すべて解除	Снять все
+Các phần tử này không có Property Set nào.	These elements have no property sets.	Ces éléments n'ont aucun jeu de propriétés.	Estos elementos no tienen conjuntos de propiedades.	これらの要素にはプロパティセットがありません。	У этих элементов нет наборов свойств.
+{} cột × {} dòng	{} columns × {} rows	{} colonnes × {} lignes	{} columnas × {} filas	{} 列 × {} 行	{} столбцов × {} строк
+Xuất toàn bộ thuộc tính của các phần tử này ra JSON (để tích hợp công cụ khác)	Export all properties of these elements to JSON (for integration with other tools)	Exporter toutes les propriétés de ces éléments en JSON (pour d'autres outils)	Exportar todas las propiedades de estos elementos a JSON (para otras herramientas)	これらの要素の全プロパティをJSONに出力（他ツール連携用）	Экспорт всех свойств этих элементов в JSON (для других программ)
+Loại IFC	IFC type	Type IFC	Tipo IFC	IFCタイプ	Тип IFC
+Mô tả	Description	Description	Descripción	説明	Описание
+VÀ	AND	ET	Y	かつ	И
+Bỏ điều kiện này	Remove this condition	Supprimer cette condition	Quitar esta condición	この条件を削除	Удалить условие
+Chứa:	Contains:	Contient :	Contiene:	含む:	Содержит:
+gõ để lọc giá trị…	type to filter values…	tapez pour filtrer les valeurs…	escribe para filtrar valores…	入力して値を絞り込み…	введите для фильтра значений…
+{} giá trị	{} values	{} valeurs	{} valores	{} 個の値	Значений: {}
+Bỏ chọn	Deselect	Décocher	Desmarcar	選択解除	Снять выбор
+Chưa tick giá trị nào: lấy mọi phần tử có thuộc tính này.	No value ticked: takes every element that has this property.	Aucune valeur cochée : prend tous les éléments ayant cette propriété.	Ningún valor marcado: toma todos los elementos con esta propiedad.	値が未選択: このプロパティを持つすべての要素が対象です。	Ничего не отмечено: берутся все элементы с этим свойством.
+➕ Thêm điều kiện (VÀ)	➕ Add condition (AND)	➕ Ajouter une condition (ET)	➕ Añadir condición (Y)	➕ 条件を追加（かつ）	➕ Добавить условие (И)
+Khớp: {} cấu kiện	Match: {} elements	Correspondance : {} éléments	Coincidencias: {} elementos	一致: {} 要素	Совпадения: {} элементов
+↺ Bỏ lọc (hiện lại, bỏ trong suốt)	↺ Reset filter (show all, clear transparency)	↺ Réinitialiser (tout afficher, sans transparence)	↺ Quitar filtro (mostrar todo, sin transparencia)	↺ フィルター解除（すべて表示、透明解除）	↺ Сбросить фильтр (показать всё, без прозрачности)
+🔎 tìm thuộc tính (vd: profile, material)	🔎 search properties (e.g. profile, material)	🔎 chercher une propriété (ex. : profil, matériau)	🔎 buscar propiedad (p. ej. perfil, material)	🔎 プロパティを検索（例: profile, material）	🔎 поиск свойства (напр.: профиль, материал)
+Xem	View	Lecture	Ver	閲覧	Просмотр
+Sửa	Edit	Édition	Editar	編集	Правка
+Quản lý	Manage	Gestion	Gestionar	管理	Управление
+Không đọc được {}: {e}	Could not read {}: {e}	Impossible de lire {} : {e}	No se pudo leer {}: {e}	{} を読み込めません: {e}	Не удалось прочитать {}: {e}
+Không ghi được {}: {e}	Could not write {}: {e}	Impossible d'écrire {} : {e}	No se pudo escribir {}: {e}	{} に書き込めません: {e}	Не удалось записать {}: {e}
+Không tải xuống được: {e}	Download failed: {e}	Échec du téléchargement : {e}	Error de descarga: {e}	ダウンロードに失敗しました: {e}	Ошибка скачивания: {e}
+Phản hồi không hợp lệ: {e}	Invalid response: {e}	Réponse invalide : {e}	Respuesta no válida: {e}	無効な応答: {e}	Недопустимый ответ: {e}
+Tải file lỗi: HTTP {} {}	File download error: HTTP {} {}	Erreur de téléchargement : HTTP {} {}	Error al descargar el archivo: HTTP {} {}	ファイル取得エラー: HTTP {} {}	Ошибка загрузки файла: HTTP {} {}
+Tải file lỗi: {e}	File download error: {e}	Erreur de téléchargement : {e}	Error al descargar el archivo: {e}	ファイル取得エラー: {e}	Ошибка загрузки файла: {e}
+Đã tạo nhóm	Team created	Équipe créée	Equipo creado	チームを作成しました	Команда создана
+Đã xoá nhóm	Team deleted	Équipe supprimée	Equipo eliminado	チームを削除しました	Команда удалена
+Đã cập nhật thành viên	Member updated	Membre mis à jour	Miembro actualizado	メンバーを更新しました	Участник обновлён
+Đã cập nhật nhóm	Team updated	Équipe mise à jour	Equipo actualizado	チームを更新しました	Команда обновлена
+Đã bỏ khỏi nhóm	Removed from team	Retiré de l'équipe	Quitado del equipo	チームから外しました	Исключён из команды
+Không xoá được trên NAS: {e}	Could not delete on the NAS: {e}	Suppression impossible sur le NAS : {e}	No se pudo eliminar en el NAS: {e}	NAS上で削除できません: {e}	Не удалось удалить на NAS: {e}
+Đã bỏ thành viên	Member removed	Membre retiré	Miembro quitado	メンバーを外しました	Участник удалён
+Đang đọc file…	Reading file…	Lecture du fichier…	Leyendo archivo…	ファイルを読み込み中…	Чтение файла…
+Dựng hình {done}/{total} phần tử	Building geometry {done}/{total} elements	Construction de la géométrie {done}/{total} éléments	Generando geometría {done}/{total} elementos	形状を生成中 {done}/{total} 要素	Построение геометрии: {done}/{total} элементов
+Đang phân tích cấu trúc…	Parsing structure…	Analyse de la structure…	Analizando estructura…	構造を解析中…	Разбор структуры…
+Đang chuẩn bị hình học…	Preparing geometry…	Préparation de la géométrie…	Preparando geometría…	形状を準備中…	Подготовка геометрии…
+Đang đưa lên GPU…	Uploading to GPU…	Envoi vers le GPU…	Enviando a la GPU…	GPUに転送中…	Передача в GPU…
+📏 Khoảng cách 2 điểm	📏 Distance between 2 points	📏 Distance entre 2 points	📏 Distancia entre 2 puntos	📏 2点間の距離	📏 Расстояние между 2 точками
+📐 Điểm → mặt phẳng	📐 Point → plane	📐 Point → plan	📐 Punto → plano	📐 点 → 平面	📐 Точка → плоскость
+📐 Điểm → đường thẳng (cạnh)	📐 Point → line (edge)	📐 Point → droite (arête)	📐 Punto → línea (arista)	📐 点 → 直線（エッジ）	📐 Точка → прямая (ребро)
+▽ Cao độ điểm	▽ Point elevation	▽ Altitude d'un point	▽ Cota de un punto	▽ 点の高さ	▽ Отметка точки
+📏 Bấm điểm thứ nhất	📏 Click the first point	📏 Cliquez le premier point	📏 Pulsa el primer punto	📏 1点目をクリック	📏 Щёлкните первую точку
+📏 Bấm điểm thứ hai	📏 Click the second point	📏 Cliquez le second point	📏 Pulsa el segundo punto	📏 2点目をクリック	📏 Щёлкните вторую точку
+📐 Bấm điểm cần đo	📐 Click the point to measure	📐 Cliquez le point à mesurer	📐 Pulsa el punto a medir	📐 測定する点をクリック	📐 Щёлкните измеряемую точку
+📐 Bấm lên mặt phẳng tham chiếu	📐 Click the reference plane	📐 Cliquez le plan de référence	📐 Pulsa el plano de referencia	📐 基準平面をクリック	📐 Щёлкните опорную плоскость
+📐 Bấm gần một cạnh để làm đường thẳng tham chiếu	📐 Click near an edge to use it as reference line	📐 Cliquez près d'une arête pour en faire la droite de référence	📐 Pulsa cerca de una arista para usarla como línea de referencia	📐 基準線にするエッジの近くをクリック	📐 Щёлкните рядом с ребром — оно станет опорной прямой
+▽ Bấm điểm cần biết cao độ	▽ Click the point whose elevation you want	▽ Cliquez le point dont vous voulez l'altitude	▽ Pulsa el punto cuya cota quieres conocer	▽ 高さを知りたい点をクリック	▽ Щёлкните точку, чтобы узнать её отметку
+📐 Điểm → mặt: {}	📐 Point → plane: {}	📐 Point → plan : {}	📐 Punto → plano: {}	📐 点 → 平面: {}	📐 Точка → плоскость: {}
+📐 Điểm → cạnh: {}	📐 Point → edge: {}	📐 Point → arête : {}	📐 Punto → arista: {}	📐 点 → エッジ: {}	📐 Точка → ребро: {}
+▽ Cao độ {}	▽ Elevation {}	▽ Altitude {}	▽ Cota {}	▽ 高さ {}	▽ Отметка {}
+Bấm trúng bề mặt mô hình (Esc để thoát công cụ đo).	Click on a model surface (Esc to exit the measuring tool).	Cliquez sur une surface du modèle (Échap pour quitter la mesure).	Haz clic en una superficie del modelo (Esc para salir de la medición).	モデルの面をクリック（Escで測定を終了）。	Щёлкните по поверхности модели (Esc — выход из измерения).
+Bấm gần một cạnh của cấu kiện (cạnh sẽ được tô sáng).	Click near an element edge (the edge will be highlighted).	Cliquez près d'une arête d'élément (elle sera mise en surbrillance).	Pulsa cerca de una arista del elemento (se resaltará).	要素のエッジ付近をクリック（エッジが強調表示されます）。	Щёлкните рядом с ребром элемента (оно подсветится).
+👥 Thành viên dự án: {title}	👥 Project members: {title}	👥 Membres du projet : {title}	👥 Miembros del proyecto: {title}	👥 プロジェクトメンバー: {title}	👥 Участники проекта: {title}
+Chỉ những người và nhóm dưới đây thấy dự án này. Thêm cả một nhóm thì mọi thành viên của nhóm có quyền đó.	Only the people and teams below can see this project. Adding a whole team gives every team member that role.	Seules les personnes et équipes ci-dessous voient ce projet. Ajouter une équipe donne ce rôle à tous ses membres.	Solo las personas y equipos de abajo ven este proyecto. Añadir un equipo da ese rol a todos sus miembros.	このプロジェクトを見られるのは下記のユーザーとチームだけです。チームを追加すると全メンバーにその権限が付きます。	Этот проект видят только люди и команды ниже. Добавление команды даёт эту роль всем её участникам.
+Quyền Sửa: thêm được người / nhóm mới (Xem hoặc Sửa). Đổi quyền, bỏ người: Quản lý dự án.	Edit role: can add new people / teams (View or Edit). Changing roles and removing people: project Manager.	Rôle Édition : peut ajouter des personnes / équipes (Lecture ou Édition). Changer les rôles, retirer des personnes : Gestion du projet.	Rol Editar: puede añadir personas / equipos (Ver o Editar). Cambiar roles y quitar personas: Gestionar el proyecto.	編集権限: 新しいユーザー/チームを追加可能（閲覧・編集）。権限変更・削除: プロジェクト管理者。	Роль «Правка»: может добавлять людей / команды (Просмотр или Правка). Менять роли и удалять: Управление проектом.
+Quản lý (chủ dự án)	Manager (project owner)	Gestion (propriétaire du projet)	Gestionar (propietario del proyecto)	管理（プロジェクト所有者）	Управление (владелец проекта)
+Bỏ khỏi dự án	Remove from project	Retirer du projet	Quitar del proyecto	プロジェクトから外す	Убрать из проекта
+Đang tải…	Loading…	Chargement…	Cargando…	読み込み中…	Загрузка…
+➕ Thêm người hoặc nhóm	➕ Add a person or team	➕ Ajouter une personne ou une équipe	➕ Añadir persona o equipo	➕ ユーザーまたはチームを追加	➕ Добавить человека или команду
+tìm tên	search name	chercher un nom	buscar nombre	名前で検索	поиск по имени
+👥 Nhóm {}	👥 Team {}	👥 Équipe {}	👥 Equipo {}	👥 チーム {}	👥 Команда {}
+(chọn)	(choose)	(choisir)	(elegir)	（選択）	(выбрать)
+Thêm	Add	Ajouter	Añadir	追加	Добавить
+Xem: mở, tải file · Sửa: thêm import / xoá file · Quản lý: thêm sửa thành viên, xoá dự án.	View: open, download files · Edit: import / delete files · Manage: add and edit members, delete the project.	Lecture : ouvrir, télécharger · Édition : importer / supprimer des fichiers · Gestion : gérer les membres, supprimer le projet.	Ver: abrir, descargar archivos · Editar: importar / eliminar archivos · Gestionar: añadir y editar miembros, eliminar el proyecto.	閲覧: ファイルを開く・ダウンロード · 編集: インポート・ファイル削除 · 管理: メンバーの追加・変更、プロジェクト削除。	Просмотр: открывать, скачивать · Правка: импорт / удаление файлов · Управление: участники, удаление проекта.
+👥 Nhóm của tôi	👥 My teams	👥 Mes équipes	👥 Mis equipos	👥 自分のチーム	👥 Мои команды
+Xem: chỉ xem danh sách · Sửa: thêm người mới, tạo dự án nhóm · Quản lý: đổi quyền, bỏ người.	View: see the list only · Edit: add new people, create team projects · Manage: change roles, remove people.	Lecture : voir la liste · Édition : ajouter des personnes, créer des projets d'équipe · Gestion : changer les rôles, retirer des personnes.	Ver: solo ver la lista · Editar: añadir personas, crear proyectos del equipo · Gestionar: cambiar roles, quitar personas.	閲覧: 一覧を見るだけ · 編集: ユーザー追加、チームのプロジェクト作成 · 管理: 権限変更、ユーザー削除。	Просмотр: только список · Правка: добавлять людей, создавать проекты команды · Управление: менять роли, исключать.
+tìm người để thêm	find a person to add	chercher une personne à ajouter	buscar persona para añadir	追加するユーザーを検索	найти человека для добавления
+👥 {}  ·  quyền của bạn: {}	👥 {}  ·  your role: {}	👥 {}  ·  votre rôle : {}	👥 {}  ·  tu rol: {}	👥 {}  ·  あなたの権限: {}	👥 {}  ·  ваша роль: {}
+(chọn người)	(choose a person)	(choisir une personne)	(elegir persona)	（ユーザーを選択）	(выберите человека)
+➕ Thêm vào nhóm	➕ Add to team	➕ Ajouter à l'équipe	➕ Añadir al equipo	➕ チームに追加	➕ Добавить в команду
+📝 Sửa ghi chú	📝 Edit note	📝 Modifier la note	📝 Editar nota	📝 メモを編集	📝 Изменить заметку
+📝 Thêm ghi chú	📝 Add note	📝 Ajouter une note	📝 Añadir nota	📝 メモを追加	📝 Добавить заметку
+{n} cấu kiện đang chọn	{n} elements selected	{n} éléments sélectionnés	{n} elementos seleccionados	{n} 個の要素を選択中	Выбрано элементов: {n}
+Chỉ gắn tối đa {MAX_TARGETS} cấu kiện một lần.	At most {MAX_TARGETS} elements at a time.	{MAX_TARGETS} éléments au maximum à la fois.	Como máximo {MAX_TARGETS} elementos a la vez.	一度に付けられるのは最大 {MAX_TARGETS} 要素です。	Не более {MAX_TARGETS} элементов за раз.
+Theo thuộc tính	From properties	Depuis les propriétés	Desde propiedades	プロパティから	Из свойств
+Tự nhập	Free text	Texte libre	Texto libre	自由入力	Свободный текст
+🔎 tìm thuộc tính	🔎 search properties	🔎 chercher une propriété	🔎 buscar propiedad	🔎 プロパティを検索	🔎 поиск свойства
+Hiện tên thuộc tính	Show property names	Afficher le nom des propriétés	Mostrar nombres de propiedades	プロパティ名を表示	Показывать имена свойств
+Mỗi cấu kiện có một nhãn riêng, ghi giá trị của chính nó.	Each element gets its own label with its own value.	Chaque élément reçoit sa propre étiquette avec sa propre valeur.	Cada elemento tiene su propia etiqueta con su propio valor.	各要素に、その要素自身の値を示すラベルが付きます。	Каждый элемент получает свою метку со своим значением.
+{k}: {sample} … ({distinct} giá trị khác nhau)	{k}: {sample} … ({distinct} different values)	{k} : {sample} … ({distinct} valeurs différentes)	{k}: {sample} … ({distinct} valores distintos)	{k}: {sample} …（{distinct} 種類の値）	{k}: {sample} … (разных значений: {distinct})
+{label} · có ở {count}/{n}	{label} · in {count}/{n}	{label} · présent dans {count}/{n}	{label} · en {count}/{n}	{label} · {count}/{n} 件にあり	{label} · есть у {count}/{n}
+Nội dung ghi chú…	Note text…	Texte de la note…	Texto de la nota…	メモの内容…	Текст заметки…
+Gắn ghi chú này vào từng cấu kiện ({n})	Attach this note to each element ({n})	Attacher cette note à chaque élément ({n})	Adjuntar esta nota a cada elemento ({n})	このメモを各要素に付ける ({n})	Прикрепить заметку к каждому элементу ({n})
+Xem trước (cấu kiện vừa bấm):	Preview (clicked element):	Aperçu (élément cliqué) :	Vista previa (elemento pulsado):	プレビュー（クリックした要素）:	Предпросмотр (выбранный элемент):
+Xem trước:	Preview:	Aperçu :	Vista previa:	プレビュー:	Предпросмотр:
+Thêm {n} ghi chú	Add {n} notes	Ajouter {n} notes	Añadir {n} notas	メモを {n} 件追加	Добавить заметки: {n}
+Thêm ghi chú	Add note	Ajouter la note	Añadir nota	メモを追加	Добавить заметку
+Xuất JSON	Export JSON	Exporter en JSON	Exportar JSON	JSON出力	Экспорт JSON
+Tất cả	All	Tout	Todo	すべて	Все
+Đang hiển thị	Visible	Affichés	Visibles	表示中	Видимые
+Đang chọn	Selected	Sélectionnés	Seleccionados	選択中	Выбранные
+Thép	Steel	Acier	Acero	鋼材	Сталь
+Bê tông	Concrete	Béton	Hormigón	コンクリート	Бетон
+Gỗ	Timber	Bois	Madera	木材	Древесина
+Khác	Other	Autre	Otro	その他	Прочее
+Vật liệu	Material	Matériau	Material	材料	Материал
+(không có)	(none)	(aucun)	(ninguno)	（なし）	(нет)
+ước tính	estimated	estimé	estimado	推定	оценка
+file IFC	IFC file	fichier IFC	archivo IFC	IFCファイル	файл IFC
+có ước tính	includes estimates	contient des estimations	incluye estimaciones	推定値を含む	есть оценки
+TỔNG	TOTAL	TOTAL	TOTAL	合計	ИТОГО
+Tổng hợp	Summary	Synthèse	Resumen	集計	Сводка
+Số lượng	Count	Quantité	Cantidad	数量	Количество
+Chiều dài (m)	Length (m)	Longueur (m)	Longitud (m)	長さ (m)	Длина (м)
+Thể tích (m³)	Volume (m³)	Volume (m³)	Volumen (m³)	体積 (m³)	Объём (м³)
+Khối lượng (kg)	Weight (kg)	Poids (kg)	Peso (kg)	重量 (kg)	Масса (кг)
+Ghi chú	Note	Remarque	Nota	備考	Примечание
+Chi tiết	Details	Détail	Detalle	明細	Подробно
+Nguồn thể tích	Volume source	Source du volume	Origen del volumen	体積の出典	Источник объёма
+Nguồn khối lượng	Weight source	Source du poids	Origen del peso	重量の出典	Источник массы
+🏗 Thống kê khối lượng	🏗 Quantity takeoff	🏗 Métré	🏗 Mediciones	🏗 数量集計	🏗 Ведомость объёмов
+Phạm vi	Scope	Portée	Alcance	範囲	Область
+Đang hiện	Visible	Affichés	Visibles	表示中	Видимые
+Nhóm theo	Group by	Grouper par	Agrupar por	グループ化	Группировать по
+Tính lại (sau khi ẩn / hiện, chọn khác)	Recalculate (after hiding / showing or a new selection)	Recalculer (après masquage / affichage ou nouvelle sélection)	Recalcular (tras ocultar / mostrar o cambiar la selección)	再計算（表示切替や選択変更の後）	Пересчитать (после скрытия / показа или нового выбора)
+{} cấu kiện	{} elements	{} éléments	{} elementos	{} 要素	Элементов: {}
+Không có cấu kiện nào trong phạm vi này.	No elements in this scope.	Aucun élément dans cette portée.	No hay elementos en este alcance.	この範囲に要素はありません。	В этой области нет элементов.
+SL	Qty	Qté	Cant.	数	Кол.
+Dài (m)	Length (m)	Long. (m)	Long. (m)	長さ (m)	Длина (м)
+Bấm để chọn và phóng tới các cấu kiện này	Click to select and zoom to these elements	Cliquez pour sélectionner ces éléments et zoomer	Pulsa para seleccionar y ampliar estos elementos	クリックでこれらの要素を選択してズーム	Щёлкните, чтобы выбрать эти элементы и приблизить
+≈: có số liệu ước tính (thể tích từ hình học, khối lượng = thể tích × tỷ trọng).	≈: includes estimated values (volume from geometry, weight = volume × density).	≈ : contient des valeurs estimées (volume issu de la géométrie, poids = volume × masse volumique).	≈: incluye valores estimados (volumen de la geometría, peso = volumen × densidad).	≈: 推定値を含む（体積は形状から、重量 = 体積 × 密度）。	≈: есть оценочные значения (объём по геометрии, масса = объём × плотность).
+Tỷ trọng: thép 7850, bê tông 2500, gỗ 500 kg/m³. Vật liệu nhận theo tên trong file (Steel, S355, Acier, C25/30, Béton…).	Densities: steel 7850, concrete 2500, timber 500 kg/m³. Materials are recognised by their name in the file (Steel, S355, Acier, C25/30, Béton…).	Masses volumiques : acier 7850, béton 2500, bois 500 kg/m³. Les matériaux sont reconnus par leur nom dans le fichier (Steel, S355, Acier, C25/30, Béton…).	Densidades: acero 7850, hormigón 2500, madera 500 kg/m³. Los materiales se reconocen por su nombre en el archivo (Steel, S355, Acier, C25/30, Béton…).	密度: 鋼材 7850、コンクリート 2500、木材 500 kg/m³。材料はファイル内の名前で判定します（Steel、S355、Acier、C25/30、Béton…）。	Плотность: сталь 7850, бетон 2500, древесина 500 кг/м³. Материал определяется по имени в файле (Steel, S355, Acier, C25/30, Béton…).
+Xuất Excel lỗi: {e}	Excel export error: {e}	Erreur d'export Excel : {e}	Error al exportar a Excel: {e}	Excel出力エラー: {e}	Ошибка экспорта в Excel: {e}
+Z (cao độ)	Z (elevation)	Z (altitude)	Z (cota)	Z（高さ）	Z (отметка)
+Không tải được ghi chú / view: {e}	Could not load notes / views: {e}	Impossible de charger les notes / vues : {e}	No se pudieron cargar las notas / vistas: {e}	メモ / ビューを読み込めません: {e}	Не удалось загрузить заметки / виды: {e}
+Không lưu được lên NAS: {e}	Could not save to the NAS: {e}	Impossible d'enregistrer sur le NAS : {e}	No se pudo guardar en el NAS: {e}	NASに保存できません: {e}	Не удалось сохранить на NAS: {e}
+Cây thư mục dùng chung: {e}	Shared folder tree: {e}	Arborescence partagée : {e}	Árbol de carpetas compartido: {e}	共有フォルダーツリー: {e}	Общее дерево папок: {e}
+Trình xem mô hình BIM trên NAS	BIM model viewer on your NAS	Visionneuse de maquettes BIM sur votre NAS	Visor de modelos BIM en tu NAS	NAS上のBIMモデルビューア	Просмотр BIM-моделей на вашем NAS
+Đăng nhập	Sign in	Connexion	Iniciar sesión	ログイン	Вход
+Mở file IFC trên máy, không đăng nhập	Open an IFC file on this computer without signing in	Ouvrir un fichier IFC local sans se connecter	Abrir un archivo IFC local sin iniciar sesión	ログインせずにこのPCのIFCファイルを開く	Открыть файл IFC с компьютера без входа
+Chưa có tài khoản? Liên hệ quản trị viên NAS.	No account? Contact your NAS administrator.	Pas de compte ? Contactez l'administrateur du NAS.	¿No tienes cuenta? Contacta con el administrador del NAS.	アカウントがない場合はNAS管理者に連絡してください。	Нет учётной записи? Обратитесь к администратору NAS.
+Của tôi	Mine	Les miens	Míos	自分のもの	Мои
+Nhóm {}	Team {}	Équipe {}	Equipo {}	チーム {}	Команда {}
+Của {}	{}'s	De {}	De {}	{} のもの	Пользователя {}
+Xem thành viên nhóm; người Sửa thêm được người mới	See team members; Editors can add new people	Voir les membres ; les éditeurs peuvent ajouter des personnes	Ver los miembros; los editores pueden añadir personas	チームメンバーを表示。編集権限があれば追加できます	Участники команды; редакторы могут добавлять людей
+⚙ Quản trị hệ thống	⚙ System administration	⚙ Administration système	⚙ Administración del sistema	⚙ システム管理	⚙ Администрирование
+Tài khoản và nhóm (chỉ admin)	Accounts and teams (admins only)	Comptes et équipes (admins uniquement)	Cuentas y equipos (solo admins)	アカウントとチーム（管理者のみ）	Учётные записи и команды (только админ)
+Tài khoản: tên hiển thị, mật khẩu, tuỳ chỉnh	Account: display name, password, preferences	Compte : nom affiché, mot de passe, préférences	Cuenta: nombre visible, contraseña, preferencias	アカウント: 表示名・パスワード・設定	Учётная запись: имя, пароль, настройки
+Dự án	Projects	Projets	Proyectos	プロジェクト	Проекты
+🔍 Tìm dự án…	🔍 Search projects…	🔍 Chercher un projet…	🔍 Buscar proyectos…	🔍 プロジェクトを検索…	🔍 Поиск проектов…
+➕ Dự án mới	➕ New project	➕ Nouveau projet	➕ Nuevo proyecto	➕ 新規プロジェクト	➕ Новый проект
+Làm mới	Refresh	Actualiser	Actualizar	更新	Обновить
+Cá nhân · {}	Personal · {}	Personnel · {}	Personal · {}	個人 · {}	Личный · {}
+Bấm để mở dự án	Click to open the project	Cliquez pour ouvrir le projet	Pulsa para abrir el proyecto	クリックでプロジェクトを開く	Щёлкните, чтобы открыть проект
+Dự án mới	New project	Nouveau projet	Nuevo proyecto	新規プロジェクト	Новый проект
+Tên dự án	Project name	Nom du projet	Nombre del proyecto	プロジェクト名	Название проекта
+Ví dụ: Nhà phố Q7	e.g. Riverside offices	ex. : Bureaux Rive Gauche	p. ej.: Oficinas Ribera	例: 駅前オフィスビル	напр.: Офисный центр «Река»
+Thuộc	Owner	Propriétaire	Propietario	所有者	Владелец
+Cá nhân (chỉ mình tôi)	Personal (only me)	Personnel (moi seul)	Personal (solo yo)	個人（自分のみ）	Личный (только я)
+Nhóm {name} (chỉ thành viên dự án thấy)	Team {name} (visible to project members only)	Équipe {name} (visible par les membres du projet)	Equipo {name} (solo lo ven los miembros del proyecto)	チーム {name}（プロジェクトメンバーのみ表示）	Команда {name} (видят только участники проекта)
+Dự án của nhóm cần quyền Quản lý trong nhóm (quản trị viên cấp).	Team projects need the Manage role in the team (granted by an administrator).	Les projets d'équipe nécessitent le rôle Gestion dans l'équipe (accordé par un administrateur).	Los proyectos de equipo requieren el rol Gestionar en el equipo (lo concede un administrador).	チームのプロジェクトにはチーム内の管理権限が必要です（管理者が付与）。	Для проектов команды нужна роль «Управление» в команде (её выдаёт администратор).
+Tạo và mở dự án	Create and open project	Créer et ouvrir le projet	Crear y abrir el proyecto	作成して開く	Создать и открыть проект
+Sau khi tạo, bấm 📥 Import file IFC trong tab Dự án để đưa mô hình lên NAS.	After creating it, click 📥 Import IFC file in the Project tab to put models on the NAS.	Après création, cliquez sur 📥 Importer un fichier IFC dans l'onglet Projet pour déposer les maquettes sur le NAS.	Tras crearlo, pulsa 📥 Importar archivo IFC en la pestaña Proyecto para subir los modelos al NAS.	作成後、プロジェクトタブの 📥 IFCファイルをインポート でモデルをNASに追加します。	После создания нажмите 📥 Импорт файла IFC на вкладке «Проект», чтобы загрузить модели на NAS.
+Hiện/ẩn bảng trái	Show/hide left panel	Afficher/masquer le panneau gauche	Mostrar/ocultar panel izquierdo	左パネルの表示/非表示	Показать/скрыть левую панель
+Về danh sách dự án	Back to project list	Retour à la liste des projets	Volver a la lista de proyectos	プロジェクト一覧に戻る	К списку проектов
+📂 Mở file	📂 Open file	📂 Ouvrir un fichier	📂 Abrir archivo	📂 ファイルを開く	📂 Открыть файл
+Mở file .ifc trên máy (hoặc kéo thả vào cửa sổ)	Open a local .ifc file (or drag and drop it into the window)	Ouvrir un fichier .ifc local (ou le glisser dans la fenêtre)	Abrir un archivo .ifc local (o arrastrarlo a la ventana)	このPCの .ifc を開く（ウィンドウへのドラッグも可）	Открыть файл .ifc с компьютера (или перетащить в окно)
+🗄 Dự án	🗄 Project	🗄 Projet	🗄 Proyecto	🗄 プロジェクト	🗄 Проект
+Danh sách file trên NAS	Files on the NAS	Fichiers sur le NAS	Archivos en el NAS	NAS上のファイル一覧	Файлы на NAS
+🔍 Vừa khung	🔍 Fit view	🔍 Cadrer	🔍 Encuadrar	🔍 全体表示	🔍 Вписать
+Phím F	F key	Touche F	Tecla F	Fキー	Клавиша F
+✂ Kéo cắt	✂ Cut tool	✂ Ciseaux	✂ Tijeras	✂ カット	✂ Ножницы
+Bấm lên một bề mặt trong khung 3D để đặt mặt cắt tại đó, rồi kéo tay nắm để dịch	Click a surface in the 3D view to place a section there, then drag the handle to move it	Cliquez sur une surface de la vue 3D pour y placer une coupe, puis faites glisser la poignée pour la déplacer	Haz clic en una superficie de la vista 3D para colocar un corte y arrastra el tirador para moverlo	3Dビューの面をクリックして断面を配置し、ハンドルをドラッグして移動します	Щёлкните по поверхности в 3D-виде, чтобы задать разрез, затем перетащите ручку
+Chọn phần tử và thuộc tính để xuất ra file Excel	Choose elements and properties to export to an Excel file	Choisir les éléments et propriétés à exporter vers Excel	Elige elementos y propiedades para exportar a Excel	Excelに出力する要素とプロパティを選択	Выберите элементы и свойства для экспорта в Excel
+📋 Phân tích ▾	📋 Analysis ▾	📋 Analyse ▾	📋 Análisis ▾	📋 分析 ▾	📋 Анализ ▾
+Chiều dài, thể tích, khối lượng thép / bê tông theo profile, vật liệu, tầng…	Length, volume, steel / concrete weight by profile, material, storey…	Longueur, volume, poids acier / béton par profil, matériau, niveau…	Longitud, volumen, peso de acero / hormigón por perfil, material, planta…	断面・材料・階ごとの長さ、体積、鋼材 / コンクリート重量…	Длина, объём, масса стали / бетона по профилю, материалу, этажу…
+Tìm cấu kiện xuyên vào nhau giữa hai nhóm file / thư mục (ví dụ STR với MEP)	Find elements that intersect between two groups of files / folders (e.g. STR vs MEP)	Trouver les éléments qui se croisent entre deux groupes de fichiers / dossiers (ex. : STR et MEP)	Buscar elementos que se cruzan entre dos grupos de archivos / carpetas (p. ej. STR y MEP)	2つのファイル/フォルダー群の間で干渉する要素を検索（例: STR と MEP）	Найти пересекающиеся элементы двух групп файлов / папок (напр. STR и MEP)
+Thuộc tính	Properties	Propriétés	Propiedades	プロパティ	Свойства
+⚠ {} lỗi hình học	⚠ {} geometry errors	⚠ {} erreurs de géométrie	⚠ {} errores de geometría	⚠ 形状エラー {} 件	⚠ Ошибок геометрии: {}
+🌳 Cấu trúc	🌳 Structure	🌳 Structure	🌳 Estructura	🌳 構造	🌳 Структура
+⏷ Bộ lọc	⏷ Filters	⏷ Filtres	⏷ Filtros	⏷ フィルター	⏷ Фильтры
+Xem nhiều file cùng lúc, xếp theo thư mục	View several files together, organised in folders	Afficher plusieurs fichiers ensemble, rangés en dossiers	Ver varios archivos a la vez, ordenados en carpetas	複数ファイルをフォルダー別に重ねて表示	Просмотр нескольких файлов вместе, по папкам
+📷 View đã lưu	📷 Saved views	📷 Vues enregistrées	📷 Vistas guardadas	📷 保存したビュー	📷 Сохранённые виды
+📝 Ghi chú ({nn})	📝 Notes ({nn})	📝 Notes ({nn})	📝 Notas ({nn})	📝 メモ ({nn})	📝 Заметки ({nn})
+📝 Ghi chú	📝 Notes	📝 Notes	📝 Notas	📝 メモ	📝 Заметки
+ (còn {rest} file chờ)	 ({rest} more files waiting)	 ({rest} fichiers en attente)	 ({rest} archivos en espera)	 （残り {rest} ファイル）	 (ещё файлов в очереди: {rest})
+Đang nạp {}: {}{more}	Loading {}: {}{more}	Chargement de {} : {}{more}	Cargando {}: {}{more}	{} を読み込み中: {}{more}	Загрузка {}: {}{more}
+… và {} phần tử nữa	… and {} more elements	… et {} autres éléments	… y {} elementos más	… ほか {} 要素	… и ещё элементов: {}
+Ẩn/hiện	Show/hide	Afficher/masquer	Mostrar/ocultar	表示/非表示	Показать/скрыть
+Cô lập (I)	Isolate (I)	Isoler (I)	Aislar (I)	分離表示 (I)	Изолировать (I)
+🔎 Lọc theo thuộc tính	🔎 Filter by property	🔎 Filtrer par propriété	🔎 Filtrar por propiedad	🔎 プロパティで絞り込み	🔎 Фильтр по свойству
+Chọn thuộc tính (Tên, Profile, Vật liệu, Pset…), tick giá trị hoặc gõ chữ cần chứa.	Choose a property (Name, Profile, Material, Pset…), tick values or type text to look for.	Choisissez une propriété (Nom, Profil, Matériau, Pset…), cochez des valeurs ou tapez le texte recherché.	Elige una propiedad (Nombre, Perfil, Material, Pset…), marca valores o escribe el texto a buscar.	プロパティ（名前、断面、材料、Pset…）を選び、値にチェックするか含む文字を入力します。	Выберите свойство (Имя, Профиль, Материал, Pset…), отметьте значения или введите искомый текст.
+📋 Lọc theo danh sách	📋 Filter by list	📋 Filtrer par liste	📋 Filtrar por lista	📋 リストで絞り込み	📋 Фильтр по списку
+Dán hoặc mở file Excel/CSV danh sách cấu kiện (Tag, Tên, GlobalId, Profile…), rồi lọc và tô màu theo danh sách. Có cột nhóm thì mỗi nhóm một màu.	Paste or open an Excel/CSV list of elements (Tag, Name, GlobalId, Profile…), then filter and colour by that list. With a group column, each group gets its own colour.	Collez ou ouvrez une liste Excel/CSV d'éléments (Repère, Nom, GlobalId, Profil…), puis filtrez et colorez selon cette liste. Avec une colonne de groupe, chaque groupe a sa couleur.	Pega o abre una lista Excel/CSV de elementos (Marca, Nombre, GlobalId, Perfil…) y filtra y colorea según ella. Con una columna de grupo, cada grupo tiene su color.	要素リスト（Tag、名前、GlobalId、断面…）をExcel/CSVから貼り付けるか開き、そのリストで絞り込み・色分けします。グループ列があればグループごとに色を付けます。	Вставьте или откройте список элементов Excel/CSV (Марка, Имя, GlobalId, Профиль…), затем фильтруйте и раскрашивайте по нему. Со столбцом групп у каждой группы свой цвет.
+Hiện tất cả	Show all	Tout afficher	Mostrar todo	すべて表示	Показать всё
+Ẩn tất cả	Hide all	Tout masquer	Ocultar todo	すべて非表示	Скрыть всё
+File không có IfcBuildingStorey.	The file has no IfcBuildingStorey.	Le fichier n'a aucun IfcBuildingStorey.	El archivo no tiene IfcBuildingStorey.	ファイルにIfcBuildingStoreyがありません。	В файле нет IfcBuildingStorey.
+chỉ tầng này	only this storey	ce niveau seul	solo esta planta	この階のみ	только этот этаж
+Loại đối tượng	Object types	Types d'objets	Tipos de objeto	オブジェクトの種類	Типы объектов
+🎨: đặt màu hiển thị cho cả loại	🎨: set a display colour for the whole type	🎨 : définir une couleur pour tout le type	🎨: color de visualización para todo el tipo	🎨: 種類全体の表示色を設定	🎨: цвет отображения для всего типа
+Bỏ cô lập	Exit isolation	Quitter l'isolement	Salir del aislamiento	分離表示を解除	Отменить изоляцию
+🔌 Kết nối	🔌 Connection	🔌 Connexion	🔌 Conexión	🔌 接続	🔌 Подключение
+Địa chỉ	Address	Adresse	Dirección	アドレス	Адрес
+🔄 Kết nối / làm mới	🔄 Connect / refresh	🔄 Connecter / actualiser	🔄 Conectar / actualizar	🔄 接続 / 更新	🔄 Подключить / обновить
+📥 Import file IFC vào dự án…	📥 Import IFC file into the project…	📥 Importer un fichier IFC dans le projet…	📥 Importar archivo IFC al proyecto…	📥 IFCファイルをプロジェクトにインポート…	📥 Импорт файла IFC в проект…
+📥 Import file IFC lên NAS…	📥 Upload IFC file to the NAS…	📥 Envoyer un fichier IFC sur le NAS…	📥 Subir archivo IFC al NAS…	📥 IFCファイルをNASにアップロード…	📥 Загрузить файл IFC на NAS…
+Chọn một hoặc nhiều file .ifc trên máy: tải lên NAS và mở luôn trong khung xem	Choose one or more .ifc files on this computer: upload them to the NAS and open them right away	Choisir un ou plusieurs fichiers .ifc : les envoyer sur le NAS et les ouvrir aussitôt	Elige uno o varios archivos .ifc: se suben al NAS y se abren al momento	このPCの .ifc ファイルを選択: NASにアップロードしてすぐに開きます	Выберите один или несколько файлов .ifc: они загрузятся на NAS и сразу откроются
+Server không bật upload (IFC_ENABLE_UPLOAD=false)	Uploads are disabled on the server (IFC_ENABLE_UPLOAD=false)	L'envoi est désactivé sur le serveur (IFC_ENABLE_UPLOAD=false)	La subida está desactivada en el servidor (IFC_ENABLE_UPLOAD=false)	サーバーでアップロードが無効です（IFC_ENABLE_UPLOAD=false）	Загрузка отключена на сервере (IFC_ENABLE_UPLOAD=false)
+Bạn chỉ có quyền Xem trong dự án này	You only have the View role in this project	Vous n'avez que le rôle Lecture dans ce projet	Solo tienes el rol Ver en este proyecto	このプロジェクトでは閲覧権限のみです	В этом проекте у вас только роль «Просмотр»
+Chưa có file nào. Bấm Import để đưa mô hình lên NAS.	No files yet. Click Import to put models on the NAS.	Aucun fichier. Cliquez sur Importer pour déposer des maquettes sur le NAS.	Aún no hay archivos. Pulsa Importar para subir modelos al NAS.	ファイルはまだありません。インポートでモデルをNASに追加してください。	Файлов пока нет. Нажмите «Импорт», чтобы загрузить модели на NAS.
+{n} file của dự án nằm trong tab	{n} project files are in the tab	{n} fichiers du projet sont dans l'onglet	{n} archivos del proyecto están en la pestaña	プロジェクトのファイル {n} 件はタブ	Файлы проекта ({n}) находятся на вкладке
+(bấm 👁 để nạp).	(click 👁 to load).	(cliquez 👁 pour charger).	(pulsa 👁 para cargar).	にあります（👁 で読み込み）。	(нажмите 👁, чтобы загрузить).
+Chưa đăng nhập.	Not signed in.	Non connecté.	No has iniciado sesión.	ログインしていません。	Вход не выполнен.
+📁 Dự án	📁 Project	📁 Projet	📁 Proyecto	📁 プロジェクト	📁 Проект
+Quyền của bạn: {}	Your role: {}	Votre rôle : {}	Tu rol: {}	あなたの権限: {}	Ваша роль: {}
+🗑 Xoá dự án…	🗑 Delete project…	🗑 Supprimer le projet…	🗑 Eliminar proyecto…	🗑 プロジェクトを削除…	🗑 Удалить проект…
+👥 Thành viên dự án	👥 Project members	👥 Membres du projet	👥 Miembros del proyecto	👥 プロジェクトメンバー	👥 Участники проекта
+✏ Sửa…	✏ Edit…	✏ Modifier…	✏ Editar…	✏ 編集…	✏ Изменить…
+Thêm người / nhóm, đổi quyền, bỏ khỏi dự án	Add people / teams, change roles, remove from project	Ajouter des personnes / équipes, changer les rôles, retirer du projet	Añadir personas / equipos, cambiar roles, quitar del proyecto	ユーザー/チームの追加、権限変更、プロジェクトから外す	Добавить людей / команды, изменить роли, убрать из проекта
+➕ Thêm người…	➕ Add people…	➕ Ajouter des personnes…	➕ Añadir personas…	➕ ユーザーを追加…	➕ Добавить людей…
+Thêm người hoặc nhóm vào dự án (quyền Xem hoặc Sửa)	Add people or teams to the project (View or Edit role)	Ajouter des personnes ou équipes au projet (rôle Lecture ou Édition)	Añadir personas o equipos al proyecto (rol Ver o Editar)	プロジェクトにユーザーやチームを追加（閲覧・編集権限）	Добавить людей или команды в проект (роль «Просмотр» или «Правка»)
+{icon} {} (bạn)	{icon} {} (you)	{icon} {} (vous)	{icon} {} (tú)	{icon} {}（あなた）	{icon} {} (вы)
+Quản lý (chủ)	Manager (owner)	Gestion (propriétaire)	Gestionar (propietario)	管理（所有者）	Управление (владелец)
+Xoá file \"{p}\" khỏi dự án trên NAS? Mọi thành viên dự án sẽ không thấy file này nữa; không lấy lại được từ viewer.	Delete file \"{p}\" from the project on the NAS? No project member will see it any more; it cannot be recovered from the viewer.	Supprimer le fichier « {p} » du projet sur le NAS ? Plus aucun membre ne le verra ; il ne pourra pas être récupéré depuis la visionneuse.	¿Eliminar el archivo \"{p}\" del proyecto en el NAS? Ningún miembro lo verá ya; no se puede recuperar desde el visor.	ファイル「{p}」をNAS上のプロジェクトから削除しますか？ どのメンバーにも表示されなくなり、ビューアから復元できません。	Удалить файл «{p}» из проекта на NAS? Участники больше не увидят его; восстановить его из просмотрщика нельзя.
+Xoá dự án \"{n}\"? Dự án biến mất khỏi danh sách của mọi người; thư mục file được chuyển vào _projects/_deleted trên NAS (admin lấy lại được).	Delete project \"{n}\"? It disappears from everyone's list; its files are moved to _projects/_deleted on the NAS (an admin can recover them).	Supprimer le projet « {n} » ? Il disparaît de la liste de tous ; ses fichiers sont déplacés dans _projects/_deleted sur le NAS (un admin peut les récupérer).	¿Eliminar el proyecto \"{n}\"? Desaparece de la lista de todos; sus archivos se mueven a _projects/_deleted en el NAS (un admin puede recuperarlos).	プロジェクト「{n}」を削除しますか？ 全員の一覧から消え、ファイルはNASの _projects/_deleted に移動します（管理者が復元可能）。	Удалить проект «{n}»? Он исчезнет из списка у всех; файлы будут перемещены в _projects/_deleted на NAS (администратор может их восстановить).
+Xác nhận xoá	Confirm deletion	Confirmer la suppression	Confirmar eliminación	削除を確認	Подтвердить удаление
+🗑 Xoá	🗑 Delete	🗑 Supprimer	🗑 Eliminar	🗑 削除	🗑 Удалить
+✂ Mặt cắt	✂ Section	✂ Coupe	✂ Corte	✂ 断面	✂ Разрез
+📏 Phép đo ({n})	📏 Measurements ({n})	📏 Mesures ({n})	📏 Mediciones ({n})	📏 測定 ({n})	📏 Измерения ({n})
+✂ Kéo cắt: bấm lên bề mặt để đặt mặt cắt	✂ Cut tool: click a surface to place a section	✂ Ciseaux : cliquez sur une surface pour placer une coupe	✂ Tijeras: pulsa una superficie para colocar un corte	✂ カット: 面をクリックして断面を配置	✂ Ножницы: щёлкните по поверхности, чтобы задать разрез
+Tắt	Off	Désactivée	Desactivado	オフ	Выкл.
+Mặt phẳng	Plane	Plan	Plano	平面	Плоскость
+Hộp	Box	Boîte	Caja	ボックス	Короб
+Mẹo: kéo tay nắm tròn trong khung 3D để dịch mặt cắt.	Tip: drag the round handle in the 3D view to move the section.	Astuce : faites glisser la poignée ronde dans la vue 3D pour déplacer la coupe.	Consejo: arrastra el tirador redondo en la vista 3D para mover el corte.	ヒント: 3Dビューの丸いハンドルをドラッグすると断面が移動します。	Совет: перетащите круглую ручку в 3D-виде, чтобы сдвинуть разрез.
+Mặt cắt tự do, pháp tuyến ({:.2}, {:.2}, {:.2})	Free section, normal ({:.2}, {:.2}, {:.2})	Coupe libre, normale ({:.2}, {:.2}, {:.2})	Corte libre, normal ({:.2}, {:.2}, {:.2})	自由断面、法線 ({:.2}, {:.2}, {:.2})	Произвольный разрез, нормаль ({:.2}, {:.2}, {:.2})
+Đảo chiều	Flip	Inverser	Invertir	反転	Развернуть
+Căn theo trục gần nhất	Snap to nearest axis	Aligner sur l'axe le plus proche	Alinear con el eje más cercano	最も近い軸に合わせる	Выровнять по ближайшей оси
+Trục	Axis	Axe	Eje	軸	Ось
+vị trí (m)	position (m)	position (m)	posición (m)	位置 (m)	положение (м)
+Cắt tại tầng:	Cut at storey:	Couper au niveau :	Cortar en la planta:	階で切断:	Разрез по этажу:
+Trục {name}	Axis {name}	Axe {name}	Eje {name}	軸 {name}	Ось {name}
+từ	from	de	desde	開始	от
+đến	to	à	hasta	終了	до
+Đặt lại hộp	Reset box	Réinitialiser la boîte	Restablecer caja	ボックスをリセット	Сбросить короб
+Tên file	File name	Nom du fichier	Nombre del archivo	ファイル名	Имя файла
+Dung lượng	Size	Taille	Tamaño	サイズ	Размер
+Phần tử	Elements	Éléments	Elementos	要素	Элементы
+Tam giác	Triangles	Triangles	Triángulos	三角形	Треугольники
+Trên NAS	On the NAS	Sur le NAS	En el NAS	NAS上	На NAS
+Đã chọn toàn bộ cấu kiện của file. H: ẩn · I: cô lập · F: phóng tới · Esc: bỏ chọn	All elements of the file selected. H: hide · I: isolate · F: zoom to · Esc: deselect	Tous les éléments du fichier sont sélectionnés. H : masquer · I : isoler · F : zoomer · Échap : désélectionner	Todos los elementos del archivo seleccionados. H: ocultar · I: aislar · F: ampliar · Esc: deseleccionar	ファイルの全要素を選択しました。H: 非表示 · I: 分離表示 · F: ズーム · Esc: 選択解除	Выбраны все элементы файла. H: скрыть · I: изолировать · F: приблизить · Esc: снять выбор
+Loại đối tượng ({})	Object types ({})	Types d'objets ({})	Tipos de objeto ({})	オブジェクトの種類 ({})	Типы объектов ({})
+H: ẩn · I: chỉ hiện · F: phóng tới · Esc: bỏ chọn · chuột phải lên phần đang chọn để thêm thao tác	H: hide · I: show only · F: zoom to · Esc: deselect · right-click the selection for more actions	H : masquer · I : isoler · F : zoomer · Échap : désélectionner · clic droit sur la sélection pour d'autres actions	H: ocultar · I: mostrar solo · F: ampliar · Esc: deseleccionar · clic derecho en la selección para más acciones	H: 非表示 · I: これのみ表示 · F: ズーム · Esc: 選択解除 · 選択部分を右クリックで他の操作	H: скрыть · I: только это · F: приблизить · Esc: снять выбор · правый щелчок по выбранному — другие действия
+Phần tử bấm sau cùng: {}	Last clicked element: {}	Dernier élément cliqué : {}	Último elemento pulsado: {}	最後にクリックした要素: {}	Последний выбранный элемент: {}
+Bấm vào một đối tượng trong khung 3D hoặc trong cây để xem thuộc tính.\nGiữ Ctrl + bấm hoặc kéo chuột trái quét vùng để chọn nhiều.	Click an object in the 3D view or in the tree to see its properties.\nHold Ctrl + click or drag with the left button to select several.	Cliquez sur un objet dans la vue 3D ou dans l'arborescence pour voir ses propriétés.\nCtrl + clic ou glisser avec le bouton gauche pour en sélectionner plusieurs.	Pulsa un objeto en la vista 3D o en el árbol para ver sus propiedades.\nCtrl + clic o arrastra con el botón izquierdo para seleccionar varios.	3Dビューまたはツリーでオブジェクトをクリックするとプロパティを表示します。\nCtrl+クリックまたは左ドラッグで複数選択できます。	Щёлкните объект в 3D-виде или в дереве, чтобы увидеть его свойства.\nCtrl + щелчок или рамка левой кнопкой — выбрать несколько.
+Cao độ	Elevation	Altitude	Cota	高さ	Отметка
+Kích thước hộp bao	Bounding box size	Dimensions de la boîte englobante	Tamaño de la caja envolvente	バウンディングボックスのサイズ	Размер габаритного короба
+Tầng:	Storey:	Niveau :	Planta:	階:	Этаж:
+📏 Đo ▾	📏 Measure ▾	📏 Mesurer ▾	📏 Medir ▾	📏 測定 ▾	📏 Измерить ▾
+Bắt điểm: □ đỉnh · △ trung điểm · ✕ cạnh · ○ mặt	Snapping: □ vertex · △ midpoint · ✕ edge · ○ face	Accrochage : □ sommet · △ milieu · ✕ arête · ○ face	Referencia: □ vértice · △ punto medio · ✕ arista · ○ cara	スナップ: □ 頂点 · △ 中点 · ✕ エッジ · ○ 面	Привязка: □ вершина · △ середина · ✕ ребро · ○ грань
+Thoát công cụ đo (Esc)	Exit measuring tool (Esc)	Quitter la mesure (Échap)	Salir de la medición (Esc)	測定を終了 (Esc)	Выйти из измерения (Esc)
+🗑 Xoá tất cả phép đo	🗑 Delete all measurements	🗑 Supprimer toutes les mesures	🗑 Eliminar todas las mediciones	🗑 すべての測定を削除	🗑 Удалить все измерения
+Đo khoảng cách, khoảng cách tới mặt / cạnh, cao độ điểm	Measure distances, distance to a face / edge, point elevation	Mesurer distances, distance à une face / arête, altitude d'un point	Medir distancias, distancia a una cara / arista, cota de un punto	距離、面/エッジまでの距離、点の高さを測定	Измерение расстояний, расстояния до грани / ребра, отметки точки
+Xoá phép đo	Delete measurement	Supprimer la mesure	Eliminar medición	測定を削除	Удалить измерение
+🗑 Xoá tất cả	🗑 Delete all	🗑 Tout supprimer	🗑 Eliminar todo	🗑 すべて削除	🗑 Удалить все
+Hiện ghi chú trong khung nhìn	Show notes in the view	Afficher les notes dans la vue	Mostrar notas en la vista	ビューにメモを表示	Показывать заметки в виде
+Thêm ghi chú: chuột phải lên cấu kiện → 📝 Thêm ghi chú. Kéo nhãn để dời, bấm đúp để sửa.	To add a note: right-click an element → 📝 Add note. Drag a label to move it, double-click to edit.	Ajouter une note : clic droit sur un élément → 📝 Ajouter une note. Glissez l'étiquette pour la déplacer, double-cliquez pour la modifier.	Para añadir una nota: clic derecho en un elemento → 📝 Añadir nota. Arrastra la etiqueta para moverla, doble clic para editarla.	メモの追加: 要素を右クリック → 📝 メモを追加。ラベルはドラッグで移動、ダブルクリックで編集。	Добавить заметку: правый щелчок по элементу → 📝 Добавить заметку. Метку можно перетащить, двойной щелчок — изменить.
+👥 Ghi chú dùng chung với mọi thành viên dự án (tự tải lại mỗi 30 giây).	👥 Notes are shared with all project members (refreshed every 30 seconds).	👥 Les notes sont partagées avec tous les membres du projet (actualisées toutes les 30 secondes).	👥 Las notas se comparten con todos los miembros del proyecto (se actualizan cada 30 segundos).	👥 メモはプロジェクトの全メンバーと共有されます（30秒ごとに更新）。	👥 Заметки общие для всех участников проекта (обновляются каждые 30 секунд).
+Chưa có ghi chú nào cho tập file này.	No notes for this set of files yet.	Pas encore de notes pour cet ensemble de fichiers.	Todavía no hay notas para este conjunto de archivos.	このファイルの組み合わせにはまだメモがありません。	Для этого набора файлов заметок пока нет.
+{open} đang mở · {} đã xử lý	{open} open · {} resolved	{open} ouvertes · {} résolues	{open} abiertas · {} resueltas	未対応 {open} · 対応済み {}	открыто {open} · решено {}
+🎯 Tới	🎯 Go	🎯 Aller	🎯 Ir	🎯 移動	🎯 Перейти
+Quay camera về ghi chú	Turn the camera to the note	Orienter la caméra vers la note	Girar la cámara hacia la nota	カメラをメモに向ける	Навести камеру на заметку
+↺ Mở lại	↺ Reopen	↺ Rouvrir	↺ Reabrir	↺ 再オープン	↺ Открыть снова
+Đánh dấu chưa xử lý	Mark as unresolved	Marquer comme non résolue	Marcar como no resuelta	未対応に戻す	Отметить как нерешённую
+✔ Đã xử lý	✔ Resolved	✔ Résolue	✔ Resuelta	✔ 対応済み	✔ Решено
+Đánh dấu đã xử lý	Mark as resolved	Marquer comme résolue	Marcar como resuelta	対応済みにする	Отметить как решённую
+✏ Sửa	✏ Edit	✏ Modifier	✏ Editar	✏ 編集	✏ Изменить
+Chỉ người tạo hoặc người Sửa	Only the author or an Editor	Seulement l'auteur ou un éditeur	Solo el autor o un editor	作成者または編集権限のある人のみ	Только автор или редактор
+Trả lời…	Reply…	Répondre…	Responder…	返信…	Ответить…
+TRÊN	TOP	DESSUS	SUPERIOR	上	ВЕРХ
+DƯỚI	BOTTOM	DESSOUS	INFERIOR	下	НИЗ
+TRƯỚC	FRONT	AVANT	FRONTAL	前	ПЕРЕД
+SAU	BACK	ARRIÈRE	POSTERIOR	後	ЗАД
+PHẢI	RIGHT	DROITE	DERECHA	右	ПРАВО
+TRÁI	LEFT	GAUCHE	IZQUIERDA	左	ЛЕВО
+Bắc	North	Nord	Norte	北	Север
+Nam	South	Sud	Sur	南	Юг
+Đông	East	Est	Este	東	Восток
+Tây	West	Ouest	Oeste	西	Запад
+📷 Lưu view hiện tại	📷 Save current view	📷 Enregistrer la vue actuelle	📷 Guardar la vista actual	📷 現在のビューを保存	📷 Сохранить текущий вид
+Lưu góc nhìn, mặt cắt và trạng thái ẩn/hiện hiện tại	Save the current camera, section and show/hide state	Enregistrer la caméra, la coupe et l'état affiché/masqué actuels	Guardar la cámara, el corte y el estado de visibilidad actuales	現在の視点、断面、表示/非表示の状態を保存	Сохранить текущую камеру, разрез и видимость
+Bấm ảnh để mở lại · chuột phải để đổi tên / cập nhật / xoá	Click a picture to reopen · right-click to rename / update / delete	Cliquez une image pour rouvrir · clic droit pour renommer / mettre à jour / supprimer	Pulsa una imagen para reabrir · clic derecho para renombrar / actualizar / eliminar	画像クリックで開く · 右クリックで名前変更/更新/削除	Щёлкните картинку, чтобы открыть · правый щелчок — переименовать / обновить / удалить
+Chưa có view nào.	No views yet.	Aucune vue pour l'instant.	Todavía no hay vistas.	ビューはまだありません。	Видов пока нет.
+Mở lại \"{}\"	Reopen \"{}\"	Rouvrir « {} »	Reabrir \"{}\"	「{}」を開く	Открыть «{}»
+🔄 Cập nhật theo view hiện tại	🔄 Update from the current view	🔄 Mettre à jour depuis la vue actuelle	🔄 Actualizar con la vista actual	🔄 現在のビューで更新	🔄 Обновить по текущему виду
+Bộ vật liệu	Material set	Jeu de matériaux	Conjunto de materiales	材料セット	Набор материалов
+Các lớp	Layers	Couches	Capas	レイヤー	Слои
+Có	Yes	Oui	Sí	はい	Да
+Không	No	Non	No	いいえ	Нет
+server chưa bật tài khoản	accounts are not enabled on the server	les comptes ne sont pas activés sur le serveur	las cuentas no están activadas en el servidor	サーバーでアカウント機能が無効です	учётные записи на сервере не включены
+chưa đăng nhập hoặc phiên đã hết hạn	not signed in or the session has expired	non connecté ou session expirée	no has iniciado sesión o la sesión ha caducado	未ログインか、セッションの期限が切れています	вход не выполнен или сеанс истёк
+thiếu hoặc sai token	missing or wrong token	jeton manquant ou incorrect	token ausente o incorrecto	トークンがないか間違っています	токен отсутствует или неверен
+lỗi xử lý	processing error	erreur de traitement	error de procesamiento	処理エラー	ошибка обработки
+yêu cầu quá lớn	request too large	requête trop volumineuse	solicitud demasiado grande	リクエストが大きすぎます	слишком большой запрос
+dữ liệu không hợp lệ	invalid data	données invalides	datos no válidos	無効なデータ	недопустимые данные
+sai tên đăng nhập hoặc mật khẩu	wrong username or password	identifiant ou mot de passe incorrect	usuario o contraseña incorrectos	ユーザー名またはパスワードが違います	неверное имя пользователя или пароль
+tài khoản đã bị khoá	this account is locked	ce compte est bloqué	esta cuenta está bloqueada	このアカウントはロックされています	учётная запись заблокирована
+tên hiển thị phải từ 1 đến 64 ký tự	display name must be 1 to 64 characters	le nom affiché doit faire de 1 à 64 caractères	el nombre visible debe tener de 1 a 64 caracteres	表示名は1〜64文字にしてください	отображаемое имя: от 1 до 64 символов
+mật khẩu cũ không đúng	the current password is wrong	le mot de passe actuel est incorrect	la contraseña actual no es correcta	現在のパスワードが違います	текущий пароль неверен
+không tìm thấy dự án	project not found	projet introuvable	proyecto no encontrado	プロジェクトが見つかりません	проект не найден
+không có nhóm này	no such team	équipe inexistante	ese equipo no existe	そのチームは存在しません	такой команды нет
+người Xem của nhóm không tạo được dự án nhóm	team Viewers cannot create team projects	les membres en Lecture ne peuvent pas créer de projet d'équipe	los miembros con rol Ver no pueden crear proyectos del equipo	チームの閲覧権限ではチームのプロジェクトを作成できません	участники с ролью «Просмотр» не могут создавать проекты команды
+dữ liệu quá lớn	data too large	données trop volumineuses	datos demasiado grandes	データが大きすぎます	слишком большой объём данных
+chỉ người tạo hoặc người Sửa mới sửa được	only the author or an Editor can edit this	seul l'auteur ou un éditeur peut modifier	solo el autor o un editor puede editarlo	編集できるのは作成者か編集権限のある人だけです	изменить может только автор или редактор
+chỉ người tạo hoặc người Sửa mới sửa được view này	only the author or an Editor can edit this view	seul l'auteur ou un éditeur peut modifier cette vue	solo el autor o un editor puede editar esta vista	このビューを編集できるのは作成者か編集権限のある人だけです	изменить этот вид может только автор или редактор
+chỉ người tạo hoặc người Sửa mới xoá được	only the author or an Editor can delete this	seul l'auteur ou un éditeur peut supprimer	solo el autor o un editor puede eliminarlo	削除できるのは作成者か編集権限のある人だけです	удалить может только автор или редактор
+câu trả lời 1–4000 ký tự	replies must be 1–4000 characters	réponse de 1 à 4000 caractères	la respuesta debe tener 1–4000 caracteres	返信は1〜4000文字にしてください	ответ: 1–4000 символов
+chỉ trả lời được ghi chú	only notes can be replied to	on ne peut répondre qu'aux notes	solo se puede responder a notas	返信できるのはメモだけです	отвечать можно только на заметки
+ghi chú hỏng	corrupted note	note corrompue	nota dañada	メモが壊れています	повреждённая заметка
+chỉ người Sửa trở lên mới lưu được cách xếp thư mục	only Editors and above can save the folder layout	seuls les éditeurs et plus peuvent enregistrer le classement des dossiers	solo editores o superiores pueden guardar la organización de carpetas	フォルダー構成を保存できるのは編集権限以上の人だけです	сохранять структуру папок могут только редакторы и выше
+chỉ Quản lý của dự án mới sửa được thành viên	only the project Manager can edit members	seul le gestionnaire du projet peut modifier les membres	solo el gestor del proyecto puede editar miembros	メンバーを変更できるのはプロジェクト管理者だけです	изменять участников может только управляющий проектом
+quyền Xem không thêm được thành viên	the View role cannot add members	le rôle Lecture ne peut pas ajouter de membres	el rol Ver no puede añadir miembros	閲覧権限ではメンバーを追加できません	роль «Просмотр» не может добавлять участников
+chỉ Quản lý dự án mới đổi quyền thành viên	only the project Manager can change member roles	seul le gestionnaire du projet peut changer les rôles	solo el gestor del proyecto puede cambiar roles	権限を変更できるのはプロジェクト管理者だけです	менять роли может только управляющий проектом
+quyền Sửa chỉ thêm được người với quyền Xem hoặc Sửa	the Edit role can only add people as View or Edit	le rôle Édition ne peut ajouter qu'en Lecture ou Édition	el rol Editar solo puede añadir personas como Ver o Editar	編集権限で追加できるのは閲覧・編集権限のみです	роль «Правка» может добавлять только с ролью «Просмотр» или «Правка»
+chủ dự án luôn là Quản lý	the project owner is always a Manager	le propriétaire du projet a toujours le rôle Gestion	el propietario del proyecto siempre es gestor	プロジェクト所有者は常に管理権限です	владелец проекта всегда управляющий
+không tự hạ quyền Quản lý của mình được	you cannot lower your own Manager role	vous ne pouvez pas abaisser votre propre rôle Gestion	no puedes bajar tu propio rol de gestor	自分の管理権限は下げられません	нельзя понизить свою роль «Управление»
+không tự bỏ mình khỏi dự án được	you cannot remove yourself from the project	vous ne pouvez pas vous retirer du projet	no puedes quitarte del proyecto	自分自身をプロジェクトから外すことはできません	нельзя исключить себя из проекта
+chỉ dành cho admin	admins only	réservé aux admins	solo para admins	管理者専用です	только для администраторов
+không tự hạ quyền của mình được	you cannot lower your own rights	vous ne pouvez pas réduire vos propres droits	no puedes bajar tus propios permisos	自分の権限は下げられません	нельзя понизить собственные права
+người Sửa chỉ thêm được người với quyền Xem hoặc Sửa	Editors can only add people as View or Edit	les éditeurs ne peuvent ajouter qu'en Lecture ou Édition	los editores solo pueden añadir personas como Ver o Editar	編集権限の人が追加できるのは閲覧・編集権限のみです	редакторы могут добавлять только с ролью «Просмотр» или «Правка»
+chỉ Quản lý của nhóm mới đổi quyền thành viên đã có	only the team Manager can change existing members' roles	seul le gestionnaire de l'équipe peut changer le rôle des membres	solo el gestor del equipo puede cambiar roles de miembros	既存メンバーの権限を変更できるのはチーム管理者だけです	менять роли участников может только управляющий командой
+người Xem không thêm được thành viên nhóm	Viewers cannot add team members	les membres en Lecture ne peuvent pas ajouter de membres	los miembros con rol Ver no pueden añadir miembros	閲覧権限ではチームメンバーを追加できません	роль «Просмотр» не может добавлять участников команды
+không tự bỏ mình khỏi nhóm được	you cannot remove yourself from the team	vous ne pouvez pas vous retirer de l'équipe	no puedes quitarte del equipo	自分自身をチームから外すことはできません	нельзя исключить себя из команды
+chỉ Quản lý của nhóm mới bỏ được thành viên	only the team Manager can remove members	seul le gestionnaire de l'équipe peut retirer des membres	solo el gestor del equipo puede quitar miembros	メンバーを外せるのはチーム管理者だけです	исключать участников может только управляющий командой
+không tìm thấy	not found	introuvable	no encontrado	見つかりません	не найдено
+lỗi cơ sở dữ liệu	database error	erreur de base de données	error de base de datos	データベースエラー	ошибка базы данных
+lỗi đọc/ghi file	file read/write error	erreur de lecture/écriture de fichier	error de lectura/escritura de archivo	ファイルの読み書きエラー	ошибка чтения/записи файла
+server đã bật tài khoản: mở file trong một dự án	accounts are enabled on this server: open files from a project	les comptes sont activés sur ce serveur : ouvrez les fichiers depuis un projet	las cuentas están activadas en este servidor: abre los archivos desde un proyecto	このサーバーはアカウント機能が有効です: プロジェクトからファイルを開いてください	на сервере включены учётные записи: открывайте файлы из проекта
+lỗi quét thư mục	folder scan error	erreur d'analyse du dossier	error al explorar la carpeta	フォルダーの走査エラー	ошибка сканирования папки
+lỗi đọc file	file read error	erreur de lecture du fichier	error de lectura del archivo	ファイル読み込みエラー	ошибка чтения файла
+server không bật upload	uploads are disabled on the server	l'envoi est désactivé sur le serveur	la subida está desactivada en el servidor	サーバーでアップロードが無効です	загрузка на сервер отключена
+file đã tồn tại (thêm ?overwrite=true để ghi đè)	the file already exists (add ?overwrite=true to overwrite)	le fichier existe déjà (ajoutez ?overwrite=true pour écraser)	el archivo ya existe (añade ?overwrite=true para sobrescribir)	ファイルは既に存在します（上書きは ?overwrite=true を追加）	файл уже существует (добавьте ?overwrite=true для перезаписи)
+kết nối upload bị ngắt	the upload connection was interrupted	la connexion d'envoi a été interrompue	se interrumpió la conexión de subida	アップロード接続が切断されました	соединение загрузки прервано
+file vượt quá giới hạn upload	the file exceeds the upload limit	le fichier dépasse la limite d'envoi	el archivo supera el límite de subida	ファイルがアップロード上限を超えています	файл превышает лимит загрузки
+file rỗng	empty file	fichier vide	archivo vacío	空のファイルです	пустой файл
+không băm được mật khẩu	could not hash the password	impossible de hacher le mot de passe	no se pudo cifrar la contraseña	パスワードをハッシュ化できません	не удалось хешировать пароль
+tên đăng nhập 2–40 ký tự, chỉ gồm chữ, số và . _ - @	username: 2–40 characters, letters, digits and . _ - @ only	identifiant : 2 à 40 caractères, lettres, chiffres et . _ - @ uniquement	usuario: 2–40 caracteres, solo letras, números y . _ - @	ユーザー名は2〜40文字、英数字と . _ - @ のみ	имя пользователя: 2–40 символов, только буквы, цифры и . _ - @
+tên đăng nhập đã có	this username already exists	cet identifiant existe déjà	ese usuario ya existe	そのユーザー名は既に使われています	такое имя пользователя уже есть
+không thể bỏ quyền hoặc khoá admin cuối cùng	the last admin cannot be demoted or locked	impossible de rétrograder ou bloquer le dernier admin	no se puede degradar ni bloquear al último admin	最後の管理者は権限を外したりロックしたりできません	нельзя понизить или заблокировать последнего администратора
+tên nhóm 1–60 ký tự	team name: 1–60 characters	nom d'équipe : 1 à 60 caractères	nombre del equipo: 1–60 caracteres	チーム名は1〜60文字	название команды: 1–60 символов
+tên nhóm đã có	this team name already exists	ce nom d'équipe existe déjà	ese nombre de equipo ya existe	そのチーム名は既に使われています	команда с таким названием уже есть
+tên dự án 1–80 ký tự	project name: 1–80 characters	nom du projet : 1 à 80 caractères	nombre del proyecto: 1–80 caracteres	プロジェクト名は1〜80文字	название проекта: 1–80 символов
+chọn đúng một người hoặc một nhóm	choose exactly one person or one team	choisissez exactement une personne ou une équipe	elige exactamente una persona o un equipo	ユーザーかチームを1つだけ選んでください	выберите ровно одного человека или одну команду
+loại mục không hợp lệ	invalid item type	type d'élément invalide	tipo de elemento no válido	無効な項目の種類	недопустимый тип элемента
+đường dẫn không hợp lệ	invalid path	chemin invalide	ruta no válida	無効なパス	недопустимый путь
+chỉ chấp nhận file .ifc	only .ifc files are accepted	seuls les fichiers .ifc sont acceptés	solo se aceptan archivos .ifc	.ifc ファイルのみ受け付けます	принимаются только файлы .ifc
+không tìm thấy file	file not found	fichier introuvable	archivo no encontrado	ファイルが見つかりません	файл не найден
+Ngôn ngữ	Language	Langue	Idioma	言語	Язык
+Chuột phải: xoay · Giữa/Shift: dời · Lăn: zoom · Trái: chọn, kéo quét vùng (Ctrl: thêm) · F: vừa khung · H: ẩn · I: cô lập	Right: orbit · Middle/Shift: pan · Wheel: zoom · Left: select, drag to box-select (Ctrl: add) · F: fit · H: hide · I: isolate	Droit : orbite · Milieu/Maj : déplacer · Molette : zoom · Gauche : sélection, glisser pour une zone (Ctrl : ajouter) · F : cadrer · H : masquer · I : isoler	Derecho: órbita · Central/Mayús: desplazar · Rueda: zoom · Izquierdo: seleccionar, arrastrar para zona (Ctrl: añadir) · F: encuadrar · H: ocultar · I: aislar	右: 回転 · 中/Shift: 移動 · ホイール: ズーム · 左: 選択、ドラッグで範囲選択（Ctrl: 追加） · F: 全体表示 · H: 非表示 · I: 分離表示	Правая: вращение · Средняя/Shift: сдвиг · Колесо: масштаб · Левая: выбор, рамка (Ctrl: добавить) · F: вписать · H: скрыть · I: изолировать
+Chuột phải: xoay · Lăn: zoom · F: vừa khung	Right: orbit · Wheel: zoom · F: fit	Droit : orbite · Molette : zoom · F : cadrer	Derecho: órbita · Rueda: zoom · F: encuadrar	右: 回転 · ホイール: ズーム · F: 全体表示	Правая: вращение · Колесо: масштаб · F: вписать
+{} va chạm{}	{} clashes{}	{} collisions{}	{} colisiones{}	干渉 {} 件{}	Коллизий: {}{}
+{} phần tử · {} tam giác	{} elements · {} triangles	{} éléments · {} triangles	{} elementos · {} triángulos	{} 要素 · 三角形 {} 個	{} элементов · {} треугольников
+, {fails} phần tử không dựng được hình	, {fails} elements could not be built	, {fails} éléments sans géométrie	, {fails} elementos sin geometría	、形状を生成できない要素 {fails} 個	, без геометрии: {fails}
+ (dừng ở {LIMIT} — thu hẹp nhóm hoặc tăng dung sai)	 (stopped at {LIMIT} — narrow the groups or raise the tolerance)	 (arrêt à {LIMIT} — réduisez les groupes ou augmentez la tolérance)	 (detenido en {LIMIT}: reduce los grupos o aumenta la tolerancia)	（{LIMIT} 件で停止 — グループを絞るか許容値を上げてください）	 (остановлено на {LIMIT} — сузьте группы или увеличьте допуск)

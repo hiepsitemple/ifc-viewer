@@ -179,6 +179,18 @@ pub fn to_xlsx(
     columns: &[Column],
     sheet_name: &str,
 ) -> Result<Vec<u8>, rust_xlsxwriter::XlsxError> {
+    to_xlsx_with(model, indices, columns, sheet_name, Column::header)
+}
+
+/// Như [`to_xlsx`] nhưng tự đặt tên cột (ví dụ tên cột đã dịch).
+#[cfg(feature = "xlsx")]
+pub fn to_xlsx_with(
+    model: &IfcModel,
+    indices: &[ElementIndex],
+    columns: &[Column],
+    sheet_name: &str,
+    header_of: impl Fn(&Column) -> String,
+) -> Result<Vec<u8>, rust_xlsxwriter::XlsxError> {
     use rust_xlsxwriter::{Format, Workbook};
 
     let rows = build_rows(model, indices, columns);
@@ -191,9 +203,10 @@ pub fn to_xlsx(
     }
 
     let header = Format::new().set_bold().set_background_color("#DDE5F0").set_border_bottom(rust_xlsxwriter::FormatBorder::Thin);
-    let mut widths: Vec<usize> = columns.iter().map(|c| c.header().chars().count()).collect();
-    for (c, col) in columns.iter().enumerate() {
-        ws.write_with_format(0, c as u16, col.header(), &header)?;
+    let headers: Vec<String> = columns.iter().map(header_of).collect();
+    let mut widths: Vec<usize> = headers.iter().map(|h| h.chars().count()).collect();
+    for (c, h) in headers.iter().enumerate() {
+        ws.write_with_format(0, c as u16, h.as_str(), &header)?;
     }
     for (r, row) in rows.iter().enumerate() {
         let r = r as u32 + 1;

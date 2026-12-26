@@ -7,6 +7,7 @@
 //!
 //! Phần còn lại của bản cũ bị ẩn để không chồng lên bản mới.
 
+use crate::i18n::tr;
 use std::collections::BTreeMap;
 use std::ops::Range;
 
@@ -88,34 +89,34 @@ fn diff(m: &IfcModel, bounds: &[Aabb], a: ElementIndex, b: ElementIndex) -> Vec<
             out.push(format!("{label}: {x} → {y}"));
         }
     };
-    field("Loại", &ea.ifc_type, &eb.ifc_type);
-    field("Tên", opt(&ea.name), opt(&eb.name));
+    field(tr("Loại"), &ea.ifc_type, &eb.ifc_type);
+    field(tr("Tên"), opt(&ea.name), opt(&eb.name));
     field("Tag", opt(&ea.tag), opt(&eb.tag));
     field("ObjectType", opt(&ea.object_type), opt(&eb.object_type));
     let ty = |e: &ifc_core::Element| e.type_object.as_ref().and_then(|t| t.name.clone());
     field("Type", opt(&ty(ea)), opt(&ty(eb)));
     let storey = |e: &ifc_core::Element| e.storey.map(|s| m.element(s).label());
-    field("Tầng", opt(&storey(ea)), opt(&storey(eb)));
+    field(tr("Tầng"), opt(&storey(ea)), opt(&storey(eb)));
     let (pa, pb) = (props(m, a), props(m, b));
     for (k, va) in &pa {
         match pb.get(k) {
             Some(vb) if vb != va => out.push(format!("{}.{}: {va} → {vb}", k.0, k.1)),
-            None => out.push(format!("{}.{}: {va} → (bỏ)", k.0, k.1)),
+            None => out.push(trf!("{}.{}: {va} → (bỏ)", k.0, k.1; va = va)),
             _ => {}
         }
     }
     for (k, vb) in &pb {
         if !pa.contains_key(k) {
-            out.push(format!("{}.{}: (mới) {vb}", k.0, k.1));
+            out.push(trf!("{}.{}: (mới) {vb}", k.0, k.1; vb = vb));
         }
     }
     let (ba, bb) = (bounds[a as usize], bounds[b as usize]);
     if ba.is_valid() != bb.is_valid() {
-        out.push("Hình học: có ↔ không có".into());
+        out.push(tr("Hình học: có ↔ không có").into());
     } else if ba.is_valid() {
         let d = (0..3).map(|k| (ba.min[k] - bb.min[k]).abs().max((ba.max[k] - bb.max[k]).abs())).fold(0.0f32, f32::max);
         if d > TOLERANCE {
-            out.push(format!("Vị trí / kích thước: lệch tới {:.0} mm", d * 1000.0));
+            out.push(trf!("Vị trí / kích thước: lệch tới {:.0} mm", d * 1000.0));
         }
     }
     out
@@ -214,19 +215,19 @@ pub fn compare_window(app: &mut ViewerApp, ctx: &egui::Context) {
     let Some(scene) = &app.scene else { return };
     // Góc dưới bên trái khung 3D, để không che mô hình.
     let pos = egui::pos2(app.last_viewport.left() + 10.0, (app.last_viewport.bottom() - 430.0).max(app.last_viewport.top() + 10.0));
-    egui::Window::new("⚖ So sánh phiên bản").open(&mut open).default_width(400.0).default_pos(pos).show(ctx, |ui| {
-        ui.label(format!("Bản cũ: {}", c.old_name));
-        ui.label(format!("Bản mới: {}", c.new_name));
+    egui::Window::new(tr("⚖ So sánh phiên bản")).open(&mut open).default_width(400.0).default_pos(pos).show(ctx, |ui| {
+        ui.label(trf!("Bản cũ: {}", c.old_name));
+        ui.label(trf!("Bản mới: {}", c.new_name));
         ui.separator();
         let swatch = |ui: &mut egui::Ui, c: [u8; 3]| {
             let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
             ui.painter().rect_filled(r, 2.0, Color32::from_rgb(c[0], c[1], c[2]));
         };
         let rows = [
-            ("Thêm mới", c.added.len(), ADDED),
-            ("Bị xoá", c.removed.len(), REMOVED),
-            ("Đã sửa", c.changed.len(), CHANGED),
-            ("Không đổi", c.same.len(), SAME),
+            (tr("Thêm mới"), c.added.len(), ADDED),
+            (tr("Bị xoá"), c.removed.len(), REMOVED),
+            (tr("Đã sửa"), c.changed.len(), CHANGED),
+            (tr("Không đổi"), c.same.len(), SAME),
         ];
         egui::Grid::new("compare-legend").num_columns(3).show(ui, |ui| {
             for (k, (label, n, color)) in rows.iter().enumerate() {
@@ -240,11 +241,11 @@ pub fn compare_window(app: &mut ViewerApp, ctx: &egui::Context) {
         });
         ui.separator();
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut c.tab, Tab::Changed, format!("Đã sửa ({})", c.changed.len()));
-            ui.selectable_value(&mut c.tab, Tab::Added, format!("Thêm ({})", c.added.len()));
-            ui.selectable_value(&mut c.tab, Tab::Removed, format!("Xoá ({})", c.removed.len()));
+            ui.selectable_value(&mut c.tab, Tab::Changed, trf!("Đã sửa ({})", c.changed.len()));
+            ui.selectable_value(&mut c.tab, Tab::Added, trf!("Thêm ({})", c.added.len()));
+            ui.selectable_value(&mut c.tab, Tab::Removed, trf!("Xoá ({})", c.removed.len()));
         });
-        ui.add(egui::TextEdit::singleline(&mut c.filter).hint_text("🔎 lọc theo tên, loại, thay đổi").desired_width(f32::INFINITY));
+        ui.add(egui::TextEdit::singleline(&mut c.filter).hint_text(tr("🔎 lọc theo tên, loại, thay đổi")).desired_width(f32::INFINITY));
         let f = c.filter.trim().to_lowercase();
         let m = &scene.model;
         let matches = |i: ElementIndex, extra: &[String]| {
@@ -271,7 +272,7 @@ pub fn compare_window(app: &mut ViewerApp, ctx: &egui::Context) {
                         ui.indent(("ch", ch.new), |ui| {
                             for (k, reason) in ch.reasons.iter().enumerate() {
                                 if k == 4 {
-                                    ui.weak(format!("… và {} thay đổi khác", ch.reasons.len() - 4)).on_hover_text(ch.reasons[4..].join("\n"));
+                                    ui.weak(trf!("… và {} thay đổi khác", ch.reasons.len() - 4)).on_hover_text(ch.reasons[4..].join("\n"));
                                     break;
                                 }
                                 ui.label(RichText::new(reason).small());
@@ -294,14 +295,14 @@ pub fn compare_window(app: &mut ViewerApp, ctx: &egui::Context) {
                 }
             }
             if shown > LIMIT {
-                ui.weak(format!("Chỉ hiện {LIMIT} dòng đầu; gõ vào ô lọc để thu hẹp."));
+                ui.weak(trf!("Chỉ hiện {LIMIT} dòng đầu; gõ vào ô lọc để thu hẹp."; LIMIT = LIMIT));
             }
             if shown == 0 {
-                ui.weak("Không có.");
+                ui.weak(tr("Không có."));
             }
         });
         ui.separator();
-        if ui.button("✖ Kết thúc so sánh").clicked() {
+        if ui.button(tr("✖ Kết thúc so sánh")).clicked() {
             stop = true;
         }
     });
@@ -336,13 +337,13 @@ impl ViewerApp {
     pub(crate) fn start_compare(&mut self, old: u64, new: u64) {
         let (Some(fo), Some(fn_)) = (self.dir.file(old), self.dir.file(new)) else { return };
         let (Some(po), Some(pn)) = (fo.part.as_ref(), fn_.part.as_ref()) else {
-            return self.notify("Hai file phải đang nạp trong mô hình", true);
+            return self.notify(tr("Hai file phải đang nạp trong mô hình"), true);
         };
         let Some(scene) = &mut self.scene else { return };
         let c = Compare::new(scene, fo.display().to_owned(), po.elements.clone(), fn_.display().to_owned(), pn.elements.clone());
         scene.overlay = Some(c.overlay());
         scene.touch();
-        let msg = format!("So sánh: {} thêm, {} xoá, {} sửa, {} không đổi", c.added.len(), c.removed.len(), c.changed.len(), c.same.len());
+        let msg = trf!("So sánh: {} thêm, {} xoá, {} sửa, {} không đổi", c.added.len(), c.removed.len(), c.changed.len(), c.same.len());
         self.compare = Some(c);
         self.notify(msg, false);
     }

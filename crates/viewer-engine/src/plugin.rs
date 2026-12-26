@@ -6,6 +6,7 @@
 //!
 //! Ví dụ tích hợp về sau: đo kích thước, highlight theo điều kiện, kết nối công cụ khác.
 
+use crate::i18n::tr;
 use ifc_core::ElementIndex;
 
 use crate::io::Io;
@@ -34,12 +35,12 @@ pub struct JsonExportPlugin;
 
 impl ViewerPlugin for JsonExportPlugin {
     fn name(&self) -> &str {
-        "Xuất JSON"
+        tr("Xuất JSON")
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: PluginCtx<'_>) {
         let Some(scene) = ctx.scene else {
-            ui.weak("Chưa mở mô hình.");
+            ui.weak(tr("Chưa mở mô hình."));
             return;
         };
         let stem = scene.name.trim_end_matches(".ifc").trim_end_matches(".IFC").to_owned();
@@ -50,17 +51,17 @@ impl ViewerPlugin for JsonExportPlugin {
             }
         };
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Tất cả").clicked() {
+            if ui.button(tr("Tất cả")).clicked() {
                 export(None, "");
             }
-            if ui.button("Đang hiển thị").clicked() {
+            if ui.button(tr("Đang hiển thị")).clicked() {
                 let only = (0..scene.model.elements.len() as u32)
                     .filter(|&i| scene.model.element(i).has_geometry && scene.is_visible(i))
                     .collect();
                 export(Some(only), "-hien-thi");
             }
             let sel = scene.selection_elements();
-            if ui.add_enabled(!sel.is_empty(), egui::Button::new("Đang chọn")).clicked() {
+            if ui.add_enabled(!sel.is_empty(), egui::Button::new(tr("Đang chọn"))).clicked() {
                 export(Some(sel), "-chon");
             }
         });

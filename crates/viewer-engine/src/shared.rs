@@ -150,7 +150,7 @@ impl ViewerApp {
         let items = match r {
             Ok(l) => l.items,
             Err(e) => {
-                self.server.status = format!("Không tải được ghi chú / view: {e}");
+                self.server.status = trf!("Không tải được ghi chú / view: {e}"; e = e);
                 return;
             }
         };
@@ -225,7 +225,7 @@ impl ViewerApp {
         }
         let it = match r {
             Ok(it) => it,
-            Err(e) => return self.notify(format!("Không lưu được lên NAS: {e}"), true),
+            Err(e) => return self.notify(trf!("Không lưu được lên NAS: {e}"; e = e), true),
         };
         match it.kind.as_str() {
             ITEM_NOTE => {
@@ -266,7 +266,7 @@ impl ViewerApp {
             Err(e) => {
                 self.shared.pending.clear();
                 self.shared.next_fetch = 0.0;
-                self.notify(format!("Không lưu được lên NAS: {e}"), true);
+                self.notify(trf!("Không lưu được lên NAS: {e}"; e = e), true);
             }
         }
     }
@@ -277,7 +277,7 @@ impl ViewerApp {
         }
         let l = match r {
             Ok(l) => l,
-            Err(e) => return self.notify(format!("Cây thư mục dùng chung: {e}"), true),
+            Err(e) => return self.notify(trf!("Cây thư mục dùng chung: {e}"; e = e), true),
         };
         self.shared.layout_loaded = true;
         if l.updated == self.shared.layout_updated && l.updated != 0 {

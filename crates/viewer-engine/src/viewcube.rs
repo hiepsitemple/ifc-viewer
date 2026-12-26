@@ -3,6 +3,7 @@
 //! Khối lập phương xoay theo camera. Mỗi mặt chia 3×3 ô: ô giữa = nhìn thẳng mặt đó, ô cạnh =
 //! nhìn chéo theo cạnh, ô góc = nhìn trục đo (isometric) theo góc. Kéo trên khối để xoay tự do.
 
+use crate::i18n::tr;
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 use glam::{IVec3, Mat4, Vec3};
 
@@ -20,6 +21,19 @@ const FACES: [(usize, i32, &str); 6] = [
     (0, 1, "PHẢI"),
     (0, -1, "TRÁI"),
 ];
+
+/// Nhãn mặt đã dịch (khoá là nhãn tiếng Việt trong `FACES`).
+fn face_label(l: &'static str) -> &'static str {
+    match l {
+        "TRÊN" => tr("TRÊN"),
+        "DƯỚI" => tr("DƯỚI"),
+        "TRƯỚC" => tr("TRƯỚC"),
+        "SAU" => tr("SAU"),
+        "PHẢI" => tr("PHẢI"),
+        "TRÁI" => tr("TRÁI"),
+        o => o,
+    }
+}
 
 /// Khung của ViewCube trong khung nhìn `viewport`.
 pub fn rect(viewport: Rect) -> Rect {
@@ -153,7 +167,9 @@ pub fn draw(painter: &egui::Painter, view: &Mat4, r: Rect, hover: Option<IVec3>,
         })
         .collect();
     painter.add(egui::Shape::line(ring, Stroke::new(2.0, edge.gamma_multiply(0.6))));
-    for (p, label) in [(Vec3::new(0.0, 1.75, -1.0), "B"), (Vec3::new(0.0, -1.75, -1.0), "N"), (Vec3::new(1.75, 0.0, -1.0), "Đ"), (Vec3::new(-1.75, 0.0, -1.0), "T")] {
+    for (p, word) in [(Vec3::new(0.0, 1.75, -1.0), tr("Bắc")), (Vec3::new(0.0, -1.75, -1.0), tr("Nam")), (Vec3::new(1.75, 0.0, -1.0), tr("Đông")), (Vec3::new(-1.75, 0.0, -1.0), tr("Tây"))] {
+        // Chữ cái đầu của hướng (N/S/E/W, B/N/Đ/T, 北/南/東/西…).
+        let label: String = word.chars().take(1).collect();
         let (pos, depth) = project(&rot, r, p);
         let c = if depth > -0.5 { text } else { text.gamma_multiply(0.5) };
         painter.text(pos, egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(12.5), c);
@@ -164,7 +180,7 @@ pub fn draw(painter: &egui::Painter, view: &Mat4, r: Rect, hover: Option<IVec3>,
         .iter()
         .filter_map(|&(axis, sign, label)| {
             let n = rot * face_normal(axis, sign);
-            (n.z > 1e-4).then_some((n.z, axis, sign, label))
+            (n.z > 1e-4).then_some((n.z, axis, sign, face_label(label)))
         })
         .collect();
     faces.sort_by(|a, b| a.0.total_cmp(&b.0));

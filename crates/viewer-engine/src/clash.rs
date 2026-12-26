@@ -5,6 +5,7 @@
 //! 2. Kiểm tra chính xác: có cạnh tam giác của khối này cắt qua mặt khối kia,
 //!    hoặc một khối nằm trọn trong khối kia.
 
+use crate::i18n::tr;
 use std::ops::Range;
 
 use egui::RichText;
@@ -29,9 +30,9 @@ pub enum Set {
 impl Set {
     pub fn label(self, dir: &Directory) -> String {
         match self {
-            Set::All => "Tất cả file đang nạp".into(),
+            Set::All => tr("Tất cả file đang nạp").into(),
             Set::Folder(id) => format!("📁 {}", dir.folder_name(Some(id))),
-            Set::File(id) => dir.file(id).map(|f| format!("📄 {}", f.display())).unwrap_or_else(|| "(file đã gỡ)".into()),
+            Set::File(id) => dir.file(id).map(|f| format!("📄 {}", f.display())).unwrap_or_else(|| tr("(file đã gỡ)").into()),
         }
     }
 
@@ -303,34 +304,34 @@ pub fn clash_window(app: &mut ViewerApp, ctx: &egui::Context) {
         let c = &mut app.clash;
         let dir = &app.dir;
         let scene = app.scene.as_ref().unwrap();
-        egui::Window::new("💥 Kiểm tra va chạm").open(&mut open).default_width(480.0).default_height(440.0).show(ctx, |ui| {
+        egui::Window::new(tr("💥 Kiểm tra va chạm")).open(&mut open).default_width(480.0).default_height(440.0).show(ctx, |ui| {
             egui::Grid::new("clash-opts").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
-                ui.label("Nhóm A");
+                ui.label(tr("Nhóm A"));
                 if set_combo(ui, "clash-a", dir, &mut c.a) {
                     c.ran = false;
                 }
                 ui.end_row();
-                ui.label("Nhóm B");
+                ui.label(tr("Nhóm B"));
                 if set_combo(ui, "clash-b", dir, &mut c.b) {
                     c.ran = false;
                 }
                 ui.end_row();
-                ui.label("Dung sai");
+                ui.label(tr("Dung sai"));
                 ui.horizontal(|ui| {
                     ui.add(egui::DragValue::new(&mut c.tolerance_mm).range(0.0..=500.0).speed(1.0).suffix(" mm"));
-                    ui.weak("chồng nhau mỏng hơn mức này thì bỏ qua");
+                    ui.weak(tr("chồng nhau mỏng hơn mức này thì bỏ qua"));
                 });
                 ui.end_row();
                 ui.label("");
-                ui.checkbox(&mut c.skip_accessories, "Bỏ qua bu lông, phụ kiện (IfcFastener, IfcDiscreteAccessory…)");
+                ui.checkbox(&mut c.skip_accessories, tr("Bỏ qua bu lông, phụ kiện (IfcFastener, IfcDiscreteAccessory…)"));
                 ui.end_row();
             });
             ui.horizontal(|ui| {
-                if ui.button(RichText::new("▶ Kiểm tra").strong()).clicked() {
+                if ui.button(RichText::new(tr("▶ Kiểm tra")).strong()).clicked() {
                     run = true;
                 }
                 if c.a == c.b {
-                    ui.weak("A = B: tìm va chạm giữa các cấu kiện trong cùng nhóm");
+                    ui.weak(tr("A = B: tìm va chạm giữa các cấu kiện trong cùng nhóm"));
                 }
             });
             if !c.ran {
@@ -338,31 +339,30 @@ pub fn clash_window(app: &mut ViewerApp, ctx: &egui::Context) {
             }
             ui.separator();
             if c.results.is_empty() {
-                ui.label("✔ Không có va chạm.");
+                ui.label(tr("✔ Không có va chạm."));
                 return;
             }
-            ui.label(format!(
+            ui.label(trf!(
                 "{} va chạm{}",
                 c.results.len(),
-                if c.truncated { format!(" (dừng ở {LIMIT} — thu hẹp nhóm hoặc tăng dung sai)") } else { String::new() }
-            ));
+                if c.truncated { trf!(" (dừng ở {LIMIT} — thu hẹp nhóm hoặc tăng dung sai)"; LIMIT = LIMIT) } else { String::new() }));
             let m = &scene.model;
             egui::ScrollArea::vertical().max_height((ui.available_height() - 8.0).max(120.0)).auto_shrink([false, true]).show(ui, |ui| {
                 for (k, cl) in c.results.iter().enumerate().take(1000) {
                     let (ea, eb) = (m.element(cl.a), m.element(cl.b));
                     ui.horizontal(|ui| {
                         let text = format!("{}. {} ({})  ↔  {} ({})", k + 1, ea.label(), ea.ifc_type, eb.label(), eb.ifc_type);
-                        if ui.selectable_label(c.current == Some(k), text).on_hover_text(format!("Chồng nhau ~{:.0} mm", cl.depth * 1000.0)).clicked() {
+                        if ui.selectable_label(c.current == Some(k), text).on_hover_text(trf!("Chồng nhau ~{:.0} mm", cl.depth * 1000.0)).clicked() {
                             focus = Some(k);
                         }
                         ui.weak(format!("{:.0} mm", cl.depth * 1000.0));
-                        if ui.small_button("📝").on_hover_text("Tạo ghi chú tại chỗ va chạm").clicked() {
+                        if ui.small_button("📝").on_hover_text(tr("Tạo ghi chú tại chỗ va chạm")).clicked() {
                             note = Some(k);
                         }
                     });
                 }
                 if c.results.len() > 1000 {
-                    ui.weak("Chỉ hiện 1000 dòng đầu.");
+                    ui.weak(tr("Chỉ hiện 1000 dòng đầu."));
                 }
             });
         });
@@ -376,7 +376,7 @@ pub fn clash_window(app: &mut ViewerApp, ctx: &egui::Context) {
         let scene = app.scene.as_ref().unwrap();
         let opt = Options { tolerance: app.clash.tolerance_mm / 1000.0, skip_accessories: app.clash.skip_accessories };
         let (res, trunc) = find(&scene.model, &scene.geometry, &a, &b, &opt, LIMIT);
-        let msg = if res.is_empty() { "Không có va chạm".to_owned() } else { format!("Tìm thấy {} va chạm", res.len()) };
+        let msg = if res.is_empty() { tr("Không có va chạm").to_owned() } else { trf!("Tìm thấy {} va chạm", res.len()) };
         app.clash.results = res;
         app.clash.truncated = trunc;
         app.clash.ran = true;
@@ -399,13 +399,13 @@ impl ViewerApp {
         let Some(scene) = &self.scene else { return };
         let m = &scene.model;
         let (ea, eb) = (m.element(cl.a), m.element(cl.b));
-        let text = format!("Va chạm: {} ↔ {} (~{:.0} mm)", ea.label(), eb.label(), cl.depth * 1000.0);
+        let text = trf!("Va chạm: {} ↔ {} (~{:.0} mm)", ea.label(), eb.label(), cl.depth * 1000.0);
         let note = crate::notes::Note::new(cl.center, text, Some(ea.global_id.clone()), Some(ea.label()));
         let key = self.file_key();
         let id = self.notes.add(&key, note);
         self.notes.visible = true;
         self.push_note(id);
-        self.notify("Đã tạo ghi chú tại chỗ va chạm", false);
+        self.notify(tr("Đã tạo ghi chú tại chỗ va chạm"), false);
     }
 }
 

@@ -1,5 +1,6 @@
 //! Ứng dụng viewer: vòng đời, viewport 3D và thao tác.
 
+use crate::i18n::tr;
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
@@ -29,6 +30,48 @@ const TYPE_ALPHA_KEY: &str = "ifc-viewer/type-transparency";
 const TYPE_COLORS_KEY: &str = "ifc-viewer/type-colors";
 const NOTES_KEY: &str = "ifc-viewer/notes";
 const PREFS_KEY: &str = "ifc-viewer/prefs";
+
+/// Trạng thái font tiếng Nhật.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JpFont {
+    Missing,
+    Loading,
+    Ready,
+}
+
+impl ViewerApp {
+    /// Nạp font tiếng Nhật nếu chưa có: desktop lấy bản đóng gói, web tải về từ server.
+    pub(crate) fn ensure_japanese_font(&mut self, ctx: &egui::Context) {
+        match self.jp_font {
+            JpFont::Ready => {}
+            JpFont::Missing => {
+                if let Some(bytes) = crate::theme::JP_FONT {
+                    crate::theme::add_japanese(ctx, egui::FontData::from_static(bytes));
+                    self.jp_font = JpFont::Ready;
+                    return;
+                }
+                self.jp_font = JpFont::Loading;
+                let slot = self.jp_font_bytes.clone();
+                let ctx = ctx.clone();
+                ehttp::fetch(ehttp::Request::get(crate::theme::JP_FONT_URL), move |r| {
+                    match r {
+                        Ok(r) if r.ok => *slot.lock().unwrap() = Some(r.bytes),
+                        Ok(r) => log::warn!("không tải được font tiếng Nhật: HTTP {}", r.status),
+                        Err(e) => log::warn!("không tải được font tiếng Nhật: {e}"),
+                    }
+                    ctx.request_repaint();
+                });
+            }
+            JpFont::Loading => {
+                let bytes = self.jp_font_bytes.lock().unwrap().take();
+                if let Some(bytes) = bytes {
+                    crate::theme::add_japanese(ctx, egui::FontData::from_owned(bytes));
+                    self.jp_font = JpFont::Ready;
+                }
+            }
+        }
+    }
+}
 const HIGHLIGHT: [f32; 4] = [1.0, 0.55, 0.1, 1.0];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -194,6 +237,9 @@ pub struct ViewerApp {
     pub(crate) quantity: crate::quantity::QuantityState,
     pub(crate) clash: crate::clash::ClashState,
     pub(crate) prefs: crate::account::Prefs,
+    /// Font tiếng Nhật: chưa có / đang tải (web) / đã nạp.
+    pub(crate) jp_font: JpFont,
+    pub(crate) jp_font_bytes: std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>,
     /// Ô trả lời ghi chú đang gõ: (id ghi chú, nội dung).
     pub(crate) reply_draft: (u64, String),
     /// Điểm bắt đầu quét chọn vùng (kéo chuột trái).
@@ -256,7 +302,7 @@ impl ViewerApp {
         let io = Io::new(tx, cc.egui_ctx.clone());
         let (gpu, backend) = match cc.wgpu_render_state.as_ref() {
             Some(rs) => (Some(GpuScene::new(rs)), format!("{:?}", rs.adapter.get_info().backend)),
-            None => (None, "không có GPU".into()),
+            None => (None, tr("không có GPU").into()),
         };
         let settings: ServerSettings =
             cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
@@ -270,6 +316,7 @@ impl ViewerApp {
         let layouts = cc.storage.and_then(|s| eframe::get_value(s, LAYOUTS_KEY)).unwrap_or_default();
         let notes: crate::notes::NoteStore = cc.storage.and_then(|s| eframe::get_value(s, NOTES_KEY)).unwrap_or_default();
         let prefs: crate::account::Prefs = cc.storage.and_then(|s| eframe::get_value(s, PREFS_KEY)).unwrap_or_default();
+        crate::i18n::set_lang(prefs.lang);
         #[cfg(target_arch = "wasm32")]
         web_drag::install();
         let export_choice: ExportChoice = cc.storage.and_then(|s| eframe::get_value(s, EXPORT_KEY)).unwrap_or_default();
@@ -320,6 +367,8 @@ impl ViewerApp {
             quantity: Default::default(),
             clash: Default::default(),
             prefs,
+            jp_font: JpFont::Missing,
+            jp_font_bytes: Default::default(),
             reply_draft: (0, String::new()),
             box_select: None,
             layouts,
@@ -354,7 +403,7 @@ impl ViewerApp {
                         .unwrap_or(path);
                     app.open_bytes(name, bytes, None, false, None, &cc.egui_ctx);
                 }
-                Err(e) => app.notify(format!("Không đọc được {path}: {e}"), true),
+                Err(e) => app.notify(trf!("Không đọc được {path}: {e}"; path = path, e = e), true),
             }
         }
         app
@@ -379,7 +428,7 @@ impl ViewerApp {
 
     pub(crate) fn connect_server(&mut self) {
         self.server.busy = true;
-        self.server.status = "Đang kết nối…".into();
+        self.server.status = tr("Đang kết nối…").into();
         self.server.me_checked = false;
         self.io.fetch_info(&self.server.settings);
     }
@@ -505,7 +554,7 @@ impl ViewerApp {
                 IoEvent::ServerInfo(r) => match r {
                     Ok(info) => {
                         self.server.info_checked = true;
-                        self.server.status = format!("Đã kết nối {} v{}", info.name, info.version);
+                        self.server.status = trf!("Đã kết nối {} v{}", info.name, info.version);
                         self.server.settings.accounts = info.accounts;
                         let accounts = info.accounts;
                         self.server.info = Some(info);
@@ -522,7 +571,7 @@ impl ViewerApp {
                         self.server.info_checked = true;
                         self.server.busy = false;
                         self.server.info = None;
-                        self.server.status = format!("Không kết nối được: {e}");
+                        self.server.status = trf!("Không kết nối được: {e}"; e = e);
                     }
                 },
                 IoEvent::LoggedIn(r) => {
@@ -536,7 +585,7 @@ impl ViewerApp {
                             }
                             self.server.login_password.clear();
                             self.server.login_error.clear();
-                            self.notify(format!("Xin chào {}", login.me.user.display_name), false);
+                            self.notify(trf!("Xin chào {}", login.me.user.display_name), false);
                             if login.me.user.is_admin {
                                 self.io.admin_teams(&self.server.settings);
                             }
@@ -577,10 +626,10 @@ impl ViewerApp {
                 IoEvent::MeUpdated(r) => match r {
                     Ok(me) => {
                         self.account.name = me.user.display_name.clone();
-                        self.notify(format!("Đã đổi tên hiển thị thành {}", me.user.display_name), false);
+                        self.notify(trf!("Đã đổi tên hiển thị thành {}", me.user.display_name), false);
                         self.server.me = Some(me);
                     }
-                    Err(e) => self.notify(format!("Không đổi được tên: {e}"), true),
+                    Err(e) => self.notify(trf!("Không đổi được tên: {e}"; e = e), true),
                 },
                 IoEvent::Projects(r) => match r {
                     Ok(list) => {
@@ -600,32 +649,32 @@ impl ViewerApp {
                             }
                         }
                     }
-                    Err(e) => self.notify(format!("Lỗi tải danh sách dự án: {e}"), true),
+                    Err(e) => self.notify(trf!("Lỗi tải danh sách dự án: {e}"; e = e), true),
                 },
                 IoEvent::ProjectCreated(r) => match r {
                     Ok(p) => {
-                        self.notify(format!("Đã tạo dự án {}", p.name), false);
+                        self.notify(trf!("Đã tạo dự án {}", p.name), false);
                         self.server.new_project.clear();
                         let id = p.id;
                         self.server.projects.push(p);
                         self.open_project(id);
                         self.io.fetch_projects(&self.server.settings);
                     }
-                    Err(e) => self.notify(format!("Không tạo được dự án: {e}"), true),
+                    Err(e) => self.notify(trf!("Không tạo được dự án: {e}"; e = e), true),
                 },
                 IoEvent::Done { what, result } => {
                     self.server.busy = false;
                     match (what, result) {
                         (Action::Logout, _) => {
                             self.logged_out();
-                            self.notify("Đã đăng xuất", false);
+                            self.notify(tr("Đã đăng xuất"), false);
                         }
                         (Action::DeleteFile(p), Ok(())) => {
-                            self.notify(format!("Đã xoá {p} trên NAS"), false);
+                            self.notify(trf!("Đã xoá {p} trên NAS"; p = p), false);
                             self.refresh_files();
                         }
                         (Action::DeleteProject(_), Ok(())) => {
-                            self.notify("Đã xoá dự án", false);
+                            self.notify(tr("Đã xoá dự án"), false);
                             if !self.dir.files.is_empty() {
                                 let all = self.dir.files.iter().map(|f| f.id).collect();
                                 self.dir_actions.push(DirAction::Delete(all));
@@ -636,9 +685,9 @@ impl ViewerApp {
                         }
                         (Action::ChangePassword, Ok(())) => {
                             self.account.clear_passwords();
-                            self.notify("Đã đổi mật khẩu", false);
+                            self.notify(tr("Đã đổi mật khẩu"), false);
                         }
-                        (Action::LogoutOthers, Ok(())) => self.notify("Đã đăng xuất các thiết bị khác", false),
+                        (Action::LogoutOthers, Ok(())) => self.notify(tr("Đã đăng xuất các thiết bị khác"), false),
                         (Action::Team(msg), Ok(())) => {
                             self.notify(msg, false);
                             self.io.fetch_me(&self.server.settings);
@@ -671,7 +720,7 @@ impl ViewerApp {
                 },
                 IoEvent::AdminUser(r) => match r {
                     Ok(u) => {
-                        self.notify(format!("Đã lưu tài khoản {}", u.username), false);
+                        self.notify(trf!("Đã lưu tài khoản {}", u.username), false);
                         self.server.admin.new_user = Default::default();
                         self.io.admin_users(&self.server.settings);
                     }
@@ -691,7 +740,7 @@ impl ViewerApp {
                                 if accounts { p == Some(project) } else { p.is_none() }
                             });
                             self.server.files = list.files;
-                            if self.server.status.starts_with("Lỗi liệt kê file") {
+                            if self.server.status.starts_with(tr("Lỗi liệt kê file: {e}").split('{').next().unwrap_or("-")) {
                                 self.server.status.clear();
                             }
                         }
@@ -705,7 +754,7 @@ impl ViewerApp {
                                 self.server.files.clear();
                                 continue;
                             }
-                            self.server.status = format!("Lỗi liệt kê file: {e}");
+                            self.server.status = trf!("Lỗi liệt kê file: {e}"; e = e);
                         }
                     }
                 }
@@ -713,14 +762,14 @@ impl ViewerApp {
                     self.server.busy = false;
                     match r {
                         Ok(u) => {
-                            self.notify(format!("Đã tải lên NAS: {}", u.file.path), false);
+                            self.notify(trf!("Đã tải lên NAS: {}", u.file.path), false);
                             if let Some(f) = self.dir.files.iter_mut().find(|f| f.name == u.file.name && f.remote.is_none()) {
                                 f.remote = Some(crate::io::remote_key(&self.server.settings, &u.file.path));
                                 f.bytes = None;
                             }
                             self.io.fetch_list(&self.server.settings);
                         }
-                        Err(e) => self.notify(format!("Upload lỗi: {e}"), true),
+                        Err(e) => self.notify(trf!("Upload lỗi: {e}"; e = e), true),
                     }
                 }
                 IoEvent::SharedItems(p, r) => self.on_shared_items(p, r),
@@ -737,7 +786,7 @@ impl ViewerApp {
 
     pub(crate) fn start_upload(&mut self, path: String, bytes: Vec<u8>) {
         self.server.busy = true;
-        self.server.status = format!("Đang tải lên {path} ({:.1} MB)…", bytes.len() as f64 / 1e6);
+        self.server.status = trf!("Đang tải lên {path} ({:.1} MB)…", bytes.len() as f64 / 1e6; path = path);
         self.io.upload(&self.server.settings, &path, bytes, self.server.overwrite);
     }
 
@@ -794,16 +843,16 @@ impl ViewerApp {
                     }
                     self.pending_fit = true;
                 }
-                let verb = if add { "Đã thêm" } else { "Đã mở" };
-                let mut msg = format!("{verb} {} trong {:.1} s: {} tam giác", l.name, l.seconds, tris);
+                let verb = if add { tr("Đã thêm") } else { tr("Đã mở") };
+                let mut msg = trf!("{verb} {} trong {:.1} s: {} tam giác", l.name, l.seconds, tris; verb = verb);
                 if fails > 0 {
-                    msg.push_str(&format!(", {fails} phần tử không dựng được hình"));
+                    msg.push_str(&trf!(", {fails} phần tử không dựng được hình"; fails = fails));
                 }
                 self.notify(msg, false);
             }
             Err(e) => {
                 let name = meta.map(|m| m.name).unwrap_or_default();
-                self.notify(format!("Không mở được {name}: {e}"), true);
+                self.notify(trf!("Không mở được {name}: {e}"; name = name, e = e), true);
             }
         }
         self.pump_queue(ctx);
@@ -982,7 +1031,7 @@ impl ViewerApp {
             #[cfg(not(target_arch = "wasm32"))]
             match f.bytes() {
                 Ok(bytes) => self.open_bytes(name, bytes, None, true, target, ctx),
-                Err(e) => self.notify(format!("Không đọc được file: {e}"), true),
+                Err(e) => self.notify(trf!("Không đọc được file: {e}"; e = e), true),
             }
             #[cfg(target_arch = "wasm32")]
             {
@@ -990,7 +1039,7 @@ impl ViewerApp {
                 wasm_bindgen_futures::spawn_local(async move {
                     match f.bytes_async().await {
                         Ok(bytes) => io.emit(IoEvent::FileOpened { name, bytes, remote: None, add: true, folder: target }),
-                        Err(e) => io.emit(IoEvent::Error(format!("Không đọc được file: {e}"))),
+                        Err(e) => io.emit(IoEvent::Error(trf!("Không đọc được file: {e}"; e = e))),
                     }
                 });
             }
@@ -1048,7 +1097,7 @@ impl ViewerApp {
     pub(crate) fn delete_note(&mut self, id: u64) {
         let author = self.notes.by_file.values().flatten().find(|n| n.id == id).map(|n| n.author_id);
         if author.is_some_and(|a| !self.can_edit_shared(a)) {
-            return self.notify("Chỉ người tạo ghi chú hoặc người Sửa mới xoá được", true);
+            return self.notify(tr("Chỉ người tạo ghi chú hoặc người Sửa mới xoá được"), true);
         }
         if let Some(n) = self.notes.take(id) {
             self.push_delete(n.server_id);
@@ -1281,9 +1330,9 @@ impl ViewerApp {
                             self.section = SectionMode::from_pick(h.point, h.normal);
                             self.cut_tool = false;
                             self.open_section_panel = true;
-                            self.notify("Đã đặt mặt cắt. Kéo tay nắm tròn để dịch mặt cắt.", false);
+                            self.notify(tr("Đã đặt mặt cắt. Kéo tay nắm tròn để dịch mặt cắt."), false);
                         }
-                        None => self.notify("Bấm trúng bề mặt mô hình để đặt mặt cắt (Esc để huỷ).", false),
+                        None => self.notify(tr("Bấm trúng bề mặt mô hình để đặt mặt cắt (Esc để huỷ)."), false),
                     }
                 } else {
                     let hit = hit.map(|h| h.element);
@@ -1342,7 +1391,7 @@ impl ViewerApp {
         let painter = ui.painter_at(rect);
         let ghosting = self.scene.as_ref().is_some_and(|s| s.any_ghost());
         let (Some(gpu), Some(rs)) = (&mut self.gpu, frame.wgpu_render_state()) else {
-            painter.text(rect.center(), egui::Align2::CENTER_CENTER, "Không khởi tạo được GPU", egui::FontId::proportional(16.0), egui::Color32::RED);
+            painter.text(rect.center(), egui::Align2::CENTER_CENTER, tr("Không khởi tạo được GPU"), egui::FontId::proportional(16.0), egui::Color32::RED);
             return;
         };
         if let Some(scene) = &mut self.scene {
@@ -1360,7 +1409,7 @@ impl ViewerApp {
             painter.text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Kéo thả file .ifc vào đây\nhoặc bấm 👁 cạnh file trong tab 📁 Directory",
+                tr("Kéo thả file .ifc vào đây\nhoặc bấm 👁 cạnh file trong tab 📁 Directory"),
                 egui::FontId::proportional(16.0),
                 if self.prefs.background.is_dark() { egui::Color32::from_gray(190) } else { egui::Color32::from_gray(110) },
             );
@@ -1382,8 +1431,8 @@ impl ViewerApp {
         let z0 = self.z0();
         self.measure.draw(&painter, &vp, rect, hover.filter(|_| response.hovered()), z0);
         let banner = match self.measure.hint() {
-            Some(h) => Some(format!("{h} · Esc để thoát")),
-            None => self.cut_tool.then(|| "✂ Bấm lên một bề mặt để đặt mặt cắt tại đó · Esc để huỷ".to_owned()),
+            Some(h) => Some(trf!("{h} · Esc để thoát"; h = h)),
+            None => self.cut_tool.then(|| tr("✂ Bấm lên một bề mặt để đặt mặt cắt tại đó · Esc để huỷ").to_owned()),
         };
         if let Some(text) = banner {
             let galley = painter.layout_no_wrap(text, egui::FontId::proportional(15.0), egui::Color32::WHITE);
@@ -1424,7 +1473,7 @@ impl ViewerApp {
         crate::viewcube::draw(&painter, &self.camera.view(), cube_rect, cube_dir, dark);
         crate::viewcube::draw_home(&painter, home_rect, home_hot, dark);
         if home_hot {
-            cube.on_hover_text("Về góc nhìn mặc định");
+            cube.on_hover_text(tr("Về góc nhìn mặc định"));
         }
     }
 
@@ -1460,7 +1509,7 @@ impl ViewerApp {
     /// Nội dung tab "View đã lưu" ở bảng trái.
     pub(crate) fn views_tab(&mut self, ui: &mut egui::Ui) {
         let Some(key) = self.file_key().filter(|_| self.scene.is_some()) else {
-            ui.weak("Mở mô hình để lưu view.");
+            ui.weak(tr("Mở mô hình để lưu view."));
             return;
         };
         let list = self.views.by_file.entry(key).or_default();
@@ -1485,7 +1534,7 @@ impl ViewerApp {
                 let uid = v.uid;
                 self.views.by_file.entry(key).or_default().push(v);
                 self.push_view(uid);
-                self.notify(format!("Đã lưu \"{name}\""), false);
+                self.notify(trf!("Đã lưu \"{name}\""; name = name), false);
             }
             ViewAction::Restore(i) => {
                 let Some(scene) = &mut self.scene else { return };
@@ -1506,7 +1555,7 @@ impl ViewerApp {
                 let Some(scene) = &self.scene else { return };
                 let Some(old) = self.views.by_file.get(&key).and_then(|l| l.get(i)).cloned() else { return };
                 if !self.can_edit_shared(old.author_id) {
-                    return self.notify("Chỉ người tạo view hoặc người Sửa mới cập nhật được", true);
+                    return self.notify(tr("Chỉ người tạo view hoặc người Sửa mới cập nhật được"), true);
                 }
                 let mut v = SavedView::capture(old.name.clone(), &self.camera, self.section, scene);
                 v.thumb = self.render_thumb(&v, rs, ppp);
@@ -1518,12 +1567,12 @@ impl ViewerApp {
                     *slot = v;
                 }
                 self.push_view(old.uid);
-                self.notify(format!("Đã cập nhật \"{}\"", old.name), false);
+                self.notify(trf!("Đã cập nhật \"{}\"", old.name), false);
             }
             ViewAction::Delete(i) => {
                 let author = self.views.by_file.get(&key).and_then(|l| l.get(i)).map(|v| v.author_id);
                 if author.is_some_and(|a| !self.can_edit_shared(a)) {
-                    return self.notify("Chỉ người tạo view hoặc người Sửa mới xoá được", true);
+                    return self.notify(tr("Chỉ người tạo view hoặc người Sửa mới xoá được"), true);
                 }
                 if let Some(list) = self.views.by_file.get_mut(&key) {
                     if i < list.len() {
@@ -1538,7 +1587,7 @@ impl ViewerApp {
             ViewAction::Rename(i, name) => {
                 let author = self.views.by_file.get(&key).and_then(|l| l.get(i)).map(|v| v.author_id);
                 if author.is_some_and(|a| !self.can_edit_shared(a)) {
-                    return self.notify("Chỉ người tạo view hoặc người Sửa mới đổi tên được", true);
+                    return self.notify(tr("Chỉ người tạo view hoặc người Sửa mới đổi tên được"), true);
                 }
                 if let Some(v) = self.views.by_file.get_mut(&key).and_then(|l| l.get_mut(i)) {
                     v.name = name;
@@ -1573,7 +1622,7 @@ impl ViewerApp {
     fn context_menu(&mut self, ui: &mut egui::Ui) -> Option<Cmd> {
         let mut cmd = None;
         let Some(scene) = &self.scene else {
-            ui.weak("Chưa mở mô hình.");
+            ui.weak(tr("Chưa mở mô hình."));
             return None;
         };
         let target = self.context.unwrap_or(ContextTarget { element: None, point: Vec3::ZERO, normal: Vec3::Z });
@@ -1587,13 +1636,13 @@ impl ViewerApp {
         };
         if let Some(e) = target.element.filter(|e| scene.multi_selection() && scene.is_selected(*e)) {
             let n = scene.selection_elements().len();
-            ui.label(egui::RichText::new(format!("{n} phần tử đang chọn")).strong());
-            item(ui, "🎯 Chỉ hiện các phần tử đang chọn", Cmd::IsolateSelection);
-            item(ui, "🙈 Ẩn các phần tử đang chọn", Cmd::HideSelection);
-            item(ui, "🔍 Phóng tới lựa chọn", Cmd::FitSelection);
-            item(ui, "👻 Làm trong suốt các phần tử đang chọn", Cmd::GhostSelection);
-            item(ui, "📊 Xuất Excel các phần tử đang chọn…", Cmd::ExportSelection);
-            item(ui, "📝 Thêm ghi chú cho các phần tử đang chọn…", Cmd::AddNoteSelection(e, target.point));
+            ui.label(egui::RichText::new(trf!("{n} phần tử đang chọn"; n = n)).strong());
+            item(ui, tr("🎯 Chỉ hiện các phần tử đang chọn"), Cmd::IsolateSelection);
+            item(ui, tr("🙈 Ẩn các phần tử đang chọn"), Cmd::HideSelection);
+            item(ui, tr("🔍 Phóng tới lựa chọn"), Cmd::FitSelection);
+            item(ui, tr("👻 Làm trong suốt các phần tử đang chọn"), Cmd::GhostSelection);
+            item(ui, tr("📊 Xuất Excel các phần tử đang chọn…"), Cmd::ExportSelection);
+            item(ui, tr("📝 Thêm ghi chú cho các phần tử đang chọn…"), Cmd::AddNoteSelection(e, target.point));
             ui.separator();
         }
         if let Some(e) = target.element {
@@ -1601,42 +1650,42 @@ impl ViewerApp {
             ui.label(egui::RichText::new(el.label()).strong());
             ui.weak(&el.ifc_type);
             ui.separator();
-            item(ui, "🎯 Chỉ hiện phần tử này", Cmd::Isolate(e));
-            item(ui, "🙈 Ẩn phần tử này", Cmd::Hide(e));
-            item(ui, "🔍 Phóng tới phần tử này", Cmd::Fit(e));
+            item(ui, tr("🎯 Chỉ hiện phần tử này"), Cmd::Isolate(e));
+            item(ui, tr("🙈 Ẩn phần tử này"), Cmd::Hide(e));
+            item(ui, tr("🔍 Phóng tới phần tử này"), Cmd::Fit(e));
             ui.separator();
-            item(ui, &format!("Chỉ hiện các {}", el.ifc_type), Cmd::IsolateType(el.ifc_type.clone()));
-            item(ui, &format!("Ẩn tất cả {}", el.ifc_type), Cmd::HideType(el.ifc_type.clone()));
+            item(ui, &trf!("Chỉ hiện các {}", el.ifc_type), Cmd::IsolateType(el.ifc_type.clone()));
+            item(ui, &trf!("Ẩn tất cả {}", el.ifc_type), Cmd::HideType(el.ifc_type.clone()));
             if let Some(st) = el.storey {
-                item(ui, &format!("Chỉ hiện tầng {}", scene.model.element(st).label()), Cmd::Isolate(st));
+                item(ui, &trf!("Chỉ hiện tầng {}", scene.model.element(st).label()), Cmd::Isolate(st));
             }
             ui.separator();
-            item(ui, "✂ Cắt tại mặt vừa bấm", Cmd::Section(SectionMode::from_pick(target.point, target.normal)));
+            item(ui, tr("✂ Cắt tại mặt vừa bấm"), Cmd::Section(SectionMode::from_pick(target.point, target.normal)));
             item(
                 ui,
-                "✂ Cắt ngang tại cao độ này",
+                tr("✂ Cắt ngang tại cao độ này"),
                 Cmd::Section(SectionMode::Plane { axis: Axis::Z, offset: target.point.z, flip: false }),
             );
-            item(ui, "✂ Hộp cắt quanh phần tử", Cmd::BoxAround(e));
+            item(ui, tr("✂ Hộp cắt quanh phần tử"), Cmd::BoxAround(e));
             ui.separator();
-            if ui.button("📋 Sao chép GlobalId").clicked() {
+            if ui.button(tr("📋 Sao chép GlobalId")).clicked() {
                 ui.ctx().copy_text(el.global_id.clone());
                 ui.close();
             }
-            item(ui, "📊 Xuất Excel phần tử này…", Cmd::ExportSelection);
+            item(ui, tr("📊 Xuất Excel phần tử này…"), Cmd::ExportSelection);
             ui.separator();
             if scene.is_ghost(e) {
-                item(ui, "👻 Bỏ trong suốt phần tử này", Cmd::Ghost(e, false));
+                item(ui, tr("👻 Bỏ trong suốt phần tử này"), Cmd::Ghost(e, false));
             } else {
-                item(ui, "👻 Làm trong suốt phần tử này", Cmd::Ghost(e, true));
+                item(ui, tr("👻 Làm trong suốt phần tử này"), Cmd::Ghost(e, true));
             }
-            item(ui, "👻 Trong suốt mọi thứ trừ phần tử này", Cmd::GhostOthers(e));
-            let note_label = if scene.multi_selection() && scene.is_selected(e) { "📝 Thêm ghi chú cho riêng phần tử này…" } else { "📝 Thêm ghi chú…" };
+            item(ui, tr("👻 Trong suốt mọi thứ trừ phần tử này"), Cmd::GhostOthers(e));
+            let note_label = if scene.multi_selection() && scene.is_selected(e) { tr("📝 Thêm ghi chú cho riêng phần tử này…") } else { tr("📝 Thêm ghi chú…") };
             item(ui, note_label, Cmd::AddNote(e, target.point));
             ui.separator();
             let own = scene.element_colors.get(&e).copied();
             let own_t = scene.element_transparency.get(&e).copied();
-            let edit = color_menu(ui, "🎨 Màu / trong suốt phần tử này", own, own_t);
+            let edit = color_menu(ui, tr("🎨 Màu / trong suốt phần tử này"), own, own_t);
             if let Some(c) = edit.color {
                 color_cmd = Some(Cmd::ColorElement(e, c));
             }
@@ -1645,7 +1694,7 @@ impl ViewerApp {
             }
             let by_type = self.type_colors.get(&el.ifc_type).copied();
             let type_t = self.type_transparency.get(&el.ifc_type).copied();
-            let edit = color_menu(ui, &format!("🎨 Màu / trong suốt cho tất cả {}", el.ifc_type), by_type, type_t);
+            let edit = color_menu(ui, &trf!("🎨 Màu / trong suốt cho tất cả {}", el.ifc_type), by_type, type_t);
             if let Some(c) = edit.color {
                 color_cmd = Some(Cmd::ColorType(el.ifc_type.clone(), c));
             }
@@ -1655,17 +1704,17 @@ impl ViewerApp {
             ui.separator();
         }
         if has_colors {
-            item(ui, "🎨 Bỏ màu tuỳ chỉnh (phần tử, loại)", Cmd::ClearColors);
+            item(ui, tr("🎨 Bỏ màu tuỳ chỉnh (phần tử, loại)"), Cmd::ClearColors);
         }
         if scene.any_ghost() {
-            item(ui, "👻 Bỏ trong suốt tất cả", Cmd::ClearGhost);
+            item(ui, tr("👻 Bỏ trong suốt tất cả"), Cmd::ClearGhost);
         }
-        item(ui, "👁 Hiện tất cả", Cmd::ShowAll);
-        item(ui, "🔍 Xem toàn bộ mô hình", Cmd::FitAll);
+        item(ui, tr("👁 Hiện tất cả"), Cmd::ShowAll);
+        item(ui, tr("🔍 Xem toàn bộ mô hình"), Cmd::FitAll);
         if self.section != SectionMode::Off {
-            item(ui, "✂ Tắt mặt cắt", Cmd::SectionOff);
+            item(ui, tr("✂ Tắt mặt cắt"), Cmd::SectionOff);
         }
-        item(ui, "📷 Lưu view này", Cmd::SaveView);
+        item(ui, tr("📷 Lưu view này"), Cmd::SaveView);
         color_cmd.or(cmd)
     }
 
@@ -1973,6 +2022,9 @@ impl eframe::App for ViewerApp {
         self.handle_io(ctx);
         self.shared_tick(ctx);
         self.apply_prefs(ctx);
+        if crate::i18n::lang() == crate::i18n::Lang::Ja || self.jp_font == JpFont::Loading {
+            self.ensure_japanese_font(ctx);
+        }
         self.handle_loading(frame, ctx);
         self.handle_dir_actions(frame, ctx);
         self.handle_dropped_files(ctx);

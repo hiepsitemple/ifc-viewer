@@ -112,3 +112,8 @@ Mã nguồn dự án: **MIT OR Apache-2.0**.
 Dự án dùng thư viện [`ifc-lite`](https://github.com/LTplus-AG/ifc-lite) (`ifc-lite-core`, `ifc-lite-geometry`) theo giấy phép **MPL-2.0**. Các crate này được dùng nguyên bản qua crates.io, không sửa đổi.
 
 Font giao diện [Inter](https://github.com/rsms/inter) (`crates/viewer-engine/assets/fonts/Inter.ttf`) theo giấy phép **SIL Open Font License 1.1**, xem `crates/viewer-engine/assets/fonts/OFL-Inter.txt`.
+Font tiếng Nhật [M PLUS 1p](https://github.com/google/fonts/tree/main/ofl/mplus1p) (`crates/viewer-engine/assets/fonts/MPLUS1p-Regular.ttf`) theo giấy phép **SIL Open Font License 1.1**, xem `crates/viewer-engine/assets/fonts/OFL-MPLUS1p.txt`. Bản web chỉ tải font này khi người dùng chọn tiếng Nhật.
+
+### Ngôn ngữ giao diện
+
+Mặc định tiếng Anh; chọn English, Tiếng Việt, Français, Español, 日本語, Русский ở trang đăng nhập, thanh trạng thái hoặc 👤 Tài khoản → Tuỳ chỉnh (lưu trên máy). Chuỗi trong code viết bằng tiếng Việt và bọc bằng `tr("…")` / `trf!("…", …)`; bản dịch nằm trong `crates/viewer-engine/i18n.tsv`. Test `i18n::tests::every_string_is_translated` báo lỗi khi thêm chuỗi mới mà chưa dịch đủ 5 ngôn ngữ.

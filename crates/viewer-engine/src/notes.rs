@@ -1,6 +1,7 @@
 //! Ghi chú (mark) gắn vào cấu kiện: một nhãn chữ có mũi tên chỉ vào điểm trên cấu kiện,
 //! nội dung lấy từ thuộc tính được chọn hoặc tự gõ. Lưu theo tập file đang mở.
 
+use crate::i18n::tr;
 use std::collections::{BTreeMap, BTreeSet};
 
 use egui::{Color32, Pos2, Rect, RichText, Stroke};
@@ -196,19 +197,19 @@ type Field = (String, String, String);
 /// Các thuộc tính của phần tử, theo nhóm.
 fn fields(m: &IfcModel, e: ElementIndex) -> Vec<Field> {
     let el = m.element(e);
-    let base = "Thuộc tính cơ bản".to_owned();
+    let base = tr("Thuộc tính cơ bản").to_owned();
     let mut out = Vec::new();
     let mut push = |g: &str, k: &str, v: Option<String>| {
         if let Some(v) = v.filter(|v| !v.trim().is_empty() && v != "—") {
             out.push((g.to_owned(), k.to_owned(), v));
         }
     };
-    push(&base, "Tên", el.name.clone());
-    push(&base, "Loại IFC", Some(el.ifc_type.clone()));
+    push(&base, tr("Tên"), el.name.clone());
+    push(&base, tr("Loại IFC"), Some(el.ifc_type.clone()));
     push(&base, "Tag", el.tag.clone());
     push(&base, "ObjectType", el.object_type.clone());
     push(&base, "Type", el.type_object.as_ref().and_then(|t| t.name.clone()));
-    push(&base, "Tầng", el.storey.map(|s| m.element(s).label()));
+    push(&base, tr("Tầng"), el.storey.map(|s| m.element(s).label()));
     push(&base, "GlobalId", Some(el.global_id.clone()));
     for &p in &el.property_sets {
         let ps = &m.property_sets[p as usize];
@@ -256,7 +257,7 @@ impl Default for NoteEditor {
             editing: None,
             mode: Mode::Props,
             text: String::new(),
-            chosen: [("Thuộc tính cơ bản".to_owned(), "Tên".to_owned())].into_iter().collect(),
+            chosen: [(tr("Thuộc tính cơ bản").to_owned(), tr("Tên").to_owned())].into_iter().collect(),
             show_names: true,
             search: String::new(),
             per_element: true,
@@ -342,22 +343,22 @@ impl NoteEditor {
         let mut result = None;
         let mut open = true;
         let mut close = false;
-        let title = if self.editing.is_some() { "📝 Sửa ghi chú" } else { "📝 Thêm ghi chú" };
+        let title = if self.editing.is_some() { tr("📝 Sửa ghi chú") } else { tr("📝 Thêm ghi chú") };
         let n = self.targets.len();
         egui::Window::new(title).open(&mut open).collapsible(false).resizable(true).default_width(400.0).show(ctx, |ui| {
             let first = self.targets.first().map(|(e, _)| *e);
             if let (Some(m), Some(e)) = (model, first) {
                 if n > 1 {
-                    ui.label(RichText::new(format!("{n} cấu kiện đang chọn")).strong());
+                    ui.label(RichText::new(trf!("{n} cấu kiện đang chọn"; n = n)).strong());
                     if n == MAX_TARGETS {
-                        ui.colored_label(Color32::from_rgb(190, 110, 0), format!("Chỉ gắn tối đa {MAX_TARGETS} cấu kiện một lần."));
+                        ui.colored_label(Color32::from_rgb(190, 110, 0), trf!("Chỉ gắn tối đa {MAX_TARGETS} cấu kiện một lần."; MAX_TARGETS = MAX_TARGETS));
                     }
                 } else {
                     ui.label(RichText::new(m.element(e).label()).strong());
                 }
                 ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.mode, Mode::Props, "Theo thuộc tính");
-                    ui.selectable_value(&mut self.mode, Mode::Manual, "Tự nhập");
+                    ui.selectable_value(&mut self.mode, Mode::Props, tr("Theo thuộc tính"));
+                    ui.selectable_value(&mut self.mode, Mode::Manual, tr("Tự nhập"));
                 });
                 ui.separator();
             }
@@ -368,11 +369,11 @@ impl NoteEditor {
                 let elements: Vec<ElementIndex> = self.targets.iter().map(|(e, _)| *e).collect();
                 let keys = self.keys.get_or_insert_with(|| merge_keys(m, &elements));
                 ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(&mut self.search).hint_text("🔎 tìm thuộc tính").desired_width(180.0));
-                    ui.checkbox(&mut self.show_names, "Hiện tên thuộc tính");
+                    ui.add(egui::TextEdit::singleline(&mut self.search).hint_text(tr("🔎 tìm thuộc tính")).desired_width(180.0));
+                    ui.checkbox(&mut self.show_names, tr("Hiện tên thuộc tính"));
                 });
                 if n > 1 {
-                    ui.weak("Mỗi cấu kiện có một nhãn riêng, ghi giá trị của chính nó.");
+                    ui.weak(tr("Mỗi cấu kiện có một nhãn riêng, ghi giá trị của chính nó."));
                 }
                 let search = self.search.trim().to_lowercase();
                 egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
@@ -390,9 +391,9 @@ impl NoteEditor {
                         let label = if n <= 1 || *distinct <= 1 {
                             format!("{k}: {sample}")
                         } else {
-                            format!("{k}: {sample} … ({distinct} giá trị khác nhau)")
+                            trf!("{k}: {sample} … ({distinct} giá trị khác nhau)"; k = k, sample = sample, distinct = distinct)
                         };
-                        let label = if n > 1 && *count < n { format!("{label} · có ở {count}/{n}") } else { label };
+                        let label = if n > 1 && *count < n { trf!("{label} · có ở {count}/{n}"; label = label, count = count, n = n) } else { label };
                         if ui.checkbox(&mut on, label).changed() {
                             if on {
                                 self.chosen.insert(key);
@@ -405,9 +406,9 @@ impl NoteEditor {
                 order = keys.iter().map(|(g, k, ..)| (g.clone(), k.clone())).filter(|key| self.chosen.contains(key)).collect();
             }
             if !props_mode {
-                ui.add(egui::TextEdit::multiline(&mut self.text).desired_rows(4).desired_width(f32::INFINITY).hint_text("Nội dung ghi chú…"));
+                ui.add(egui::TextEdit::multiline(&mut self.text).desired_rows(4).desired_width(f32::INFINITY).hint_text(tr("Nội dung ghi chú…")));
                 if n > 1 {
-                    ui.checkbox(&mut self.per_element, format!("Gắn ghi chú này vào từng cấu kiện ({n})"));
+                    ui.checkbox(&mut self.per_element, trf!("Gắn ghi chú này vào từng cấu kiện ({n})"; n = n));
                 }
             }
             // Xem trước: nội dung cho cấu kiện vừa bấm.
@@ -418,7 +419,7 @@ impl NoteEditor {
             let can_add = if props_mode { !order.is_empty() } else { !self.text.trim().is_empty() };
             if !preview.trim().is_empty() {
                 ui.separator();
-                ui.weak(if n > 1 && props_mode { "Xem trước (cấu kiện vừa bấm):" } else { "Xem trước:" });
+                ui.weak(if n > 1 && props_mode { tr("Xem trước (cấu kiện vừa bấm):") } else { tr("Xem trước:") });
                 egui::Frame::group(ui.style()).fill(Color32::from_rgb(255, 252, 235)).show(ui, |ui| {
                     ui.label(&preview);
                 });
@@ -426,9 +427,9 @@ impl NoteEditor {
             ui.separator();
             ui.horizontal(|ui| {
                 let ok = match self.editing {
-                    Some(_) => "Lưu".to_owned(),
-                    None if n > 1 && (props_mode || self.per_element) => format!("Thêm {n} ghi chú"),
-                    None => "Thêm ghi chú".to_owned(),
+                    Some(_) => tr("Lưu").to_owned(),
+                    None if n > 1 && (props_mode || self.per_element) => trf!("Thêm {n} ghi chú"; n = n),
+                    None => tr("Thêm ghi chú").to_owned(),
                 };
                 if ui.add_enabled(can_add, egui::Button::new(ok)).clicked() {
                     if let Some(id) = self.editing {
@@ -451,7 +452,7 @@ impl NoteEditor {
                     }
                     close = true;
                 }
-                if ui.button("Huỷ").clicked() {
+                if ui.button(tr("Huỷ")).clicked() {
                     close = true;
                 }
             });

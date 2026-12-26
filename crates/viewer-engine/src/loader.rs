@@ -4,6 +4,7 @@
 //! - Web: chạy trên luồng chính nhưng chia nhỏ theo thời gian (~25 ms/lượt) và nhường
 //!   trình duyệt giữa các lượt, nên giao diện và thanh tiến độ vẫn cập nhật.
 
+use crate::i18n::tr;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
@@ -47,13 +48,13 @@ impl LoadJob {
 
 pub fn spawn(name: String, bytes: Arc<Vec<u8>>, ctx: egui::Context) -> LoadJob {
     let (tx, rx) = channel();
-    let job = LoadJob { name: name.clone(), text: "Đang đọc file…".into(), fraction: 0.0, rx };
+    let job = LoadJob { name: name.clone(), text: tr("Đang đọc file…").into(), fraction: 0.0, rx };
     run(name, bytes, tx, ctx);
     job
 }
 
 fn progress_text(done: usize, total: usize) -> (String, f32) {
-    (format!("Dựng hình {done}/{total} phần tử"), 0.1 + 0.9 * done as f32 / total.max(1) as f32)
+    (trf!("Dựng hình {done}/{total} phần tử"; done = done, total = total), 0.1 + 0.9 * done as f32 / total.max(1) as f32)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -70,10 +71,10 @@ fn run(name: String, bytes: Arc<Vec<u8>>, tx: Sender<LoadMsg>, ctx: egui::Contex
             let ctx2 = ctx.clone();
             let result = ifc_core::load(&bytes, &|stage| {
                 let (text, fraction) = match stage {
-                    ifc_core::LoadStage::Parsing => ("Đang phân tích cấu trúc…".to_owned(), 0.02),
-                    ifc_core::LoadStage::Preparing => ("Đang chuẩn bị hình học…".to_owned(), 0.08),
+                    ifc_core::LoadStage::Parsing => (tr("Đang phân tích cấu trúc…").to_owned(), 0.02),
+                    ifc_core::LoadStage::Preparing => (tr("Đang chuẩn bị hình học…").to_owned(), 0.08),
                     ifc_core::LoadStage::Meshing(d, t) => progress_text(d, t),
-                    ifc_core::LoadStage::Done => ("Đang đưa lên GPU…".to_owned(), 1.0),
+                    ifc_core::LoadStage::Done => (tr("Đang đưa lên GPU…").to_owned(), 1.0),
                 };
                 if let Ok(tx) = tx_progress.lock() {
                     let _ = tx.send(LoadMsg::Progress { text, fraction });
@@ -105,13 +106,13 @@ fn run(name: String, bytes: Arc<Vec<u8>>, tx: Sender<LoadMsg>, ctx: egui::Contex
             let _ = tx.send(m);
             ctx.request_repaint();
         };
-        send(LoadMsg::Progress { text: "Đang phân tích cấu trúc…".into(), fraction: 0.02 });
+        send(LoadMsg::Progress { text: tr("Đang phân tích cấu trúc…").into(), fraction: 0.02 });
         yield_now().await;
         let parsed = match ifc_core::parse_model(&bytes) {
             Ok(p) => p,
             Err(e) => return send(LoadMsg::Done(Err(e.to_string()))),
         };
-        send(LoadMsg::Progress { text: "Đang chuẩn bị hình học…".into(), fraction: 0.08 });
+        send(LoadMsg::Progress { text: tr("Đang chuẩn bị hình học…").into(), fraction: 0.08 });
         yield_now().await;
         let shared = ifc_core::GeometryShared::prepare(&bytes, parsed.index.clone());
         let mut gctx = ifc_core::GeometryContext::new(&bytes, &shared);

@@ -1,5 +1,6 @@
 //! Mặt cắt (section plane) và hộp cắt (clipping box).
 
+use crate::i18n::tr;
 use glam::{Vec3, Vec4};
 use ifc_core::Aabb;
 
@@ -21,7 +22,7 @@ impl Axis {
         match self {
             Axis::X => "X",
             Axis::Y => "Y",
-            Axis::Z => "Z (cao độ)",
+            Axis::Z => tr("Z (cao độ)"),
         }
     }
 }

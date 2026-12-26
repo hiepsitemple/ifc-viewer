@@ -7,6 +7,7 @@
 //!   (chỉ với cấu kiện dạng thanh).
 //! - Khối lượng còn thiếu = thể tích × tỷ trọng theo vật liệu (thép 7850, bê tông 2500, gỗ 500 kg/m³).
 
+use crate::i18n::tr;
 use std::collections::BTreeMap;
 
 use egui::RichText;
@@ -33,10 +34,10 @@ pub enum MatClass {
 impl MatClass {
     pub fn label(self) -> &'static str {
         match self {
-            MatClass::Steel => "Thép",
-            MatClass::Concrete => "Bê tông",
-            MatClass::Timber => "Gỗ",
-            MatClass::Other => "Khác",
+            MatClass::Steel => tr("Thép"),
+            MatClass::Concrete => tr("Bê tông"),
+            MatClass::Timber => tr("Gỗ"),
+            MatClass::Other => tr("Khác"),
         }
     }
 
@@ -229,11 +230,11 @@ impl GroupBy {
     pub fn label(&self) -> &'static str {
         match self {
             GroupBy::Profile => "Profile",
-            GroupBy::Material => "Vật liệu",
-            GroupBy::IfcType => "Loại IFC",
-            GroupBy::Storey => "Tầng",
+            GroupBy::Material => tr("Vật liệu"),
+            GroupBy::IfcType => tr("Loại IFC"),
+            GroupBy::Storey => tr("Tầng"),
             GroupBy::TypeName => "Type",
-            GroupBy::Name => "Tên",
+            GroupBy::Name => tr("Tên"),
             GroupBy::Tag => "Tag",
         }
     }
@@ -304,7 +305,7 @@ pub fn compute(scene: &Scene, elements: &[ElementIndex], group: &GroupBy) -> Rep
     let mut by_class: BTreeMap<MatClass, Sum> = BTreeMap::new();
     let mut total = Sum::default();
     for q in &items {
-        let g = value_of(m, q.element, &key).unwrap_or_else(|| "(không có)".into());
+        let g = value_of(m, q.element, &key).unwrap_or_else(|| tr("(không có)").into());
         let entry = groups.entry((q.class, g)).or_default();
         entry.0.add(q);
         entry.1.push(q.element);
@@ -317,7 +318,7 @@ pub fn compute(scene: &Scene, elements: &[ElementIndex], group: &GroupBy) -> Rep
 }
 
 fn est(src: Source) -> &'static str {
-    if src == Source::Estimated { "ước tính" } else { "file IFC" }
+    if src == Source::Estimated { tr("ước tính") } else { tr("file IFC") }
 }
 
 /// Hai sheet: Tổng hợp (theo nhóm) và Chi tiết (từng cấu kiện).
@@ -335,12 +336,12 @@ pub fn report_sheets(scene: &Scene, r: &Report, group: &GroupBy) -> Vec<Sheet> {
                 n(row.sum.length),
                 n(row.sum.volume),
                 n(row.sum.weight),
-                Cell::Text(if row.sum.estimated || row.sum.est_volume { "có ước tính".into() } else { String::new() }),
+                Cell::Text(if row.sum.estimated || row.sum.est_volume { tr("có ước tính").into() } else { String::new() }),
             ]
         })
         .collect();
     rows.push(vec![
-        Cell::Text("TỔNG".into()),
+        Cell::Text(tr("TỔNG").into()),
         Cell::Empty,
         Cell::Number(r.total.count as f64),
         n(r.total.length),
@@ -349,8 +350,8 @@ pub fn report_sheets(scene: &Scene, r: &Report, group: &GroupBy) -> Vec<Sheet> {
         Cell::Empty,
     ]);
     let summary = Sheet {
-        name: "Tổng hợp".into(),
-        headers: vec!["Vật liệu".into(), group.label().into(), "Số lượng".into(), "Chiều dài (m)".into(), "Thể tích (m³)".into(), "Khối lượng (kg)".into(), "Ghi chú".into()],
+        name: tr("Tổng hợp").into(),
+        headers: vec![tr("Vật liệu").into(), group.label().into(), tr("Số lượng").into(), tr("Chiều dài (m)").into(), tr("Thể tích (m³)").into(), tr("Khối lượng (kg)").into(), tr("Ghi chú").into()],
         rows,
         total_row: true,
     };
@@ -377,18 +378,18 @@ pub fn report_sheets(scene: &Scene, r: &Report, group: &GroupBy) -> Vec<Sheet> {
         })
         .collect();
     let detail = Sheet {
-        name: "Chi tiết".into(),
+        name: tr("Chi tiết").into(),
         headers: vec![
             "GlobalId".into(),
-            "Loại IFC".into(),
-            "Tên".into(),
-            "Vật liệu".into(),
+            tr("Loại IFC").into(),
+            tr("Tên").into(),
+            tr("Vật liệu").into(),
             group.label().into(),
-            "Chiều dài (m)".into(),
-            "Thể tích (m³)".into(),
-            "Khối lượng (kg)".into(),
-            "Nguồn thể tích".into(),
-            "Nguồn khối lượng".into(),
+            tr("Chiều dài (m)").into(),
+            tr("Thể tích (m³)").into(),
+            tr("Khối lượng (kg)").into(),
+            tr("Nguồn thể tích").into(),
+            tr("Nguồn khối lượng").into(),
         ],
         rows: detail_rows,
         total_row: false,
@@ -449,17 +450,17 @@ pub fn quantity_window(app: &mut ViewerApp, ctx: &egui::Context) {
     let mut open = true;
     let mut focus: Option<Vec<ElementIndex>> = None;
     let mut export = false;
-    egui::Window::new("🏗 Thống kê khối lượng").open(&mut open).default_width(640.0).default_height(460.0).show(ctx, |ui| {
+    egui::Window::new(tr("🏗 Thống kê khối lượng")).open(&mut open).default_width(640.0).default_height(460.0).show(ctx, |ui| {
         ui.horizontal(|ui| {
-            ui.label("Phạm vi");
-            for (s, label) in [(Scope::Visible, "Đang hiện"), (Scope::All, "Tất cả"), (Scope::Selection, "Đang chọn")] {
+            ui.label(tr("Phạm vi"));
+            for (s, label) in [(Scope::Visible, tr("Đang hiện")), (Scope::All, tr("Tất cả")), (Scope::Selection, tr("Đang chọn"))] {
                 if ui.selectable_label(q.scope == s, label).clicked() && q.scope != s {
                     q.scope = s;
                     q.dirty = true;
                 }
             }
             ui.separator();
-            ui.label("Nhóm theo");
+            ui.label(tr("Nhóm theo"));
             egui::ComboBox::from_id_salt("qty-group").selected_text(q.group.label()).show_ui(ui, |ui| {
                 for g in GroupBy::ALL {
                     let label = g.label();
@@ -468,7 +469,7 @@ pub fn quantity_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     }
                 }
             });
-            if ui.button("↻").on_hover_text("Tính lại (sau khi ẩn / hiện, chọn khác)").clicked() {
+            if ui.button("↻").on_hover_text(tr("Tính lại (sau khi ẩn / hiện, chọn khác)")).clicked() {
                 q.dirty = true;
             }
         });
@@ -483,27 +484,27 @@ pub fn quantity_window(app: &mut ViewerApp, ctx: &egui::Context) {
                             MatClass::Steel => ui.label(RichText::new(format!("{} kg", fmt(s.weight, 0))).size(16.0)),
                             _ => ui.label(RichText::new(format!("{} m³", fmt(s.volume, 2))).size(16.0)),
                         };
-                        ui.weak(format!("{} cấu kiện", s.count));
+                        ui.weak(trf!("{} cấu kiện", s.count));
                     });
                 });
             }
         });
         if r.items.is_empty() {
-            ui.weak("Không có cấu kiện nào trong phạm vi này.");
+            ui.weak(tr("Không có cấu kiện nào trong phạm vi này."));
             return;
         }
         ui.add_space(4.0);
         let table_h = (ui.available_height() - 40.0).max(120.0);
         egui::ScrollArea::vertical().max_height(table_h).auto_shrink([false, true]).show(ui, |ui| {
             egui::Grid::new("qty-table").striped(true).num_columns(6).min_col_width(60.0).show(ui, |ui| {
-                for h in ["Vật liệu", q.group.label(), "SL", "Dài (m)", "Thể tích (m³)", "Khối lượng (kg)"] {
+                for h in [tr("Vật liệu"), q.group.label(), tr("SL"), tr("Dài (m)"), tr("Thể tích (m³)"), tr("Khối lượng (kg)")] {
                     ui.label(RichText::new(h).strong());
                 }
                 ui.end_row();
                 for row in &r.rows {
                     ui.label(row.class.label());
                     let g: String = if row.group.chars().count() > 40 { row.group.chars().take(40).collect::<String>() + "…" } else { row.group.clone() };
-                    if ui.link(g).on_hover_text("Bấm để chọn và phóng tới các cấu kiện này").clicked() {
+                    if ui.link(g).on_hover_text(tr("Bấm để chọn và phóng tới các cấu kiện này")).clicked() {
                         focus = Some(row.elements.clone());
                     }
                     ui.label(row.sum.count.to_string());
@@ -514,7 +515,7 @@ pub fn quantity_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     ui.label(if row.sum.estimated && row.sum.weight > 0.0 { format!("≈ {w}") } else { w });
                     ui.end_row();
                 }
-                ui.label(RichText::new("TỔNG").strong());
+                ui.label(RichText::new(tr("TỔNG")).strong());
                 ui.label("");
                 ui.label(RichText::new(r.total.count.to_string()).strong());
                 ui.label(RichText::new(fmt(r.total.length, 2)).strong());
@@ -525,10 +526,10 @@ pub fn quantity_window(app: &mut ViewerApp, ctx: &egui::Context) {
         });
         ui.separator();
         ui.horizontal(|ui| {
-            ui.weak("≈: có số liệu ước tính (thể tích từ hình học, khối lượng = thể tích × tỷ trọng).")
-                .on_hover_text("Tỷ trọng: thép 7850, bê tông 2500, gỗ 500 kg/m³. Vật liệu nhận theo tên trong file (Steel, S355, Acier, C25/30, Béton…).");
+            ui.weak(tr("≈: có số liệu ước tính (thể tích từ hình học, khối lượng = thể tích × tỷ trọng)."))
+                .on_hover_text(tr("Tỷ trọng: thép 7850, bê tông 2500, gỗ 500 kg/m³. Vật liệu nhận theo tên trong file (Steel, S355, Acier, C25/30, Béton…)."));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button(RichText::new("📊 Xuất Excel").strong()).clicked() {
+                if ui.button(RichText::new(tr("📊 Xuất Excel")).strong()).clicked() {
                     export = true;
                 }
             });
@@ -545,7 +546,7 @@ pub fn quantity_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     let stem = scene.name.rsplit_once('.').map(|(a, _)| a).unwrap_or(&scene.name).to_owned();
                     app.io.save_file(&format!("{stem}-khoi-luong.xlsx"), bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
                 }
-                Err(e) => app.notify(format!("Xuất Excel lỗi: {e}"), true),
+                Err(e) => app.notify(trf!("Xuất Excel lỗi: {e}"; e = e), true),
             }
         }
     }

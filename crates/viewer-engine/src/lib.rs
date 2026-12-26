@@ -13,6 +13,8 @@
 //! - [`views`]: view đã lưu (dải ảnh thu nhỏ ở đáy khung 3D).
 //! - [`export`]: hộp thoại xuất Excel.
 
+#[macro_use]
+pub mod i18n;
 pub mod camera;
 pub mod directory;
 pub mod elemlist;

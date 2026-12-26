@@ -3,6 +3,7 @@
 //! Tách khỏi trang quản trị hệ thống (chỉ admin): ở đây chỉ sửa được thành viên của dự án
 //! đang mở.
 
+use crate::i18n::tr;
 use api_types::{People, ProjectMember, Role, SetProjectMember};
 use std::collections::HashMap;
 
@@ -58,15 +59,15 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
     let mut open = true;
     let mut set: Option<SetProjectMember> = None;
     let mut remove: Option<(Option<i64>, Option<i64>)> = None;
-    egui::Window::new(format!("👥 Thành viên dự án: {title}"))
+    egui::Window::new(trf!("👥 Thành viên dự án: {title}"; title = title))
         .open(&mut open)
         .default_width(430.0)
         .collapsible(false)
         .show(ctx, |ui| {
             let st = &mut app.server.members;
-            ui.weak("Chỉ những người và nhóm dưới đây thấy dự án này. Thêm cả một nhóm thì mọi thành viên của nhóm có quyền đó.");
+            ui.weak(tr("Chỉ những người và nhóm dưới đây thấy dự án này. Thêm cả một nhóm thì mọi thành viên của nhóm có quyền đó."));
             if !manager {
-                ui.weak("Quyền Sửa: thêm được người / nhóm mới (Xem hoặc Sửa). Đổi quyền, bỏ người: Quản lý dự án.");
+                ui.weak(tr("Quyền Sửa: thêm được người / nhóm mới (Xem hoặc Sửa). Đổi quyền, bỏ người: Quản lý dự án."));
             }
             ui.add_space(4.0);
             egui::Grid::new("project-members").num_columns(3).striped(true).show(ui, |ui| {
@@ -75,24 +76,24 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     ui.label(format!("{icon} {}", m.name));
                     let is_me = me.is_some_and(|(id, admin)| !admin && m.user_id == Some(id));
                     if m.fixed {
-                        ui.weak("Quản lý (chủ dự án)");
+                        ui.weak(tr("Quản lý (chủ dự án)"));
                         ui.label("");
                     } else if !manager {
-                        ui.weak(m.role.label());
+                        ui.weak(crate::i18n::role(m.role));
                         ui.label("");
                     } else {
                         let mut role = m.role;
                         ui.add_enabled_ui(!is_me, |ui| {
-                            egui::ComboBox::from_id_salt(("pm-role", m.user_id, m.team_id)).selected_text(role.label()).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt(("pm-role", m.user_id, m.team_id)).selected_text(crate::i18n::role(role)).show_ui(ui, |ui| {
                                 for r in [Role::Viewer, Role::Editor, Role::Manager] {
-                                    ui.selectable_value(&mut role, r, r.label());
+                                    ui.selectable_value(&mut role, r, crate::i18n::role(r));
                                 }
                             });
                         });
                         if role != m.role {
                             set = Some(SetProjectMember { user_id: m.user_id, team_id: m.team_id, role });
                         }
-                        if ui.add_enabled(!is_me, egui::Button::new("✖").small()).on_hover_text("Bỏ khỏi dự án").clicked() {
+                        if ui.add_enabled(!is_me, egui::Button::new("✖").small()).on_hover_text(tr("Bỏ khỏi dự án")).clicked() {
                             remove = Some((m.user_id, m.team_id));
                         }
                     }
@@ -100,30 +101,30 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
                 }
             });
             if st.members.is_empty() {
-                ui.weak("Đang tải…");
+                ui.weak(tr("Đang tải…"));
             }
             ui.separator();
-            ui.strong("➕ Thêm người hoặc nhóm");
+            ui.strong(tr("➕ Thêm người hoặc nhóm"));
             ui.horizontal(|ui| {
                 ui.label("🔍");
-                ui.add(egui::TextEdit::singleline(&mut st.filter).hint_text("tìm tên").desired_width(150.0));
+                ui.add(egui::TextEdit::singleline(&mut st.filter).hint_text(tr("tìm tên")).desired_width(150.0));
             });
             let f = st.filter.to_lowercase();
             let label = |p: Pick, people: &People| match p {
                 Pick::User(id) => people.users.iter().find(|u| u.id == id).map(|u| format!("👤 {} ({})", u.display_name, u.username)),
-                Pick::Team(id) => people.teams.iter().find(|t| t.id == id).map(|t| format!("👥 Nhóm {}", t.name)),
+                Pick::Team(id) => people.teams.iter().find(|t| t.id == id).map(|t| trf!("👥 Nhóm {}", t.name)),
             };
             let already = |p: Pick, members: &[ProjectMember]| match p {
                 Pick::User(id) => members.iter().any(|m| m.user_id == Some(id)),
                 Pick::Team(id) => members.iter().any(|m| m.team_id == Some(id)),
             };
             ui.horizontal(|ui| {
-                let shown = st.pick.and_then(|p| label(p, &st.people)).unwrap_or_else(|| "(chọn)".into());
+                let shown = st.pick.and_then(|p| label(p, &st.people)).unwrap_or_else(|| tr("(chọn)").into());
                 egui::ComboBox::from_id_salt("pm-add").width(230.0).selected_text(shown).show_ui(ui, |ui| {
                     for t in st.people.teams.iter().filter(|t| f.is_empty() || t.name.to_lowercase().contains(&f)) {
                         let p = Pick::Team(t.id);
                         if !already(p, &st.members) {
-                            ui.selectable_value(&mut st.pick, Some(p), format!("👥 Nhóm {}", t.name));
+                            ui.selectable_value(&mut st.pick, Some(p), trf!("👥 Nhóm {}", t.name));
                         }
                     }
                     for u in st.people.users.iter().filter(|u| {
@@ -136,13 +137,13 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     }
                 });
                 let mut role = st.role.filter(|r| add_roles.contains(r)).unwrap_or(Role::Viewer);
-                egui::ComboBox::from_id_salt("pm-add-role").selected_text(role.label()).show_ui(ui, |ui| {
+                egui::ComboBox::from_id_salt("pm-add-role").selected_text(crate::i18n::role(role)).show_ui(ui, |ui| {
                     for &r in add_roles {
-                        ui.selectable_value(&mut role, r, r.label());
+                        ui.selectable_value(&mut role, r, crate::i18n::role(r));
                     }
                 });
                 st.role = Some(role);
-                if ui.add_enabled(st.pick.is_some(), egui::Button::new("Thêm")).clicked() {
+                if ui.add_enabled(st.pick.is_some(), egui::Button::new(tr("Thêm"))).clicked() {
                     if let Some(p) = st.pick.take() {
                         let (user_id, team_id) = match p {
                             Pick::User(id) => (Some(id), None),
@@ -152,7 +153,7 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     }
                 }
             });
-            ui.weak("Xem: mở, tải file · Sửa: thêm import / xoá file · Quản lý: thêm sửa thành viên, xoá dự án.");
+            ui.weak(tr("Xem: mở, tải file · Sửa: thêm import / xoá file · Quản lý: thêm sửa thành viên, xoá dự án."));
         });
     app.server.members.open = open;
     if let Some(m) = set {
@@ -190,12 +191,12 @@ pub fn teams_window(app: &mut ViewerApp, ctx: &egui::Context) {
     let mut open = true;
     let mut set: Option<(i64, i64, Role)> = None;
     let mut remove: Option<(i64, i64)> = None;
-    egui::Window::new("👥 Nhóm của tôi").open(&mut open).default_width(440.0).collapsible(false).show(ctx, |ui| {
+    egui::Window::new(tr("👥 Nhóm của tôi")).open(&mut open).default_width(440.0).collapsible(false).show(ctx, |ui| {
         let st = &mut app.server.teams;
-        ui.weak("Xem: chỉ xem danh sách · Sửa: thêm người mới, tạo dự án nhóm · Quản lý: đổi quyền, bỏ người.");
+        ui.weak(tr("Xem: chỉ xem danh sách · Sửa: thêm người mới, tạo dự án nhóm · Quản lý: đổi quyền, bỏ người."));
         ui.horizontal(|ui| {
             ui.label("🔍");
-            ui.add(egui::TextEdit::singleline(&mut st.filter).hint_text("tìm người để thêm").desired_width(160.0));
+            ui.add(egui::TextEdit::singleline(&mut st.filter).hint_text(tr("tìm người để thêm")).desired_width(160.0));
         });
         let f = st.filter.to_lowercase();
         egui::ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
@@ -203,7 +204,7 @@ pub fn teams_window(app: &mut ViewerApp, ctx: &egui::Context) {
                 let my = if me.user.is_admin { Some(Role::Manager) } else { t.my_role };
                 let manager = my == Some(Role::Manager);
                 let can_add = my.is_some_and(|r| r >= Role::Editor);
-                egui::CollapsingHeader::new(format!("👥 {}  ·  quyền của bạn: {}", t.name, my.map(Role::label).unwrap_or("-")))
+                egui::CollapsingHeader::new(trf!("👥 {}  ·  quyền của bạn: {}", t.name, my.map(crate::i18n::role).unwrap_or("-")))
                     .id_salt(("my-team", t.id))
                     .default_open(true)
                     .show(ui, |ui| {
@@ -213,19 +214,19 @@ pub fn teams_window(app: &mut ViewerApp, ctx: &egui::Context) {
                                 let is_me = m.user_id == me.user.id;
                                 if manager && !is_me {
                                     let mut role = m.role;
-                                    egui::ComboBox::from_id_salt(("tm-role", t.id, m.user_id)).selected_text(role.label()).show_ui(ui, |ui| {
+                                    egui::ComboBox::from_id_salt(("tm-role", t.id, m.user_id)).selected_text(crate::i18n::role(role)).show_ui(ui, |ui| {
                                         for r in Role::ALL {
-                                            ui.selectable_value(&mut role, r, r.label());
+                                            ui.selectable_value(&mut role, r, crate::i18n::role(r));
                                         }
                                     });
                                     if role != m.role {
                                         set = Some((t.id, m.user_id, role));
                                     }
-                                    if ui.small_button("✖").on_hover_text("Bỏ khỏi nhóm").clicked() {
+                                    if ui.small_button("✖").on_hover_text(tr("Bỏ khỏi nhóm")).clicked() {
                                         remove = Some((t.id, m.user_id));
                                     }
                                 } else {
-                                    ui.weak(m.role.label());
+                                    ui.weak(crate::i18n::role(m.role));
                                     ui.label("");
                                 }
                                 ui.end_row();
@@ -237,7 +238,7 @@ pub fn teams_window(app: &mut ViewerApp, ctx: &egui::Context) {
                         let (pick, role) = st.add.entry(t.id).or_insert((None, Role::Viewer));
                         ui.horizontal(|ui| {
                             let name = |id: i64| people.users.iter().find(|u| u.id == id).map(|u| format!("{} ({})", u.display_name, u.username));
-                            let shown = pick.and_then(name).unwrap_or_else(|| "(chọn người)".into());
+                            let shown = pick.and_then(name).unwrap_or_else(|| tr("(chọn người)").into());
                             egui::ComboBox::from_id_salt(("tm-add", t.id)).width(200.0).selected_text(shown).show_ui(ui, |ui| {
                                 for u in people.users.iter().filter(|u| {
                                     !t.members.iter().any(|m| m.user_id == u.id)
@@ -247,12 +248,12 @@ pub fn teams_window(app: &mut ViewerApp, ctx: &egui::Context) {
                                 }
                             });
                             let roles: &[Role] = if manager { &Role::ALL } else { &[Role::Viewer, Role::Editor] };
-                            egui::ComboBox::from_id_salt(("tm-add-role", t.id)).selected_text(role.label()).show_ui(ui, |ui| {
+                            egui::ComboBox::from_id_salt(("tm-add-role", t.id)).selected_text(crate::i18n::role(*role)).show_ui(ui, |ui| {
                                 for r in roles {
-                                    ui.selectable_value(role, *r, r.label());
+                                    ui.selectable_value(role, *r, crate::i18n::role(*r));
                                 }
                             });
-                            if ui.add_enabled(pick.is_some(), egui::Button::new("➕ Thêm vào nhóm")).clicked() {
+                            if ui.add_enabled(pick.is_some(), egui::Button::new(tr("➕ Thêm vào nhóm"))).clicked() {
                                 if let Some(u) = pick.take() {
                                     set = Some((t.id, u, *role));
                                 }

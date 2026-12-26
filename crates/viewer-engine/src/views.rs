@@ -2,6 +2,7 @@
 //! trong tab "View đã lưu" ở bảng trái. Lưu theo tập file đang mở (tên + kích thước),
 //! giữ qua các lần mở.
 
+use crate::i18n::tr;
 use std::collections::HashMap;
 
 use egui::{RichText, Vec2};
@@ -138,16 +139,16 @@ pub struct StripState {
 pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState) -> Option<ViewAction> {
     let mut action = None;
     if ui
-        .button("📷 Lưu view hiện tại")
-        .on_hover_text("Lưu góc nhìn, mặt cắt và trạng thái ẩn/hiện hiện tại")
+        .button(tr("📷 Lưu view hiện tại"))
+        .on_hover_text(tr("Lưu góc nhìn, mặt cắt và trạng thái ẩn/hiện hiện tại"))
         .clicked()
     {
         action = Some(ViewAction::Save);
     }
-    ui.weak("Bấm ảnh để mở lại · chuột phải để đổi tên / cập nhật / xoá");
+    ui.weak(tr("Bấm ảnh để mở lại · chuột phải để đổi tên / cập nhật / xoá"));
     ui.separator();
     if views.is_empty() {
-        ui.weak("Chưa có view nào.");
+        ui.weak(tr("Chưa có view nào."));
         return action;
     }
     // Ảnh co theo bề rộng bảng: 1 hoặc 2 cột.
@@ -164,20 +165,20 @@ pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState) 
                         Some(id) => ui.add(egui::Button::image(egui::Image::new((id, size)).corner_radius(3.0))),
                         None => ui.add(egui::Button::new(&v.name).min_size(size)),
                     };
-                    let resp = resp.on_hover_text(format!("Mở lại \"{}\"", v.name));
+                    let resp = resp.on_hover_text(trf!("Mở lại \"{}\"", v.name));
                     if resp.clicked() {
                         action = Some(ViewAction::Restore(i));
                     }
                     resp.context_menu(|ui| {
-                        if ui.button("✏ Đổi tên").clicked() {
+                        if ui.button(tr("✏ Đổi tên")).clicked() {
                             state.renaming = Some((i, v.name.clone()));
                             ui.close();
                         }
-                        if ui.button("🔄 Cập nhật theo view hiện tại").clicked() {
+                        if ui.button(tr("🔄 Cập nhật theo view hiện tại")).clicked() {
                             action = Some(ViewAction::Update(i));
                             ui.close();
                         }
-                        if ui.button("🗑 Xoá").clicked() {
+                        if ui.button(tr("🗑 Xoá")).clicked() {
                             action = Some(ViewAction::Delete(i));
                             ui.close();
                         }

@@ -2,6 +2,7 @@
 //! trong Property Set / Quantity / Vật liệu…), tick các giá trị cần lấy hoặc gõ chữ cần chứa.
 //! Nhiều điều kiện được ghép theo kiểu VÀ.
 
+use crate::i18n::tr;
 use std::collections::{BTreeMap, BTreeSet};
 
 use egui::{Color32, RichText};
@@ -26,15 +27,15 @@ pub enum Key {
 impl Key {
     pub fn label(&self) -> String {
         match self {
-            Key::Name => "Tên".into(),
-            Key::IfcType => "Loại IFC".into(),
+            Key::Name => tr("Tên").into(),
+            Key::IfcType => tr("Loại IFC").into(),
             Key::ObjectType => "ObjectType".into(),
             Key::Tag => "Tag".into(),
             Key::GlobalId => "GlobalId".into(),
-            Key::Description => "Mô tả".into(),
+            Key::Description => tr("Mô tả").into(),
             Key::TypeName => "Type".into(),
-            Key::Storey => "Tầng".into(),
-            Key::Prop(p, n) => format!("{p} › {n}"),
+            Key::Storey => tr("Tầng").into(),
+            Key::Prop(p, n) => format!("{p} › {}", crate::i18n::tr_dyn(n)),
         }
     }
 }
@@ -215,16 +216,16 @@ impl PropFilter {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
                     if i > 0 {
-                        ui.label(RichText::new("VÀ").strong());
+                        ui.label(RichText::new(tr("VÀ")).strong());
                     }
                     self.key_combo(ui, m, i, id);
-                    if self.rules.len() > 1 && ui.small_button("✖").on_hover_text("Bỏ điều kiện này").clicked() {
+                    if self.rules.len() > 1 && ui.small_button("✖").on_hover_text(tr("Bỏ điều kiện này")).clicked() {
                         remove = Some(i);
                     }
                 });
                 ui.horizontal(|ui| {
-                    ui.label("Chứa:");
-                    ui.add(egui::TextEdit::singleline(&mut self.rules[i].contains).hint_text("gõ để lọc giá trị…").desired_width(170.0));
+                    ui.label(tr("Chứa:"));
+                    ui.add(egui::TextEdit::singleline(&mut self.rules[i].contains).hint_text(tr("gõ để lọc giá trị…")).desired_width(170.0));
                 });
                 let key = self.rules[i].key.clone();
                 let contains = self.rules[i].contains.trim().to_lowercase();
@@ -237,11 +238,11 @@ impl PropFilter {
                     .collect();
                 let rule = &mut self.rules[i];
                 ui.horizontal(|ui| {
-                    ui.weak(format!("{} giá trị", values.len()));
-                    if ui.small_button("Chọn hết").clicked() {
+                    ui.weak(trf!("{} giá trị", values.len()));
+                    if ui.small_button(tr("Chọn hết")).clicked() {
                         rule.values = values.iter().map(|(v, _)| v.clone()).collect();
                     }
-                    if ui.small_button("Bỏ chọn").clicked() {
+                    if ui.small_button(tr("Bỏ chọn")).clicked() {
                         rule.values.clear();
                     }
                 });
@@ -259,40 +260,40 @@ impl PropFilter {
                     }
                 });
                 if rule.values.is_empty() && rule.contains.trim().is_empty() {
-                    ui.weak("Chưa tick giá trị nào: lấy mọi phần tử có thuộc tính này.");
+                    ui.weak(tr("Chưa tick giá trị nào: lấy mọi phần tử có thuộc tính này."));
                 }
             });
         }
         if let Some(i) = remove {
             self.rules.remove(i);
         }
-        if ui.button("➕ Thêm điều kiện (VÀ)").clicked() {
+        if ui.button(tr("➕ Thêm điều kiện (VÀ)")).clicked() {
             self.rules.push(Rule { key: Key::IfcType, values: BTreeSet::new(), contains: String::new() });
         }
 
         let matched = self.matched(m).to_vec();
         ui.add_space(4.0);
-        ui.label(RichText::new(format!("Khớp: {} cấu kiện", matched.len())).strong().color(Color32::from_rgb(30, 100, 200)));
+        ui.label(RichText::new(trf!("Khớp: {} cấu kiện", matched.len())).strong().color(Color32::from_rgb(30, 100, 200)));
         ui.add_enabled_ui(!matched.is_empty(), |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("🎯 Chỉ hiện").clicked() {
+                if ui.button(tr("🎯 Chỉ hiện")).clicked() {
                     action = Some(FilterAction::Isolate(matched.clone()));
                 }
-                if ui.button("🙈 Ẩn").clicked() {
+                if ui.button(tr("🙈 Ẩn")).clicked() {
                     action = Some(FilterAction::Hide(matched.clone()));
                 }
-                if ui.button("👻 Trong suốt phần còn lại").clicked() {
+                if ui.button(tr("👻 Trong suốt phần còn lại")).clicked() {
                     action = Some(FilterAction::GhostOthers(matched.clone()));
                 }
             });
             ui.horizontal(|ui| {
                 ui.color_edit_button_srgb(&mut self.color);
-                if ui.button("🎨 Tô màu").clicked() {
+                if ui.button(tr("🎨 Tô màu")).clicked() {
                     action = Some(FilterAction::Color(matched.clone(), self.color));
                 }
             });
         });
-        if ui.button("↺ Bỏ lọc (hiện lại, bỏ trong suốt)").clicked() {
+        if ui.button(tr("↺ Bỏ lọc (hiện lại, bỏ trong suốt)")).clicked() {
             action = Some(FilterAction::Reset);
         }
         action
@@ -323,12 +324,12 @@ pub(crate) fn key_combo(ui: &mut egui::Ui, id: egui::Id, keys: &[(Key, u32)], cu
         .width(220.0)
         .height(320.0)
         .show_ui(ui, |ui| {
-            ui.add(egui::TextEdit::singleline(search_text).hint_text("🔎 tìm thuộc tính (vd: profile, material)"));
+            ui.add(egui::TextEdit::singleline(search_text).hint_text(tr("🔎 tìm thuộc tính (vd: profile, material)")));
             let mut last_group = String::new();
             for (k, n) in keys.iter().filter(|(k, _)| search.is_empty() || k.label().to_lowercase().contains(&search)) {
                 let group = match k {
                     Key::Prop(p, _) => p.clone(),
-                    _ => "Thuộc tính cơ bản".into(),
+                    _ => tr("Thuộc tính cơ bản").into(),
                 };
                 if group != last_group {
                     ui.label(RichText::new(&group).small().weak());

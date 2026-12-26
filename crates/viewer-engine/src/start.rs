@@ -1,6 +1,7 @@
 //! Các trang trước khi vào khung xem 3D (khi server bật tài khoản):
 //! màn hình chờ → đăng nhập (có logo) → danh sách dự án → viewer.
 
+use crate::i18n::tr;
 use api_types::{ProjectInfo, ProjectKind, Role};
 use egui::{Color32, Pos2, Rect, Stroke, Vec2};
 
@@ -90,7 +91,7 @@ fn title_block(ui: &mut egui::Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
     logo(ui.painter(), rect.center(), size * 0.9);
     ui.label(egui::RichText::new("IFC Viewer").size(26.0).strong());
-    ui.weak("Trình xem mô hình BIM trên NAS");
+    ui.weak(tr("Trình xem mô hình BIM trên NAS"));
 }
 
 fn splash(app: &mut ViewerApp, ui: &mut egui::Ui) {
@@ -134,17 +135,19 @@ fn login(app: &mut ViewerApp, ui: &mut egui::Ui) {
             ui.set_width(320.0);
             input_visuals(ui);
             ui.vertical(|ui| {
-                ui.label(egui::RichText::new("Đăng nhập").size(18.0).strong());
+                ui.label(egui::RichText::new(tr("Đăng nhập")).size(18.0).strong());
                 ui.add_space(8.0);
                 crate::ui::login_form(app, ui);
             });
         });
         ui.add_space(12.0);
-        if ui.link("Mở file IFC trên máy, không đăng nhập").clicked() {
+        if ui.link(tr("Mở file IFC trên máy, không đăng nhập")).clicked() {
             app.server.login_dismissed = true;
         }
         ui.add_space(4.0);
-        ui.weak("Chưa có tài khoản? Liên hệ quản trị viên NAS.");
+        ui.weak(tr("Chưa có tài khoản? Liên hệ quản trị viên NAS."));
+        ui.add_space(12.0);
+        crate::account::language_combo(app, ui);
     });
 }
 
@@ -153,9 +156,9 @@ fn grouped<'a>(projects: &'a [ProjectInfo], me_name: &str, filter: &str) -> Vec<
     let mut groups: Vec<(u8, String, Vec<&ProjectInfo>)> = Vec::new();
     for p in projects.iter().filter(|p| filter.is_empty() || p.name.to_lowercase().contains(filter) || p.owner.to_lowercase().contains(filter)) {
         let (rank, name) = match p.kind {
-            ProjectKind::Personal if p.owner == me_name && p.role == Role::Manager => (1, "Của tôi".to_owned()),
-            ProjectKind::Team => (2, format!("Nhóm {}", p.owner)),
-            ProjectKind::Personal | ProjectKind::Common => (3, format!("Của {}", p.owner)),
+            ProjectKind::Personal if p.owner == me_name && p.role == Role::Manager => (1, tr("Của tôi").to_owned()),
+            ProjectKind::Team => (2, trf!("Nhóm {}", p.owner)),
+            ProjectKind::Personal | ProjectKind::Common => (3, trf!("Của {}", p.owner)),
         };
         match groups.iter_mut().find(|g| g.1 == name) {
             Some(g) => g.2.push(p),
@@ -175,17 +178,18 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
             logo(ui.painter(), r.center(), 30.0);
             ui.label(egui::RichText::new("IFC Viewer").size(20.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Đăng xuất").clicked() {
+                if ui.button(tr("Đăng xuất")).clicked() {
                     app.io.logout(&app.server.settings);
                 }
+                crate::account::language_combo(app, ui);
 
-                if !me.teams.is_empty() && ui.button("👥 Nhóm của tôi").on_hover_text("Xem thành viên nhóm; người Sửa thêm được người mới").clicked() {
+                if !me.teams.is_empty() && ui.button(tr("👥 Nhóm của tôi")).on_hover_text(tr("Xem thành viên nhóm; người Sửa thêm được người mới")).clicked() {
                     app.open_teams();
                 }
-                if me.user.is_admin && ui.button("⚙ Quản trị hệ thống").on_hover_text("Tài khoản và nhóm (chỉ admin)").clicked() {
+                if me.user.is_admin && ui.button(tr("⚙ Quản trị hệ thống")).on_hover_text(tr("Tài khoản và nhóm (chỉ admin)")).clicked() {
                     app.open_admin();
                 }
-                if ui.button(format!("👤 {}", me.user.display_name)).on_hover_text("Tài khoản: tên hiển thị, mật khẩu, tuỳ chỉnh").clicked() {
+                if ui.button(format!("👤 {}", me.user.display_name)).on_hover_text(tr("Tài khoản: tên hiển thị, mật khẩu, tuỳ chỉnh")).clicked() {
                     app.open_account();
                 }
             });
@@ -197,15 +201,15 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
         let margin = ((ui.available_width() - 1000.0) / 2.0).max(16.0);
         egui::Frame::new().inner_margin(egui::Margin { left: margin as i8, right: margin as i8, top: 12, bottom: 24 }).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Dự án").size(24.0).strong());
+                ui.label(egui::RichText::new(tr("Dự án")).size(24.0).strong());
                 ui.add_space(16.0);
-                ui.add(egui::TextEdit::singleline(&mut app.server.project_filter).hint_text("🔍 Tìm dự án…").desired_width(220.0));
+                ui.add(egui::TextEdit::singleline(&mut app.server.project_filter).hint_text(tr("🔍 Tìm dự án…")).desired_width(220.0));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let b = egui::Button::new(egui::RichText::new("➕ Dự án mới").size(15.0).color(Color32::WHITE)).fill(Color32::from_rgb(40, 110, 205));
+                    let b = egui::Button::new(egui::RichText::new(tr("➕ Dự án mới")).size(15.0).color(Color32::WHITE)).fill(Color32::from_rgb(40, 110, 205));
                     if ui.add(b).clicked() {
                         app.server.show_new_project = !app.server.show_new_project;
                     }
-                    if ui.button("🔄").on_hover_text("Làm mới").clicked() {
+                    if ui.button("🔄").on_hover_text(tr("Làm mới")).clicked() {
                         app.io.fetch_projects(&app.server.settings);
                     }
                 });
@@ -275,12 +279,12 @@ fn project_card(ui: &mut egui::Ui, p: &ProjectInfo) -> egui::Response {
     let name = painter.layout(p.name.clone(), egui::FontId::proportional(17.0), text, rect.width() - 64.0);
     painter.galley(rect.min + Vec2::new(50.0, 16.0), name, text);
     let owner = match p.kind {
-        ProjectKind::Personal | ProjectKind::Common => format!("Cá nhân · {}", p.owner),
-        ProjectKind::Team => format!("Nhóm {}", p.owner),
+        ProjectKind::Personal | ProjectKind::Common => trf!("Cá nhân · {}", p.owner),
+        ProjectKind::Team => trf!("Nhóm {}", p.owner),
     };
     painter.text(Pos2::new(rect.left() + 16.0, rect.bottom() - 14.0), egui::Align2::LEFT_BOTTOM, owner, egui::FontId::proportional(14.0), weak);
     // Huy hiệu quyền
-    let badge = p.role.label();
+    let badge = crate::i18n::role(p.role);
     let g = painter.layout_no_wrap(badge.to_owned(), egui::FontId::proportional(13.0), Color32::WHITE);
     let br = Rect::from_min_size(Pos2::new(rect.right() - g.size().x - 26.0, rect.bottom() - 30.0), g.size() + Vec2::new(12.0, 6.0));
     let badge_color = match p.role {
@@ -290,11 +294,11 @@ fn project_card(ui: &mut egui::Ui, p: &ProjectInfo) -> egui::Response {
     };
     painter.rect_filled(br, 8.0, badge_color);
     painter.galley(br.min + Vec2::new(6.0, 3.0), g, Color32::WHITE);
-    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Bấm để mở dự án")
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Bấm để mở dự án"))
 }
 
 fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) {
-    ui.label(egui::RichText::new("Dự án mới").size(16.0).strong());
+    ui.label(egui::RichText::new(tr("Dự án mới")).size(16.0).strong());
     ui.add_space(6.0);
     let teams: Vec<(i64, String)> = if me.user.is_admin {
         app.server.admin.teams.iter().map(|t| (t.id, t.name.clone())).collect()
@@ -303,36 +307,36 @@ fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) 
     };
     let mut submit = false;
     egui::Grid::new("start-new-project").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-        ui.label("Tên dự án");
-        let r = ui.add(egui::TextEdit::singleline(&mut app.server.new_project).hint_text("Ví dụ: Nhà phố Q7").desired_width(300.0));
+        ui.label(tr("Tên dự án"));
+        let r = ui.add(egui::TextEdit::singleline(&mut app.server.new_project).hint_text(tr("Ví dụ: Nhà phố Q7")).desired_width(300.0));
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             submit = true;
         }
         ui.end_row();
-        ui.label("Thuộc");
-        let owner = app.server.new_project_team.and_then(|id| teams.iter().find(|t| t.0 == id)).map(|t| format!("Nhóm {}", t.1));
-        egui::ComboBox::from_id_salt("start-owner").width(300.0).selected_text(owner.unwrap_or("Cá nhân (chỉ mình tôi)".into())).show_ui(ui, |ui| {
-            ui.selectable_value(&mut app.server.new_project_team, None, "Cá nhân (chỉ mình tôi)");
+        ui.label(tr("Thuộc"));
+        let owner = app.server.new_project_team.and_then(|id| teams.iter().find(|t| t.0 == id)).map(|t| trf!("Nhóm {}", t.1));
+        egui::ComboBox::from_id_salt("start-owner").width(300.0).selected_text(owner.unwrap_or(tr("Cá nhân (chỉ mình tôi)").into())).show_ui(ui, |ui| {
+            ui.selectable_value(&mut app.server.new_project_team, None, tr("Cá nhân (chỉ mình tôi)"));
             for (id, name) in &teams {
-                ui.selectable_value(&mut app.server.new_project_team, Some(*id), format!("Nhóm {name} (chỉ thành viên dự án thấy)"));
+                ui.selectable_value(&mut app.server.new_project_team, Some(*id), trf!("Nhóm {name} (chỉ thành viên dự án thấy)"; name = name));
             }
         });
         ui.end_row();
     });
     if teams.is_empty() {
-        ui.weak("Dự án của nhóm cần quyền Quản lý trong nhóm (quản trị viên cấp).");
+        ui.weak(tr("Dự án của nhóm cần quyền Quản lý trong nhóm (quản trị viên cấp)."));
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         let ok = !app.server.new_project.trim().is_empty();
-        if ui.add_enabled(ok, egui::Button::new("Tạo và mở dự án")).clicked() {
+        if ui.add_enabled(ok, egui::Button::new(tr("Tạo và mở dự án"))).clicked() {
             submit = true;
         }
-        if ui.button("Huỷ").clicked() {
+        if ui.button(tr("Huỷ")).clicked() {
             app.server.show_new_project = false;
         }
     });
-    ui.weak("Sau khi tạo, bấm 📥 Import file IFC trong tab Dự án để đưa mô hình lên NAS.");
+    ui.weak(tr("Sau khi tạo, bấm 📥 Import file IFC trong tab Dự án để đưa mô hình lên NAS."));
     if submit && !app.server.new_project.trim().is_empty() {
         app.io.create_project(&app.server.settings, &app.server.new_project, app.server.new_project_team);
         app.server.show_new_project = false;

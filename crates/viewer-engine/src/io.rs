@@ -1,6 +1,7 @@
 //! Vào/ra không đồng bộ: hộp thoại mở file, gọi API server trên NAS, lưu file.
 //! Mọi kết quả quay về giao diện qua một kênh [`IoEvent`].
 
+use crate::i18n::tr;
 use std::sync::mpsc::Sender;
 
 use api_types::{FileList, LoginResponse, Me, ProjectInfo, ProjectList, ServerInfo, TeamList, UploadResult, UserInfo, UserList};
@@ -105,7 +106,7 @@ impl Io {
                         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                         io.send(make(name, bytes));
                     }
-                    Err(e) => io.send(IoEvent::Error(format!("Không đọc được {}: {e}", path.display()))),
+                    Err(e) => io.send(IoEvent::Error(trf!("Không đọc được {}: {e}", path.display(); e = e))),
                 }
             }
         });
@@ -156,14 +157,14 @@ impl Io {
             std::thread::spawn(move || {
                 if let Some(path) = rfd::FileDialog::new().set_file_name(&name).save_file() {
                     if let Err(e) = std::fs::write(&path, bytes) {
-                        io.send(IoEvent::Error(format!("Không ghi được {}: {e}", path.display())));
+                        io.send(IoEvent::Error(trf!("Không ghi được {}: {e}", path.display(); e = e)));
                     }
                 }
             });
         }
         #[cfg(target_arch = "wasm32")]
         if let Err(e) = web_download(suggested_name, &bytes, mime) {
-            self.send(IoEvent::Error(format!("Không tải xuống được: {e:?}")));
+            self.send(IoEvent::Error(trf!("Không tải xuống được: {e}"; e = format!("{:?}", e))));
         }
     }
 }
@@ -294,10 +295,10 @@ impl ServerSettings {
 fn parse_json<T: serde::de::DeserializeOwned>(r: Result<ehttp::Response, String>) -> Result<T, String> {
     let r = r?;
     if !r.ok {
-        let msg = serde_json::from_slice::<api_types::ApiError>(&r.bytes).map(|e| e.error).unwrap_or(r.status_text);
+        let msg = serde_json::from_slice::<api_types::ApiError>(&r.bytes).map(|e| crate::i18n::tr_dyn(&e.error)).unwrap_or(r.status_text);
         return Err(format!("HTTP {}: {msg}", r.status));
     }
-    serde_json::from_slice(&r.bytes).map_err(|e| format!("Phản hồi không hợp lệ: {e}"))
+    serde_json::from_slice(&r.bytes).map_err(|e| trf!("Phản hồi không hợp lệ: {e}"; e = e))
 }
 
 impl Io {
@@ -325,8 +326,8 @@ impl Io {
                 let name = path_name(&remote);
                 io.send(IoEvent::FileOpened { name, bytes: r.bytes, remote: Some(remote), add, folder });
             }
-            Ok(r) => io.send(IoEvent::Error(format!("Tải file lỗi: HTTP {} {}", r.status, r.status_text))),
-            Err(e) => io.send(IoEvent::Error(format!("Tải file lỗi: {e}"))),
+            Ok(r) => io.send(IoEvent::Error(trf!("Tải file lỗi: HTTP {} {}", r.status, r.status_text))),
+            Err(e) => io.send(IoEvent::Error(trf!("Tải file lỗi: {e}"; e = e))),
         });
     }
 
@@ -347,7 +348,7 @@ fn parse_empty(r: Result<ehttp::Response, String>) -> Result<(), String> {
     if r.ok {
         return Ok(());
     }
-    let msg = serde_json::from_slice::<api_types::ApiError>(&r.bytes).map(|e| e.error).unwrap_or(r.status_text);
+    let msg = serde_json::from_slice::<api_types::ApiError>(&r.bytes).map(|e| crate::i18n::tr_dyn(&e.error)).unwrap_or(r.status_text);
     Err(format!("HTTP {}: {msg}", r.status))
 }
 
@@ -451,26 +452,26 @@ impl Io {
 
     pub fn admin_create_team(&self, s: &ServerSettings, name: &str) {
         let body = api_types::NewTeam { name: name.trim().to_owned() };
-        self.admin_done(s.json(ehttp::Method::POST, api_types::API_ADMIN_TEAMS, &body), "Đã tạo nhóm");
+        self.admin_done(s.json(ehttp::Method::POST, api_types::API_ADMIN_TEAMS, &body), tr("Đã tạo nhóm"));
     }
 
     pub fn admin_delete_team(&self, s: &ServerSettings, id: i64) {
-        self.admin_done(s.request("DELETE", &format!("{}/{id}", api_types::API_ADMIN_TEAMS), Vec::new()), "Đã xoá nhóm");
+        self.admin_done(s.request("DELETE", &format!("{}/{id}", api_types::API_ADMIN_TEAMS), Vec::new()), tr("Đã xoá nhóm"));
     }
 
     pub fn admin_set_member(&self, s: &ServerSettings, team: i64, user: i64, role: api_types::Role) {
         let path = format!("{}/{team}/members/{user}", api_types::API_ADMIN_TEAMS);
-        self.admin_done(s.json(ehttp::Method::PUT, &path, &api_types::SetMember { role }), "Đã cập nhật thành viên");
+        self.admin_done(s.json(ehttp::Method::PUT, &path, &api_types::SetMember { role }), tr("Đã cập nhật thành viên"));
     }
 
     pub fn team_set_member(&self, s: &ServerSettings, team: i64, user: i64, role: api_types::Role) {
         let path = format!("{}/{team}/members/{user}", api_types::API_TEAMS);
-        self.team_done(s.json(ehttp::Method::PUT, &path, &api_types::SetMember { role }), "Đã cập nhật nhóm");
+        self.team_done(s.json(ehttp::Method::PUT, &path, &api_types::SetMember { role }), tr("Đã cập nhật nhóm"));
     }
 
     pub fn team_remove_member(&self, s: &ServerSettings, team: i64, user: i64) {
         let path = format!("{}/{team}/members/{user}", api_types::API_TEAMS);
-        self.team_done(s.request("DELETE", &path, Vec::new()), "Đã bỏ khỏi nhóm");
+        self.team_done(s.request("DELETE", &path, Vec::new()), tr("Đã bỏ khỏi nhóm"));
     }
 
     fn team_done(&self, req: ehttp::Request, what: &str) {
@@ -513,7 +514,7 @@ impl Io {
         let path = format!("{}/{project}/items/{id}", api_types::API_PROJECTS);
         ehttp::fetch(s.request("DELETE", &path, Vec::new()), move |r| {
             if let Err(e) = parse_empty(r) {
-                io.send(IoEvent::Error(format!("Không xoá được trên NAS: {e}")));
+                io.send(IoEvent::Error(trf!("Không xoá được trên NAS: {e}"; e = e)));
             }
         });
     }
@@ -532,7 +533,7 @@ impl Io {
 
     pub fn admin_remove_member(&self, s: &ServerSettings, team: i64, user: i64) {
         let path = format!("{}/{team}/members/{user}", api_types::API_ADMIN_TEAMS);
-        self.admin_done(s.request("DELETE", &path, Vec::new()), "Đã bỏ thành viên");
+        self.admin_done(s.request("DELETE", &path, Vec::new()), tr("Đã bỏ thành viên"));
     }
 
     // ---- Thành viên dự án (Quản lý dự án) ----

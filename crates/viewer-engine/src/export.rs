@@ -1,5 +1,6 @@
 //! Hộp thoại xuất Excel: chọn phạm vi phần tử và các cột (thuộc tính cơ bản + Pset/Qto).
 
+use crate::i18n::tr;
 use std::collections::{BTreeMap, BTreeSet};
 
 use egui::RichText;
@@ -78,7 +79,7 @@ impl ExportDialog {
             return;
         };
         let mut open = true;
-        egui::Window::new("📊 Xuất Excel")
+        egui::Window::new(tr("📊 Xuất Excel"))
             .open(&mut open)
             .default_width(460.0)
             .default_height(560.0)
@@ -93,14 +94,14 @@ impl ExportDialog {
 
     fn body(&mut self, ui: &mut egui::Ui, scene: &Scene, io: &Io) {
         // ---- Phạm vi ----
-        ui.label(RichText::new("Xuất những phần tử nào").strong());
+        ui.label(RichText::new(tr("Xuất những phần tử nào")).strong());
         let count = |s| scope_elements(scene, s).len();
         ui.horizontal_wrapped(|ui| {
-            ui.radio_value(&mut self.choice.scope, Scope::Visible, format!("Đang hiển thị ({})", count(Scope::Visible)));
-            ui.radio_value(&mut self.choice.scope, Scope::All, format!("Tất cả ({})", count(Scope::All)));
+            ui.radio_value(&mut self.choice.scope, Scope::Visible, trf!("Đang hiển thị ({})", count(Scope::Visible)));
+            ui.radio_value(&mut self.choice.scope, Scope::All, trf!("Tất cả ({})", count(Scope::All)));
             let any = scene.selected.is_some() || scene.multi_selection();
             ui.add_enabled_ui(any, |ui| {
-                ui.radio_value(&mut self.choice.scope, Scope::Selection, format!("Đang chọn ({})", count(Scope::Selection)));
+                ui.radio_value(&mut self.choice.scope, Scope::Selection, trf!("Đang chọn ({})", count(Scope::Selection)));
             });
         });
         if self.choice.scope == Scope::Selection && scene.selected.is_none() && !scene.multi_selection() {
@@ -114,11 +115,11 @@ impl ExportDialog {
         ui.separator();
 
         // ---- Thuộc tính cơ bản ----
-        ui.label(RichText::new("Thuộc tính cơ bản").strong());
+        ui.label(RichText::new(tr("Thuộc tính cơ bản")).strong());
         ui.horizontal_wrapped(|ui| {
             for a in Attribute::ALL {
                 let mut on = self.choice.attrs.contains(&a);
-                if ui.checkbox(&mut on, a.label()).changed() {
+                if ui.checkbox(&mut on, crate::i18n::tr_dyn(a.label())).changed() {
                     if on {
                         self.choice.attrs.insert(a);
                     } else {
@@ -133,14 +134,14 @@ impl ExportDialog {
         let catalog = &self.catalog.as_ref().expect("catalog").2;
         ui.horizontal(|ui| {
             ui.label(RichText::new("Property Set / Quantity").strong());
-            ui.weak(format!("({} nhóm)", catalog.len()));
+            ui.weak(trf!("({} nhóm)", catalog.len()));
         });
         ui.horizontal(|ui| {
             ui.label("🔍");
-            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text("lọc theo tên Pset hoặc thuộc tính").desired_width(220.0));
+            ui.add(egui::TextEdit::singleline(&mut self.filter).hint_text(tr("lọc theo tên Pset hoặc thuộc tính")).desired_width(220.0));
             let f = self.filter.to_lowercase();
             let matches = |ps: &str, p: &str| f.is_empty() || ps.to_lowercase().contains(&f) || p.to_lowercase().contains(&f);
-            if ui.small_button("Chọn hết").on_hover_text("Chọn mọi thuộc tính đang hiện trong danh sách").clicked() {
+            if ui.small_button(tr("Chọn hết")).on_hover_text(tr("Chọn mọi thuộc tính đang hiện trong danh sách")).clicked() {
                 for (ps, props) in catalog {
                     for p in props.keys() {
                         if matches(ps, p) {
@@ -149,7 +150,7 @@ impl ExportDialog {
                     }
                 }
             }
-            if ui.small_button("Bỏ hết").clicked() {
+            if ui.small_button(tr("Bỏ hết")).clicked() {
                 self.choice.props.clear();
             }
         });
@@ -162,7 +163,7 @@ impl ExportDialog {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if catalog.is_empty() {
-                    ui.weak("Các phần tử này không có Property Set nào.");
+                    ui.weak(tr("Các phần tử này không có Property Set nào."));
                 }
                 for (ps, props) in catalog {
                     let pset_hit = f.is_empty() || ps.to_lowercase().contains(&f);
@@ -211,13 +212,13 @@ impl ExportDialog {
         ui.separator();
         let columns = self.columns();
         ui.horizontal(|ui| {
-            ui.label(format!("{} cột × {} dòng", columns.len(), elements.len()));
+            ui.label(trf!("{} cột × {} dòng", columns.len(), elements.len()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let ok = !columns.is_empty() && !elements.is_empty();
-                let btn = egui::Button::new(RichText::new("📊 Xuất Excel").strong());
+                let btn = egui::Button::new(RichText::new(tr("📊 Xuất Excel")).strong());
                 if ui.add_enabled(ok, btn).clicked() {
                     let stem = file_stem(&scene.name);
-                    match ifc_core::table::to_xlsx(&scene.model, &elements, &columns, &stem) {
+                    match ifc_core::table::to_xlsx_with(&scene.model, &elements, &columns, &stem, column_header) {
                         Ok(bytes) => io.save_file(
                             &format!("{stem}{}.xlsx", scope_suffix(self.choice.scope)),
                             bytes,
@@ -228,7 +229,7 @@ impl ExportDialog {
                 }
                 if ui
                     .add_enabled(!elements.is_empty(), egui::Button::new("JSON"))
-                    .on_hover_text("Xuất toàn bộ thuộc tính của các phần tử này ra JSON (để tích hợp công cụ khác)")
+                    .on_hover_text(tr("Xuất toàn bộ thuộc tính của các phần tử này ra JSON (để tích hợp công cụ khác)"))
                     .clicked()
                 {
                     let stem = file_stem(&scene.name);
@@ -253,6 +254,14 @@ impl ExportDialog {
             .map(Column::Attr)
             .chain(self.choice.props.iter().map(|(pset, name)| Column::Prop { pset: pset.clone(), name: name.clone() }))
             .collect()
+    }
+}
+
+/// Tên cột Excel theo ngôn ngữ đang dùng.
+fn column_header(c: &Column) -> String {
+    match c {
+        Column::Attr(a) => crate::i18n::tr_dyn(a.label()),
+        Column::Prop { .. } => c.header(),
     }
 }
 

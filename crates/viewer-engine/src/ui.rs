@@ -1,5 +1,6 @@
 //! Các bảng giao diện: thanh trên, cây cấu trúc, bộ lọc, NAS, thuộc tính, mặt cắt.
 
+use crate::i18n::tr;
 use std::collections::BTreeMap;
 
 use egui::{Color32, RichText};
@@ -15,52 +16,52 @@ const MAX_ROWS_PER_GROUP: usize = 2000;
 pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
     egui::Panel::top("top").frame(crate::theme::bar_frame(true)).show(root, |ui| {
         ui.horizontal(|ui| {
-            ui.toggle_value(&mut app.show_left, "📋").on_hover_text("Hiện/ẩn bảng trái");
+            ui.toggle_value(&mut app.show_left, "📋").on_hover_text(tr("Hiện/ẩn bảng trái"));
             if app.server.settings.accounts && app.server.me.is_some() {
                 let name = app.server.project_name();
-                if ui.button(format!("◀ {name}")).on_hover_text("Về danh sách dự án").clicked() {
+                if ui.button(format!("◀ {name}")).on_hover_text(tr("Về danh sách dự án")).clicked() {
                     app.back_to_projects();
                 }
             }
             ui.separator();
-            if ui.button("📂 Mở file").on_hover_text("Mở file .ifc trên máy (hoặc kéo thả vào cửa sổ)").clicked() {
+            if ui.button(tr("📂 Mở file")).on_hover_text(tr("Mở file .ifc trên máy (hoặc kéo thả vào cửa sổ)")).clicked() {
                 app.io.pick_ifc(Pick::Open);
             }
-            let nas = if app.server.settings.accounts { "🗄 Dự án" } else { "🗄 NAS" };
-            if ui.button(nas).on_hover_text("Danh sách file trên NAS").clicked() {
+            let nas = if app.server.settings.accounts { tr("🗄 Dự án") } else { "🗄 NAS" };
+            if ui.button(nas).on_hover_text(tr("Danh sách file trên NAS")).clicked() {
                 app.show_left = true;
                 app.left_tab = LeftTab::Server;
                 app.connect_server();
             }
             ui.separator();
             let has_scene = app.scene.is_some();
-            if ui.add_enabled(has_scene, egui::Button::new("🔍 Vừa khung")).on_hover_text("Phím F").clicked() {
+            if ui.add_enabled(has_scene, egui::Button::new(tr("🔍 Vừa khung"))).on_hover_text(tr("Phím F")).clicked() {
                 app.fit_view();
             }
-            if ui.add_enabled(has_scene, egui::Button::new("👁 Hiện tất cả")).on_hover_text("Shift+H").clicked() {
+            if ui.add_enabled(has_scene, egui::Button::new(tr("👁 Hiện tất cả"))).on_hover_text("Shift+H").clicked() {
                 if let Some(s) = &mut app.scene {
                     s.show_all();
                 }
             }
             ui.separator();
-            let cut = egui::Button::selectable(app.cut_tool, "✂ Kéo cắt");
+            let cut = egui::Button::selectable(app.cut_tool, tr("✂ Kéo cắt"));
             if ui
                 .add_enabled(has_scene, cut)
-                .on_hover_text("Bấm lên một bề mặt trong khung 3D để đặt mặt cắt tại đó, rồi kéo tay nắm để dịch")
+                .on_hover_text(tr("Bấm lên một bề mặt trong khung 3D để đặt mặt cắt tại đó, rồi kéo tay nắm để dịch"))
                 .clicked()
             {
                 app.cut_tool = !app.cut_tool;
                 app.measure.tool = None;
             }
             measure_menu(app, ui, has_scene);
-            if ui.add_enabled(has_scene, egui::Button::new("📊 Xuất Excel")).on_hover_text("Chọn phần tử và thuộc tính để xuất ra file Excel").clicked() {
+            if ui.add_enabled(has_scene, egui::Button::new(tr("📊 Xuất Excel"))).on_hover_text(tr("Chọn phần tử và thuộc tính để xuất ra file Excel")).clicked() {
                 app.export.open = true;
             }
             ui.add_enabled_ui(has_scene, |ui| {
-                ui.menu_button("📋 Phân tích ▾", |ui| {
+                ui.menu_button(tr("📋 Phân tích ▾"), |ui| {
                     if ui
-                        .button("🏗 Thống kê khối lượng")
-                        .on_hover_text("Chiều dài, thể tích, khối lượng thép / bê tông theo profile, vật liệu, tầng…")
+                        .button(tr("🏗 Thống kê khối lượng"))
+                        .on_hover_text(tr("Chiều dài, thể tích, khối lượng thép / bê tông theo profile, vật liệu, tầng…"))
                         .clicked()
                     {
                         app.quantity.open = true;
@@ -68,8 +69,8 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
                         ui.close();
                     }
                     if ui
-                        .button("💥 Kiểm tra va chạm")
-                        .on_hover_text("Tìm cấu kiện xuyên vào nhau giữa hai nhóm file / thư mục (ví dụ STR với MEP)")
+                        .button(tr("💥 Kiểm tra va chạm"))
+                        .on_hover_text(tr("Tìm cấu kiện xuyên vào nhau giữa hai nhóm file / thư mục (ví dụ STR với MEP)"))
                         .clicked()
                     {
                         app.clash.open = true;
@@ -83,7 +84,7 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
                 ui.weak(&scene.model.schema);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.toggle_value(&mut app.show_right, "Thuộc tính");
+                ui.toggle_value(&mut app.show_right, tr("Thuộc tính"));
             });
         });
     });
@@ -97,13 +98,12 @@ pub fn status_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
                 ui.add(egui::ProgressBar::new(job.fraction).desired_width(220.0).show_percentage());
                 ui.label(format!("{}: {}", job.name, job.text));
             } else if let Some(s) = &app.scene {
-                ui.label(format!(
+                ui.label(trf!(
                     "{} phần tử · {} tam giác",
                     s.model.elements.len(),
-                    s.geometry.triangle_count()
-                ));
+                    s.geometry.triangle_count()));
                 if !s.geometry.failures.is_empty() {
-                    ui.colored_label(Color32::from_rgb(200, 120, 0), format!("⚠ {} lỗi hình học", s.geometry.failures.len()))
+                    ui.colored_label(Color32::from_rgb(200, 120, 0), trf!("⚠ {} lỗi hình học", s.geometry.failures.len()))
                         .on_hover_text(
                             s.geometry
                                 .failures
@@ -121,16 +121,17 @@ pub fn status_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
                 ui.add(egui::Label::new(egui::RichText::new(msg).color(color)).truncate());
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                crate::account::language_combo(app, ui);
                 ui.weak(format!("GPU: {}", app.backend));
                 // Gợi ý phím tắt chỉ hiện khi còn chỗ, không đè lên thông báo.
-                const HINT: &str = "Chuột phải: xoay · Giữa/Shift: dời · Lăn: zoom · Trái: chọn, kéo quét vùng (Ctrl: thêm) · F: vừa khung · H: ẩn · I: cô lập";
-                const SHORT: &str = "Chuột phải: xoay · Lăn: zoom · F: vừa khung";
+                let hint = tr("Chuột phải: xoay · Giữa/Shift: dời · Lăn: zoom · Trái: chọn, kéo quét vùng (Ctrl: thêm) · F: vừa khung · H: ẩn · I: cô lập");
+                let short = tr("Chuột phải: xoay · Lăn: zoom · F: vừa khung");
                 let font = egui::TextStyle::Body.resolve(ui.style());
                 let fits = |t: &str| ui.fonts_mut(|f| f.layout_no_wrap(t.to_owned(), font.clone(), Color32::GRAY).size().x) + 16.0 < ui.available_width();
-                if fits(HINT) {
-                    ui.weak(HINT);
-                } else if fits(SHORT) {
-                    ui.weak(SHORT).on_hover_text(HINT);
+                if fits(hint) {
+                    ui.weak(hint);
+                } else if fits(short) {
+                    ui.weak(short).on_hover_text(hint);
                 }
             });
         });
@@ -140,17 +141,17 @@ pub fn status_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
 pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
     egui::Panel::left("left-panel").default_size(360.0).min_size(280.0).resizable(true).frame(crate::theme::side_frame()).show(root, |ui| {
         ui.horizontal_wrapped(|ui| {
-            ui.selectable_value(&mut app.left_tab, LeftTab::Tree, "🌳 Cấu trúc");
-            ui.selectable_value(&mut app.left_tab, LeftTab::Filters, "⏷ Bộ lọc");
-            let nas = if app.server.settings.accounts { "🗄 Dự án" } else { "🗄 NAS" };
+            ui.selectable_value(&mut app.left_tab, LeftTab::Tree, tr("🌳 Cấu trúc"));
+            ui.selectable_value(&mut app.left_tab, LeftTab::Filters, tr("⏷ Bộ lọc"));
+            let nas = if app.server.settings.accounts { tr("🗄 Dự án") } else { "🗄 NAS" };
             ui.selectable_value(&mut app.left_tab, LeftTab::Server, nas);
             let n = app.dir.files.len();
             let dir_label = if n > 0 { format!("📁 Directory ({n})") } else { "📁 Directory".to_owned() };
             ui.selectable_value(&mut app.left_tab, LeftTab::Directory, dir_label)
-                .on_hover_text("Xem nhiều file cùng lúc, xếp theo thư mục");
-            ui.selectable_value(&mut app.left_tab, LeftTab::Views, "📷 View đã lưu");
+                .on_hover_text(tr("Xem nhiều file cùng lúc, xếp theo thư mục"));
+            ui.selectable_value(&mut app.left_tab, LeftTab::Views, tr("📷 View đã lưu"));
             let nn = app.notes.list(&app.dir.key()).len();
-            let notes_label = if nn > 0 { format!("📝 Ghi chú ({nn})") } else { "📝 Ghi chú".to_owned() };
+            let notes_label = if nn > 0 { trf!("📝 Ghi chú ({nn})"; nn = nn) } else { tr("📝 Ghi chú").to_owned() };
             ui.selectable_value(&mut app.left_tab, LeftTab::Notes, notes_label);
         });
         ui.separator();
@@ -161,8 +162,8 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
             LeftTab::Directory => {
                 let loading = app.loading.as_ref().map(|j| {
                     let rest = app.load_queue.len();
-                    let more = if rest > 0 { format!(" (còn {rest} file chờ)") } else { String::new() };
-                    format!("Đang nạp {}: {}{more}", j.name, j.text)
+                    let more = if rest > 0 { trf!(" (còn {rest} file chờ)"; rest = rest) } else { String::new() };
+                    trf!("Đang nạp {}: {}{more}", j.name, j.text; more = more)
                 });
                 let can_delete = app.server.settings.accounts && app.server.can_edit();
                 let actions = crate::directory::directory_ui(ui, &mut app.dir, loading, can_delete);
@@ -186,7 +187,7 @@ enum TreeAction {
 
 fn tree_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let Some(scene) = &app.scene else {
-        ui.weak("Chưa mở mô hình.");
+        ui.weak(tr("Chưa mở mô hình."));
         return;
     };
     let reveal_path: Vec<ElementIndex> = app.reveal.map(|r| scene.ancestors(r)).unwrap_or_default();
@@ -297,7 +298,7 @@ fn tree_node(
                         element_row(ui, scene, c, reveal, actions);
                     }
                     if items.len() > MAX_ROWS_PER_GROUP {
-                        ui.weak(format!("… và {} phần tử nữa", items.len() - MAX_ROWS_PER_GROUP));
+                        ui.weak(trf!("… và {} phần tử nữa", items.len() - MAX_ROWS_PER_GROUP));
                     }
                 });
             }
@@ -319,7 +320,7 @@ fn element_row(
             scene.hidden_elements.contains(&e)
         };
         let eye = if hidden { "◌" } else { "👁" };
-        if ui.small_button(eye).on_hover_text("Ẩn/hiện").clicked() {
+        if ui.small_button(eye).on_hover_text(tr("Ẩn/hiện")).clicked() {
             actions.push(TreeAction::ToggleHidden(e));
         }
         let mut text = RichText::new(el.label());
@@ -338,11 +339,11 @@ fn element_row(
             actions.push(TreeAction::Select(e));
         }
         r.context_menu(|ui| {
-            if ui.button("Cô lập (I)").clicked() {
+            if ui.button(tr("Cô lập (I)")).clicked() {
                 actions.push(TreeAction::Isolate(e));
                 ui.close();
             }
-            if ui.button("Ẩn/hiện").clicked() {
+            if ui.button(tr("Ẩn/hiện")).clicked() {
                 actions.push(TreeAction::ToggleHidden(e));
                 ui.close();
             }
@@ -356,7 +357,7 @@ fn element_row(
 
 fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let Some(scene) = &mut app.scene else {
-        ui.weak("Chưa mở mô hình.");
+        ui.weak(tr("Chưa mở mô hình."));
         return;
     };
     let mut changed = false;
@@ -366,32 +367,32 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let mut alpha_change: Option<(String, Option<u8>)> = None;
     let mut filter_action = None;
     egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-        egui::CollapsingHeader::new(RichText::new("🔎 Lọc theo thuộc tính").heading()).default_open(true).show(ui, |ui| {
-            ui.weak("Chọn thuộc tính (Tên, Profile, Vật liệu, Pset…), tick giá trị hoặc gõ chữ cần chứa.");
+        egui::CollapsingHeader::new(RichText::new(tr("🔎 Lọc theo thuộc tính")).heading()).default_open(true).show(ui, |ui| {
+            ui.weak(tr("Chọn thuộc tính (Tên, Profile, Vật liệu, Pset…), tick giá trị hoặc gõ chữ cần chứa."));
             filter_action = app.prop_filter.ui(ui, &scene.model);
         });
         ui.add_space(6.0);
-        egui::CollapsingHeader::new(RichText::new("📋 Lọc theo danh sách").heading()).default_open(false).show(ui, |ui| {
-            ui.weak("Dán hoặc mở file Excel/CSV danh sách cấu kiện (Tag, Tên, GlobalId, Profile…), rồi lọc và tô màu theo danh sách. Có cột nhóm thì mỗi nhóm một màu.");
+        egui::CollapsingHeader::new(RichText::new(tr("📋 Lọc theo danh sách")).heading()).default_open(false).show(ui, |ui| {
+            ui.weak(tr("Dán hoặc mở file Excel/CSV danh sách cấu kiện (Tag, Tên, GlobalId, Profile…), rồi lọc và tô màu theo danh sách. Có cột nhóm thì mỗi nhóm một màu."));
             let keys = app.prop_filter.keys(&scene.model).to_vec();
             if let Some(a) = app.list_filter.ui(ui, &scene.model, &keys, &app.io) {
                 filter_action = Some(a);
             }
         });
         ui.add_space(8.0);
-        ui.heading("Tầng");
+        ui.heading(tr("Tầng"));
         ui.horizontal(|ui| {
-            if ui.small_button("Hiện tất cả").clicked() {
+            if ui.small_button(tr("Hiện tất cả")).clicked() {
                 scene.hidden_storeys.clear();
                 changed = true;
             }
-            if ui.small_button("Ẩn tất cả").clicked() {
+            if ui.small_button(tr("Ẩn tất cả")).clicked() {
                 scene.hidden_storeys.extend(scene.model.storeys.iter().copied());
                 changed = true;
             }
         });
         if scene.model.storeys.is_empty() {
-            ui.weak("File không có IfcBuildingStorey.");
+            ui.weak(tr("File không có IfcBuildingStorey."));
         }
         for &s in scene.model.storeys.iter().rev() {
             let el = scene.model.element(s);
@@ -409,25 +410,25 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
                     }
                     changed = true;
                 }
-                if ui.small_button("chỉ tầng này").clicked() {
+                if ui.small_button(tr("chỉ tầng này")).clicked() {
                     scene.hidden_storeys = scene.model.storeys.iter().copied().filter(|&x| x != s).collect();
                     changed = true;
                 }
             });
         }
         ui.add_space(8.0);
-        ui.heading("Loại đối tượng");
+        ui.heading(tr("Loại đối tượng"));
         ui.horizontal(|ui| {
-            if ui.small_button("Hiện tất cả").clicked() {
+            if ui.small_button(tr("Hiện tất cả")).clicked() {
                 scene.hidden_types.clear();
                 changed = true;
             }
-            if ui.small_button("Ẩn tất cả").clicked() {
+            if ui.small_button(tr("Ẩn tất cả")).clicked() {
                 scene.hidden_types.extend(scene.geometry_types.keys().cloned());
                 changed = true;
             }
         });
-        ui.weak("🎨: đặt màu hiển thị cho cả loại");
+        ui.weak(tr("🎨: đặt màu hiển thị cho cả loại"));
         for (ty, n) in &scene.geometry_types {
             ui.horizontal(|ui| {
                 let mut on = !scene.hidden_types.contains(ty);
@@ -461,7 +462,7 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         }
         if scene.isolated.is_some() {
             ui.add_space(8.0);
-            if ui.button("Bỏ cô lập").clicked() {
+            if ui.button(tr("Bỏ cô lập")).clicked() {
                 scene.isolated = None;
                 changed = true;
             }
@@ -535,13 +536,13 @@ fn default_color(ty: &str) -> [u8; 3] {
 pub(crate) fn login_form(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     let mut submit = false;
     egui::Grid::new(ui.scope_id().with("login")).num_columns(2).show(ui, |ui| {
-        ui.label("Tên đăng nhập");
+        ui.label(tr("Tên đăng nhập"));
         let r = ui.add(egui::TextEdit::singleline(&mut app.server.login_user).desired_width(180.0));
         if app.server.login_user.is_empty() && !ui.ctx().memory(|m| m.focused().is_some()) {
             r.request_focus();
         }
         ui.end_row();
-        ui.label("Mật khẩu");
+        ui.label(tr("Mật khẩu"));
         let r = ui.add(egui::TextEdit::singleline(&mut app.server.login_password).password(true).desired_width(180.0));
         if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             submit = true;
@@ -553,7 +554,7 @@ pub(crate) fn login_form(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     }
     let ok = !app.server.login_user.trim().is_empty() && !app.server.login_password.is_empty();
     ui.horizontal(|ui| {
-        if ui.add_enabled(ok && !app.server.busy, egui::Button::new("Đăng nhập")).clicked() {
+        if ui.add_enabled(ok && !app.server.busy, egui::Button::new(tr("Đăng nhập"))).clicked() {
             submit = true;
         }
         if app.server.busy {
@@ -573,9 +574,9 @@ pub(crate) fn login_form(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
 fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let accounts = app.server.settings.accounts;
     let logged_in = app.server.me.is_some();
-    egui::CollapsingHeader::new("🔌 Kết nối").default_open(!logged_in && !accounts).show(ui, |ui| {
+    egui::CollapsingHeader::new(tr("🔌 Kết nối")).default_open(!logged_in && !accounts).show(ui, |ui| {
         egui::Grid::new("server-settings").num_columns(2).show(ui, |ui| {
-            ui.label("Địa chỉ");
+            ui.label(tr("Địa chỉ"));
             ui.add(egui::TextEdit::singleline(&mut app.server.settings.base_url).desired_width(f32::INFINITY));
             ui.end_row();
             if !accounts {
@@ -586,7 +587,7 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         });
     });
     ui.horizontal(|ui| {
-        if ui.button("🔄 Kết nối / làm mới").clicked() {
+        if ui.button(tr("🔄 Kết nối / làm mới")).clicked() {
             app.connect_server();
         }
         if app.server.busy {
@@ -606,15 +607,15 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let upload_enabled = app.server.info.as_ref().is_some_and(|i| i.upload_enabled) && app.server.can_edit();
     if app.server.info.is_some() {
         ui.add_space(4.0);
-        let text = if accounts { "📥 Import file IFC vào dự án…" } else { "📥 Import file IFC lên NAS…" };
+        let text = if accounts { tr("📥 Import file IFC vào dự án…") } else { tr("📥 Import file IFC lên NAS…") };
         let b = egui::Button::new(egui::RichText::new(text).size(15.0)).min_size(egui::vec2(ui.available_width(), 30.0));
         let r = ui.add_enabled(upload_enabled, b);
         let r = if upload_enabled {
-            r.on_hover_text("Chọn một hoặc nhiều file .ifc trên máy: tải lên NAS và mở luôn trong khung xem")
+            r.on_hover_text(tr("Chọn một hoặc nhiều file .ifc trên máy: tải lên NAS và mở luôn trong khung xem"))
         } else if app.server.can_edit() {
-            r.on_disabled_hover_text("Server không bật upload (IFC_ENABLE_UPLOAD=false)")
+            r.on_disabled_hover_text(tr("Server không bật upload (IFC_ENABLE_UPLOAD=false)"))
         } else {
-            r.on_disabled_hover_text("Bạn chỉ có quyền Xem trong dự án này")
+            r.on_disabled_hover_text(tr("Bạn chỉ có quyền Xem trong dự án này"))
         };
         if r.clicked() {
             app.io.pick_ifc(Pick::Upload);
@@ -623,13 +624,13 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         let n = app.server.files.len();
         ui.horizontal_wrapped(|ui| {
             if n == 0 && !app.server.busy {
-                ui.weak(if upload_enabled { "Chưa có file nào. Bấm Import để đưa mô hình lên NAS." } else { "Chưa có file nào." });
+                ui.weak(if upload_enabled { tr("Chưa có file nào. Bấm Import để đưa mô hình lên NAS.") } else { tr("Chưa có file nào.") });
             } else {
-                ui.weak(format!("{n} file của dự án nằm trong tab"));
+                ui.weak(trf!("{n} file của dự án nằm trong tab"; n = n));
                 if ui.link("📁 Directory").clicked() {
                     app.left_tab = LeftTab::Directory;
                 }
-                ui.weak("(bấm 👁 để nạp).");
+                ui.weak(tr("(bấm 👁 để nạp)."));
             }
         });
     }
@@ -643,7 +644,7 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     // Đăng nhập, tài khoản, nhóm: ở trang danh sách dự án (nút trên cùng), không lặp lại ở đây.
     let Some(me) = app.server.me.clone() else {
         if app.server.me_checked {
-            ui.weak("Chưa đăng nhập.");
+            ui.weak(tr("Chưa đăng nhập."));
         }
         return false;
     };
@@ -654,9 +655,9 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     let mut groups: Vec<(String, Vec<&api_types::ProjectInfo>)> = Vec::new();
     for p in &app.server.projects {
         let group = match p.kind {
-            ProjectKind::Personal if p.owner == me.user.display_name && p.role == Role::Manager => "Của tôi".to_owned(),
-            ProjectKind::Personal | ProjectKind::Common => format!("Của {}", p.owner),
-            ProjectKind::Team => format!("Nhóm {}", p.owner),
+            ProjectKind::Personal if p.owner == me.user.display_name && p.role == Role::Manager => tr("Của tôi").to_owned(),
+            ProjectKind::Personal | ProjectKind::Common => trf!("Của {}", p.owner),
+            ProjectKind::Team => trf!("Nhóm {}", p.owner),
         };
         match groups.iter_mut().find(|g| g.0 == group) {
             Some(g) => g.1.push(p),
@@ -666,13 +667,13 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     let mut pick = None;
     let mut delete = None;
     ui.horizontal(|ui| {
-        ui.strong("📁 Dự án");
+        ui.strong(tr("📁 Dự án"));
         let selected = app.server.project_name();
         egui::ComboBox::from_id_salt("project").width(ui.available_width() - 8.0).selected_text(selected).show_ui(ui, |ui| {
             for (g, list) in &groups {
                 ui.weak(g);
                 for p in list {
-                    let label = format!("   {}  ·  {}", p.name, p.role.label());
+                    let label = format!("   {}  ·  {}", p.name, crate::i18n::role(p.role));
                     if ui.selectable_label(p.id == current, label).clicked() {
                         pick = Some(p.id);
                     }
@@ -683,9 +684,9 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     let mut members = false;
     if let Some(p) = app.server.projects.iter().find(|p| p.id == current) {
         ui.horizontal_wrapped(|ui| {
-            ui.weak(format!("Quyền của bạn: {}", p.role.label()));
+            ui.weak(trf!("Quyền của bạn: {}", crate::i18n::role(p.role)));
             if p.role == Role::Manager {
-                if ui.small_button("🗑 Xoá dự án…").clicked() {
+                if ui.small_button(tr("🗑 Xoá dự án…")).clicked() {
                     delete = Some((p.id, p.name.clone()));
                 }
             }
@@ -701,12 +702,12 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         }
         ui.separator();
         ui.horizontal(|ui| {
-            ui.strong("👥 Thành viên dự án");
+            ui.strong(tr("👥 Thành viên dự án"));
             if my >= Role::Editor {
                 let (text, tip) = if my == Role::Manager {
-                    ("✏ Sửa…", "Thêm người / nhóm, đổi quyền, bỏ khỏi dự án")
+                    (tr("✏ Sửa…"), tr("Thêm người / nhóm, đổi quyền, bỏ khỏi dự án"))
                 } else {
-                    ("➕ Thêm người…", "Thêm người hoặc nhóm vào dự án (quyền Xem hoặc Sửa)")
+                    (tr("➕ Thêm người…"), tr("Thêm người hoặc nhóm vào dự án (quyền Xem hoặc Sửa)"))
                 };
                 if ui.small_button(text).on_hover_text(tip).clicked() {
                     members = true;
@@ -715,15 +716,15 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         });
         let list = &app.server.members.members;
         if list.is_empty() {
-            ui.weak("Đang tải…");
+            ui.weak(tr("Đang tải…"));
         }
         egui::Grid::new("project-members-inline").num_columns(2).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
             for m in list {
                 let icon = if m.team_id.is_some() { "👥" } else { "👤" };
                 let mine = m.user_id == Some(me.user.id);
-                let name = if mine { format!("{icon} {} (bạn)", m.name) } else { format!("{icon} {}", m.name) };
+                let name = if mine { trf!("{icon} {} (bạn)", m.name; icon = icon) } else { format!("{icon} {}", m.name) };
                 ui.label(name);
-                ui.weak(if m.fixed { "Quản lý (chủ)" } else { m.role.label() });
+                ui.weak(if m.fixed { tr("Quản lý (chủ)") } else { crate::i18n::role(m.role) });
                 ui.end_row();
             }
         });
@@ -749,17 +750,17 @@ pub(crate) fn confirm_delete_window(app: &mut ViewerApp, ctx: &egui::Context) {
     use crate::app::ConfirmDelete;
     let Some(c) = app.server.confirm_delete.clone() else { return };
     let text = match &c {
-        ConfirmDelete::File(p, _) => format!("Xoá file \"{p}\" khỏi dự án trên NAS? Mọi thành viên dự án sẽ không thấy file này nữa; không lấy lại được từ viewer."),
+        ConfirmDelete::File(p, _) => trf!("Xoá file \"{p}\" khỏi dự án trên NAS? Mọi thành viên dự án sẽ không thấy file này nữa; không lấy lại được từ viewer."; p = p),
         ConfirmDelete::Project(_, n) => {
-            format!("Xoá dự án \"{n}\"? Dự án biến mất khỏi danh sách của mọi người; thư mục file được chuyển vào _projects/_deleted trên NAS (admin lấy lại được).")
+            trf!("Xoá dự án \"{n}\"? Dự án biến mất khỏi danh sách của mọi người; thư mục file được chuyển vào _projects/_deleted trên NAS (admin lấy lại được)."; n = n)
         }
     };
     let mut close = false;
-    egui::Window::new("Xác nhận xoá").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
+    egui::Window::new(tr("Xác nhận xoá")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO).show(ctx, |ui| {
         ui.set_max_width(320.0);
         ui.label(text);
         ui.horizontal(|ui| {
-            if ui.button("🗑 Xoá").clicked() {
+            if ui.button(tr("🗑 Xoá")).clicked() {
                 match &c {
                     ConfirmDelete::File(p, id) => {
                         app.io.delete_file(&app.server.settings, p);
@@ -771,7 +772,7 @@ pub(crate) fn confirm_delete_window(app: &mut ViewerApp, ctx: &egui::Context) {
                 }
                 close = true;
             }
-            if ui.button("Huỷ").clicked() {
+            if ui.button(tr("Huỷ")).clicked() {
                 close = true;
             }
         });
@@ -789,10 +790,10 @@ pub fn right_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
     egui::Panel::right("right-panel").default_size(340.0).min_size(260.0).resizable(true).frame(crate::theme::side_frame()).show(root, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
             let open = std::mem::take(&mut app.open_section_panel).then_some(true);
-            egui::CollapsingHeader::new("✂ Mặt cắt").default_open(false).open(open).show(ui, |ui| section_ui(app, ui));
+            egui::CollapsingHeader::new(tr("✂ Mặt cắt")).default_open(false).open(open).show(ui, |ui| section_ui(app, ui));
             if !app.measure.items.is_empty() {
                 let n = app.measure.items.len();
-                egui::CollapsingHeader::new(format!("📏 Phép đo ({n})")).default_open(true).show(ui, |ui| measure_list(app, ui));
+                egui::CollapsingHeader::new(trf!("📏 Phép đo ({n})"; n = n)).default_open(true).show(ui, |ui| measure_list(app, ui));
             }
             ui.separator();
             properties_ui(app, ui);
@@ -804,7 +805,7 @@ pub fn right_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
 
 fn section_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let Some(scene) = &app.scene else {
-        ui.weak("Chưa mở mô hình.");
+        ui.weak(tr("Chưa mở mô hình."));
         return;
     };
     let b = scene.geometry.bounds;
@@ -813,15 +814,15 @@ fn section_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         SectionMode::Plane { .. } | SectionMode::Free { .. } => 1,
         SectionMode::Box { .. } => 2,
     };
-    let cut = egui::Button::selectable(app.cut_tool, "✂ Kéo cắt: bấm lên bề mặt để đặt mặt cắt");
+    let cut = egui::Button::selectable(app.cut_tool, tr("✂ Kéo cắt: bấm lên bề mặt để đặt mặt cắt"));
     if ui.add(cut).clicked() {
         app.cut_tool = !app.cut_tool;
         app.measure.tool = None;
     }
     ui.horizontal(|ui| {
-        ui.radio_value(&mut kind, 0, "Tắt");
-        ui.radio_value(&mut kind, 1, "Mặt phẳng");
-        ui.radio_value(&mut kind, 2, "Hộp");
+        ui.radio_value(&mut kind, 0, tr("Tắt"));
+        ui.radio_value(&mut kind, 1, tr("Mặt phẳng"));
+        ui.radio_value(&mut kind, 2, tr("Hộp"));
     });
     app.section = match (kind, app.section) {
         (0, _) => SectionMode::Off,
@@ -831,19 +832,19 @@ fn section_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     };
     let pad = 0.01;
     if app.section != SectionMode::Off {
-        ui.weak("Mẹo: kéo tay nắm tròn trong khung 3D để dịch mặt cắt.");
+        ui.weak(tr("Mẹo: kéo tay nắm tròn trong khung 3D để dịch mặt cắt."));
     }
     let mut align = None;
     match &mut app.section {
         SectionMode::Off => {}
         SectionMode::Free { point, normal } => {
             let n = glam::Vec3::from(*normal);
-            ui.label(format!("Mặt cắt tự do, pháp tuyến ({:.2}, {:.2}, {:.2})", n.x, n.y, n.z));
+            ui.label(trf!("Mặt cắt tự do, pháp tuyến ({:.2}, {:.2}, {:.2})", n.x, n.y, n.z));
             ui.horizontal(|ui| {
-                if ui.button("Đảo chiều").clicked() {
+                if ui.button(tr("Đảo chiều")).clicked() {
                     *normal = (-n).to_array();
                 }
-                if ui.button("Căn theo trục gần nhất").clicked() {
+                if ui.button(tr("Căn theo trục gần nhất")).clicked() {
                     let axis = crate::gizmo::nearest_axis(n);
                     let i = axis.index();
                     align = Some(SectionMode::Plane { axis, offset: point[i], flip: n[i] < 0.0 });
@@ -851,7 +852,7 @@ fn section_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
             });
         }
         SectionMode::Plane { axis, offset, flip } => {
-            egui::ComboBox::from_label("Trục")
+            egui::ComboBox::from_label(tr("Trục"))
                 .selected_text(axis.label())
                 .show_ui(ui, |ui| {
                     for a in [Axis::X, Axis::Y, Axis::Z] {
@@ -860,11 +861,11 @@ fn section_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 });
             let i = axis.index();
             *offset = offset.clamp(b.min[i] - pad, b.max[i] + pad);
-            ui.add(egui::Slider::new(offset, (b.min[i] - pad)..=(b.max[i] + pad)).text("vị trí (m)"));
-            ui.checkbox(flip, "Đảo chiều");
+            ui.add(egui::Slider::new(offset, (b.min[i] - pad)..=(b.max[i] + pad)).text(tr("vị trí (m)")));
+            ui.checkbox(flip, tr("Đảo chiều"));
             if *axis == Axis::Z && !scene.model.storeys.is_empty() {
                 ui.horizontal_wrapped(|ui| {
-                    ui.weak("Cắt tại tầng:");
+                    ui.weak(tr("Cắt tại tầng:"));
                     for &s in &scene.model.storeys {
                         let el = scene.model.element(s);
                         let sb = scene.bounds_of(s);
@@ -879,15 +880,15 @@ fn section_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         }
         SectionMode::Box { min, max } => {
             for (i, name) in ["X", "Y", "Z"].iter().enumerate() {
-                ui.label(format!("Trục {name}"));
+                ui.label(trf!("Trục {name}"; name = name));
                 let range = (b.min[i] - pad)..=(b.max[i] + pad);
-                ui.add(egui::Slider::new(&mut min[i], range.clone()).text("từ"));
-                ui.add(egui::Slider::new(&mut max[i], range).text("đến"));
+                ui.add(egui::Slider::new(&mut min[i], range.clone()).text(tr("từ")));
+                ui.add(egui::Slider::new(&mut max[i], range).text(tr("đến")));
                 if min[i] > max[i] {
                     std::mem::swap(&mut min[i], &mut max[i]);
                 }
             }
-            if ui.button("Đặt lại hộp").clicked() {
+            if ui.button(tr("Đặt lại hộp")).clicked() {
                 *min = b.min;
                 *max = b.max;
             }
@@ -899,9 +900,9 @@ fn section_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
 }
 
 fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
-    ui.heading("Thuộc tính");
+    ui.heading(tr("Thuộc tính"));
     let Some(scene) = &app.scene else {
-        ui.weak("Chưa mở mô hình.");
+        ui.weak(tr("Chưa mở mô hình."));
         return;
     };
     let files: Vec<&crate::directory::ModelFile> = app.dir.selected_files.iter().filter_map(|id| app.dir.file(*id)).collect();
@@ -913,16 +914,16 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 ui.add(egui::Label::new(v).wrap());
                 ui.end_row();
             };
-            row("Tên file", f.name.clone());
-            row("Dung lượng", format!("{:.1} MB", f.size as f64 / 1e6));
-            row("Phần tử", format!("{}", r.end - r.start));
-            row("Tam giác", format!("{}", f.triangles));
+            row(tr("Tên file"), f.name.clone());
+            row(tr("Dung lượng"), format!("{:.1} MB", f.size as f64 / 1e6));
+            row(tr("Phần tử"), format!("{}", r.end - r.start));
+            row(tr("Tam giác"), format!("{}", f.triangles));
             if let Some(p) = &f.remote {
-                row("Trên NAS", crate::io::split_remote(p).1.to_owned());
+                row(tr("Trên NAS"), crate::io::split_remote(p).1.to_owned());
             }
         });
         ui.add_space(4.0);
-        ui.weak("Đã chọn toàn bộ cấu kiện của file. H: ẩn · I: cô lập · F: phóng tới · Esc: bỏ chọn");
+        ui.weak(tr("Đã chọn toàn bộ cấu kiện của file. H: ẩn · I: cô lập · F: phóng tới · Esc: bỏ chọn"));
         let mut counts: BTreeMap<&str, u32> = BTreeMap::new();
         for e in r.clone() {
             let el = scene.model.element(e);
@@ -930,7 +931,7 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 *counts.entry(el.ifc_type.as_str()).or_insert(0) += 1;
             }
         }
-        ui.collapsing(format!("Loại đối tượng ({})", counts.len()), |ui| {
+        ui.collapsing(trf!("Loại đối tượng ({})", counts.len()), |ui| {
             for (t, n) in counts {
                 ui.label(format!("{t}: {n}"));
             }
@@ -948,11 +949,11 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
             }
         }
         let n: u32 = counts.values().sum();
-        ui.label(RichText::new(format!("{n} cấu kiện đang chọn")).strong());
+        ui.label(RichText::new(trf!("{n} cấu kiện đang chọn"; n = n)).strong());
         for f in &files {
             ui.label(format!("📄 {}", f.display()));
         }
-        ui.weak("H: ẩn · I: chỉ hiện · F: phóng tới · Esc: bỏ chọn · chuột phải lên phần đang chọn để thêm thao tác");
+        ui.weak(tr("H: ẩn · I: chỉ hiện · F: phóng tới · Esc: bỏ chọn · chuột phải lên phần đang chọn để thêm thao tác"));
         ui.add_space(4.0);
         egui::Grid::new("multi-types").num_columns(2).striped(true).show(ui, |ui| {
             for (t, k) in counts {
@@ -963,12 +964,12 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         });
         if let Some(sel) = scene.selected {
             ui.separator();
-            ui.weak(format!("Phần tử bấm sau cùng: {}", scene.model.element(sel).label()));
+            ui.weak(trf!("Phần tử bấm sau cùng: {}", scene.model.element(sel).label()));
         }
         return;
     }
     let Some(sel) = scene.selected else {
-        ui.weak("Bấm vào một đối tượng trong khung 3D hoặc trong cây để xem thuộc tính.\nGiữ Ctrl + bấm hoặc kéo chuột trái quét vùng để chọn nhiều.");
+        ui.weak(tr("Bấm vào một đối tượng trong khung 3D hoặc trong cây để xem thuộc tính.\nGiữ Ctrl + bấm hoặc kéo chuột trái quét vùng để chọn nhiều."));
         return;
     };
     let m = &scene.model;
@@ -985,8 +986,8 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 row("File", f.display().to_owned());
             }
         }
-        row("Tên", el.name.clone().unwrap_or_else(|| "—".into()));
-        row("Loại IFC", el.ifc_type.clone());
+        row(tr("Tên"), el.name.clone().unwrap_or_else(|| "—".into()));
+        row(tr("Loại IFC"), el.ifc_type.clone());
         row("GlobalId", el.global_id.clone());
         row("Express ID", format!("#{}", el.express_id));
         if let Some(t) = &el.object_type {
@@ -999,20 +1000,20 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
             row("Type", format!("{} ({})", t.name.clone().unwrap_or_default(), t.ifc_type));
         }
         if let Some(z) = el.elevation {
-            row("Cao độ", format!("{z}"));
+            row(tr("Cao độ"), format!("{z}"));
         }
         if let Some(d) = &el.description {
-            row("Mô tả", d.clone());
+            row(tr("Mô tả"), d.clone());
         }
         let b = scene.bounds_of(sel);
         if b.is_valid() {
             let s = b.size();
-            row("Kích thước hộp bao", format!("{:.3} × {:.3} × {:.3} m", s[0], s[1], s[2]));
+            row(tr("Kích thước hộp bao"), format!("{:.3} × {:.3} × {:.3} m", s[0], s[1], s[2]));
         }
     });
     if let Some(s) = el.storey {
         ui.horizontal(|ui| {
-            ui.weak("Tầng:");
+            ui.weak(tr("Tầng:"));
             if ui.link(m.element(s).label()).clicked() {
                 go_storey = Some(s);
             }
@@ -1028,10 +1029,11 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         egui::CollapsingHeader::new(title).id_salt(("pset", pset.express_id, pset.from_type)).default_open(true).show(ui, |ui| {
             egui::Grid::new(("pset-grid", pset.express_id, pset.from_type)).num_columns(2).striped(true).show(ui, |ui| {
                 for p in &pset.properties {
-                    ui.label(RichText::new(&p.name).weak());
+                    ui.label(RichText::new(crate::i18n::tr_dyn(&p.name)).weak());
                     let v = match &p.unit {
                         Some(u) => format!("{} {u}", p.value),
-                        None => p.value.to_string(),
+                        // "Có" / "Không" của giá trị đúng-sai cũng được dịch.
+                        None => crate::i18n::tr_dyn(&p.value.to_string()),
                     };
                     ui.add(egui::Label::new(v).wrap());
                     ui.end_row();
@@ -1052,7 +1054,7 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
 fn measure_menu(app: &mut ViewerApp, ui: &mut egui::Ui, has_scene: bool) {
     let active = app.measure.tool.is_some();
     ui.add_enabled_ui(has_scene, |ui| {
-        let text = if active { RichText::new("📏 Đo ▾").strong().color(Color32::from_rgb(230, 110, 20)) } else { RichText::new("📏 Đo ▾") };
+        let text = if active { RichText::new(tr("📏 Đo ▾")).strong().color(Color32::from_rgb(230, 110, 20)) } else { RichText::new(tr("📏 Đo ▾")) };
         ui.menu_button(text, |ui| {
             for t in crate::measure::Tool::ALL {
                 if ui.add(egui::Button::selectable(app.measure.tool == Some(t), t.label())).clicked() {
@@ -1062,18 +1064,18 @@ fn measure_menu(app: &mut ViewerApp, ui: &mut egui::Ui, has_scene: bool) {
                 }
             }
             ui.separator();
-            ui.weak("Bắt điểm: □ đỉnh · △ trung điểm · ✕ cạnh · ○ mặt");
-            if active && ui.button("Thoát công cụ đo (Esc)").clicked() {
+            ui.weak(tr("Bắt điểm: □ đỉnh · △ trung điểm · ✕ cạnh · ○ mặt"));
+            if active && ui.button(tr("Thoát công cụ đo (Esc)")).clicked() {
                 app.measure.tool = None;
                 ui.close();
             }
-            if ui.add_enabled(!app.measure.items.is_empty(), egui::Button::new("🗑 Xoá tất cả phép đo")).clicked() {
+            if ui.add_enabled(!app.measure.items.is_empty(), egui::Button::new(tr("🗑 Xoá tất cả phép đo"))).clicked() {
                 app.measure.clear();
                 ui.close();
             }
         })
         .response
-        .on_hover_text("Đo khoảng cách, khoảng cách tới mặt / cạnh, cao độ điểm");
+        .on_hover_text(tr("Đo khoảng cách, khoảng cách tới mặt / cạnh, cao độ điểm"));
     });
 }
 
@@ -1082,7 +1084,7 @@ fn measure_list(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let mut remove = None;
     for (i, it) in app.measure.items.iter().enumerate() {
         ui.horizontal_top(|ui| {
-            if ui.small_button("✖").on_hover_text("Xoá phép đo").clicked() {
+            if ui.small_button("✖").on_hover_text(tr("Xoá phép đo")).clicked() {
                 remove = Some(i);
             }
             ui.add(egui::Label::new(it.describe(z0)).wrap());
@@ -1091,30 +1093,30 @@ fn measure_list(app: &mut ViewerApp, ui: &mut egui::Ui) {
     if let Some(i) = remove {
         app.measure.items.remove(i);
     }
-    if ui.small_button("🗑 Xoá tất cả").clicked() {
+    if ui.small_button(tr("🗑 Xoá tất cả")).clicked() {
         app.measure.clear();
     }
 }
 
 fn notes_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     if app.scene.is_none() {
-        ui.weak("Chưa mở mô hình.");
+        ui.weak(tr("Chưa mở mô hình."));
         return;
     }
-    ui.checkbox(&mut app.notes.visible, "Hiện ghi chú trong khung nhìn");
-    ui.weak("Thêm ghi chú: chuột phải lên cấu kiện → 📝 Thêm ghi chú. Kéo nhãn để dời, bấm đúp để sửa.");
+    ui.checkbox(&mut app.notes.visible, tr("Hiện ghi chú trong khung nhìn"));
+    ui.weak(tr("Thêm ghi chú: chuột phải lên cấu kiện → 📝 Thêm ghi chú. Kéo nhãn để dời, bấm đúp để sửa."));
     ui.separator();
     if app.shared.active() {
-        ui.weak("👥 Ghi chú dùng chung với mọi thành viên dự án (tự tải lại mỗi 30 giây).");
+        ui.weak(tr("👥 Ghi chú dùng chung với mọi thành viên dự án (tự tải lại mỗi 30 giây)."));
     }
     let key = app.dir.key();
     let list = app.notes.list(&key).to_vec();
     if list.is_empty() {
-        ui.weak("Chưa có ghi chú nào cho tập file này.");
+        ui.weak(tr("Chưa có ghi chú nào cho tập file này."));
         return;
     }
     let open = list.iter().filter(|n| !n.is_done()).count();
-    ui.label(format!("{open} đang mở · {} đã xử lý", list.len() - open));
+    ui.label(trf!("{open} đang mở · {} đã xử lý", list.len() - open; open = open));
     let mut remove = None;
     let mut focus = None;
     let mut toggle = None;
@@ -1140,17 +1142,17 @@ fn notes_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
                     });
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if ui.small_button("🎯 Tới").on_hover_text("Quay camera về ghi chú").clicked() {
+                    if ui.small_button(tr("🎯 Tới")).on_hover_text(tr("Quay camera về ghi chú")).clicked() {
                         focus = Some(n.anchor);
                     }
-                    let (label, tip) = if n.is_done() { ("↺ Mở lại", "Đánh dấu chưa xử lý") } else { ("✔ Đã xử lý", "Đánh dấu đã xử lý") };
+                    let (label, tip) = if n.is_done() { (tr("↺ Mở lại"), tr("Đánh dấu chưa xử lý")) } else { (tr("✔ Đã xử lý"), tr("Đánh dấu đã xử lý")) };
                     if ui.small_button(label).on_hover_text(tip).clicked() {
                         toggle = Some(n.id);
                     }
-                    if ui.add_enabled(can_edit, egui::Button::new("✏ Sửa").small()).on_disabled_hover_text("Chỉ người tạo hoặc người Sửa").clicked() {
+                    if ui.add_enabled(can_edit, egui::Button::new(tr("✏ Sửa")).small()).on_disabled_hover_text(tr("Chỉ người tạo hoặc người Sửa")).clicked() {
                         app.note_editor.edit(n);
                     }
-                    if ui.add_enabled(can_edit, egui::Button::new("🗑 Xoá").small()).on_disabled_hover_text("Chỉ người tạo hoặc người Sửa").clicked() {
+                    if ui.add_enabled(can_edit, egui::Button::new(tr("🗑 Xoá")).small()).on_disabled_hover_text(tr("Chỉ người tạo hoặc người Sửa")).clicked() {
                         remove = Some(n.id);
                     }
                 });
@@ -1159,12 +1161,12 @@ fn notes_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
                         let draft = &mut app.reply_draft;
                         if draft.0 != n.id {
                             let mut empty = String::new();
-                            let r = ui.add(egui::TextEdit::singleline(&mut empty).hint_text("Trả lời…").desired_width(ui.available_width() - 40.0));
+                            let r = ui.add(egui::TextEdit::singleline(&mut empty).hint_text(tr("Trả lời…")).desired_width(ui.available_width() - 40.0));
                             if r.gained_focus() || !empty.is_empty() {
                                 *draft = (n.id, empty);
                             }
                         } else {
-                            let r = ui.add(egui::TextEdit::singleline(&mut draft.1).hint_text("Trả lời…").desired_width(ui.available_width() - 40.0));
+                            let r = ui.add(egui::TextEdit::singleline(&mut draft.1).hint_text(tr("Trả lời…")).desired_width(ui.available_width() - 40.0));
                             let send = (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))) || ui.small_button("➤").clicked();
                             if send && !draft.1.trim().is_empty() {
                                 reply = Some((sid, std::mem::take(&mut draft.1)));

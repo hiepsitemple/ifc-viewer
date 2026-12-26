@@ -37,7 +37,7 @@ RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry \
  && trunk build --release --locked --dist /web
 
 # Nén sẵn lúc build: NAS chỉ việc gửi file .br/.gz, không tốn CPU nén khi phục vụ.
-RUN find /web -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.html' -o -name '*.css' \) \
+RUN find /web -type f \( -name '*.wasm' -o -name '*.js' -o -name '*.html' -o -name '*.css' -o -name '*.ttf' \) \
       -exec brotli -q 11 -k {} \; -exec gzip -9 -k {} \; \
  && ls -la /web
 

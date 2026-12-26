@@ -1,5 +1,6 @@
 //! Cửa sổ 👤 Tài khoản: thông tin, tên hiển thị, đổi mật khẩu, tuỳ chỉnh và phiên đăng nhập.
 
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 
 use crate::app::ViewerApp;
@@ -19,10 +20,10 @@ impl Background {
 
     pub fn label(self) -> &'static str {
         match self {
-            Background::Light => "Xanh nhạt (mặc định)",
-            Background::White => "Trắng",
-            Background::Grey => "Xám",
-            Background::Dark => "Tối",
+            Background::Light => tr("Xanh nhạt (mặc định)"),
+            Background::White => tr("Trắng"),
+            Background::Grey => tr("Xám"),
+            Background::Dark => tr("Tối"),
         }
     }
 
@@ -55,11 +56,13 @@ pub struct Prefs {
     pub invert_zoom: bool,
     /// Đăng nhập xong mở thẳng dự án đang mở lần trước.
     pub reopen_last_project: bool,
+    /// Ngôn ngữ giao diện (mặc định tiếng Anh).
+    pub lang: crate::i18n::Lang,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { ui_scale: 1.0, background: Background::Light, orbit_speed: 1.0, zoom_speed: 1.0, invert_zoom: false, reopen_last_project: false }
+        Self { ui_scale: 1.0, background: Background::Light, orbit_speed: 1.0, zoom_speed: 1.0, invert_zoom: false, reopen_last_project: false, lang: crate::i18n::Lang::En }
     }
 }
 
@@ -97,6 +100,27 @@ impl ViewerApp {
     }
 }
 
+/// Ô chọn ngôn ngữ (trang đăng nhập, danh sách dự án, thanh trạng thái, cửa sổ Tài khoản).
+pub(crate) fn language_combo(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    let before = app.prefs.lang;
+    let r = egui::ComboBox::from_id_salt("ui-lang")
+        .selected_text(before.native_name())
+        .show_ui(ui, |ui| {
+            for l in crate::i18n::Lang::ALL {
+                ui.selectable_value(&mut app.prefs.lang, l, l.native_name());
+            }
+        });
+    // Danh sách đang mở: tải sẵn font tiếng Nhật để chữ 日本語 hiện đúng.
+    if r.inner.is_some() {
+        app.ensure_japanese_font(ui.ctx());
+    }
+    r.response.on_hover_text("Language · Ngôn ngữ · Langue · Idioma · 言語 · Язык");
+    if app.prefs.lang != before {
+        crate::i18n::set_lang(app.prefs.lang);
+        ui.ctx().request_repaint();
+    }
+}
+
 fn section(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     ui.add_space(4.0);
     ui.label(egui::RichText::new(title).strong());
@@ -115,7 +139,7 @@ pub fn account_window(app: &mut ViewerApp, ctx: &egui::Context) {
         return;
     };
     let mut open = true;
-    egui::Window::new("👤 Tài khoản")
+    egui::Window::new(tr("👤 Tài khoản"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -124,51 +148,51 @@ pub fn account_window(app: &mut ViewerApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             let h = (ctx.content_rect().height() - 120.0).clamp(200.0, 720.0);
             egui::ScrollArea::vertical().max_height(h).min_scrolled_height(h).show(ui, |ui| {
-                section(ui, "Thông tin", |ui| {
+                section(ui, tr("Thông tin"), |ui| {
                     egui::Grid::new("acc-info").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-                        ui.label("Tên đăng nhập");
+                        ui.label(tr("Tên đăng nhập"));
                         ui.label(egui::RichText::new(&me.user.username).monospace());
                         ui.end_row();
-                        ui.label("Tên hiển thị");
+                        ui.label(tr("Tên hiển thị"));
                         ui.horizontal(|ui| {
                             let r = ui.add(egui::TextEdit::singleline(&mut app.account.name).desired_width(180.0).char_limit(64));
                             let name = app.account.name.trim();
                             let ok = !name.is_empty() && name != me.user.display_name;
-                            let save = ui.add_enabled(ok, egui::Button::new("Lưu")).clicked()
+                            let save = ui.add_enabled(ok, egui::Button::new(tr("Lưu"))).clicked()
                                 || (ok && r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
                             if save {
                                 app.io.update_me(&app.server.settings, name);
                             }
                         });
                         ui.end_row();
-                        ui.label("Quyền");
-                        ui.label(if me.user.is_admin { "Quản trị hệ thống" } else { "Người dùng" });
+                        ui.label(tr("Quyền"));
+                        ui.label(if me.user.is_admin { tr("Quản trị hệ thống") } else { tr("Người dùng") });
                         ui.end_row();
-                        ui.label("Nhóm");
+                        ui.label(tr("Nhóm"));
                         if me.teams.is_empty() {
-                            ui.weak("Chưa thuộc nhóm nào");
+                            ui.weak(tr("Chưa thuộc nhóm nào"));
                         } else {
                             ui.vertical(|ui| {
                                 for t in &me.teams {
-                                    let role = t.my_role.map(|r| format!(" · {}", r.label())).unwrap_or_default();
+                                    let role = t.my_role.map(|r| format!(" · {}", crate::i18n::role(r))).unwrap_or_default();
                                     ui.label(format!("{}{role}", t.name));
                                 }
                             });
                         }
                         ui.end_row();
                     });
-                    ui.weak("Tên hiển thị là tên mọi người thấy trên ghi chú, view và danh sách thành viên.");
+                    ui.weak(tr("Tên hiển thị là tên mọi người thấy trên ghi chú, view và danh sách thành viên."));
                 });
 
-                section(ui, "🔑 Đổi mật khẩu", |ui| {
+                section(ui, tr("🔑 Đổi mật khẩu"), |ui| {
                     egui::Grid::new("acc-pw").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-                        ui.label("Mật khẩu hiện tại");
+                        ui.label(tr("Mật khẩu hiện tại"));
                         ui.add(egui::TextEdit::singleline(&mut app.account.pw_old).password(true).desired_width(200.0));
                         ui.end_row();
-                        ui.label("Mật khẩu mới");
+                        ui.label(tr("Mật khẩu mới"));
                         ui.add(egui::TextEdit::singleline(&mut app.account.pw_new).password(true).desired_width(200.0));
                         ui.end_row();
-                        ui.label("Nhập lại mật khẩu mới");
+                        ui.label(tr("Nhập lại mật khẩu mới"));
                         ui.add(egui::TextEdit::singleline(&mut app.account.pw_confirm).password(true).desired_width(200.0));
                         ui.end_row();
                     });
@@ -176,60 +200,64 @@ pub fn account_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     let long = a.pw_new.chars().count() >= 8;
                     let same = a.pw_new == a.pw_confirm;
                     if !a.pw_confirm.is_empty() && !same {
-                        ui.colored_label(egui::Color32::from_rgb(200, 50, 40), "Hai mật khẩu mới không giống nhau");
+                        ui.colored_label(egui::Color32::from_rgb(200, 50, 40), tr("Hai mật khẩu mới không giống nhau"));
                     } else {
-                        ui.weak("Tối thiểu 8 ký tự. Các phiên đăng nhập khác của bạn sẽ bị đăng xuất.");
+                        ui.weak(tr("Tối thiểu 8 ký tự. Các phiên đăng nhập khác của bạn sẽ bị đăng xuất."));
                     }
                     let ok = !a.pw_old.is_empty() && long && same;
-                    if ui.add_enabled(ok, egui::Button::new("Đổi mật khẩu")).clicked() {
+                    if ui.add_enabled(ok, egui::Button::new(tr("Đổi mật khẩu"))).clicked() {
                         app.io.change_password(&app.server.settings, &app.account.pw_old, &app.account.pw_new);
                     }
                 });
 
-                section(ui, "🎛 Tuỳ chỉnh (lưu trên máy này)", |ui| {
+                section(ui, tr("🎛 Tuỳ chỉnh (lưu trên máy này)"), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(tr("Ngôn ngữ"));
+                        language_combo(app, ui);
+                    });
                     let p = &mut app.prefs;
                     egui::Grid::new("acc-prefs").num_columns(2).spacing([12.0, 6.0]).show(ui, |ui| {
-                        ui.label("Cỡ giao diện");
+                        ui.label(tr("Cỡ giao diện"));
                         let mut pct = (p.ui_scale * 100.0).round();
                         if ui.add(egui::Slider::new(&mut pct, 70.0..=160.0).step_by(10.0).suffix(" %")).changed() {
                             p.ui_scale = pct / 100.0;
                         }
                         ui.end_row();
-                        ui.label("Nền khung 3D");
+                        ui.label(tr("Nền khung 3D"));
                         egui::ComboBox::from_id_salt("acc-bg").selected_text(p.background.label()).show_ui(ui, |ui| {
                             for b in Background::ALL {
                                 ui.selectable_value(&mut p.background, b, b.label());
                             }
                         });
                         ui.end_row();
-                        ui.label("Tốc độ xoay");
+                        ui.label(tr("Tốc độ xoay"));
                         ui.add(egui::Slider::new(&mut p.orbit_speed, 0.3..=3.0).fixed_decimals(1).suffix("×"));
                         ui.end_row();
-                        ui.label("Tốc độ zoom");
+                        ui.label(tr("Tốc độ zoom"));
                         ui.add(egui::Slider::new(&mut p.zoom_speed, 0.3..=3.0).fixed_decimals(1).suffix("×"));
                         ui.end_row();
                         ui.label("");
-                        ui.checkbox(&mut p.invert_zoom, "Đảo chiều lăn chuột khi zoom");
+                        ui.checkbox(&mut p.invert_zoom, tr("Đảo chiều lăn chuột khi zoom"));
                         ui.end_row();
                         ui.label("");
-                        ui.checkbox(&mut p.reopen_last_project, "Đăng nhập xong mở lại dự án lần trước");
+                        ui.checkbox(&mut p.reopen_last_project, tr("Đăng nhập xong mở lại dự án lần trước"));
                         ui.end_row();
                     });
-                    if *p != crate::account::Prefs::default() && ui.small_button("↺ Về mặc định").clicked() {
+                    if *p != crate::account::Prefs::default() && ui.small_button(tr("↺ Về mặc định")).clicked() {
                         *p = Prefs::default();
                     }
                 });
 
-                section(ui, "🔒 Phiên đăng nhập", |ui| {
+                section(ui, tr("🔒 Phiên đăng nhập"), |ui| {
                     ui.horizontal_wrapped(|ui| {
                         if ui
-                            .button("Đăng xuất các thiết bị khác")
-                            .on_hover_text("Máy tính, trình duyệt khác đang đăng nhập tài khoản này phải đăng nhập lại")
+                            .button(tr("Đăng xuất các thiết bị khác"))
+                            .on_hover_text(tr("Máy tính, trình duyệt khác đang đăng nhập tài khoản này phải đăng nhập lại"))
                             .clicked()
                         {
                             app.io.logout_others(&app.server.settings);
                         }
-                        if ui.button("Đăng xuất").clicked() {
+                        if ui.button(tr("Đăng xuất")).clicked() {
                             app.io.logout(&app.server.settings);
                         }
                     });

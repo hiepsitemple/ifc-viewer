@@ -17,11 +17,26 @@ const WIDGET: Color32 = Color32::from_rgb(238, 242, 247);
 const HOVER: Color32 = Color32::from_rgb(226, 233, 243);
 const ACTIVE: Color32 = Color32::from_rgb(214, 225, 242);
 
-fn fonts() -> FontDefinitions {
+/// Font tiếng Nhật M PLUS 1p (SIL Open Font License 1.1, xem `assets/fonts/OFL-MPLUS1p.txt`).
+/// Bản desktop đóng gói sẵn; bản web tải về từ [`JP_FONT_URL`] khi người dùng chọn tiếng Nhật.
+#[cfg(not(target_arch = "wasm32"))]
+pub const JP_FONT: Option<&[u8]> = Some(include_bytes!("../assets/fonts/MPLUS1p-Regular.ttf"));
+#[cfg(target_arch = "wasm32")]
+pub const JP_FONT: Option<&[u8]> = None;
+/// Đường dẫn font tiếng Nhật trên web (trunk chép file vào thư mục `fonts/`).
+pub const JP_FONT_URL: &str = "fonts/MPLUS1p-Regular.ttf";
+
+fn fonts(japanese: Option<Arc<FontData>>) -> FontDefinitions {
     let mut f = FontDefinitions::default();
     f.font_data.insert("Inter".into(), Arc::new(FontData::from_static(INTER)));
     // Inter trước, các font mặc định (biểu tượng, emoji) làm dự phòng.
     f.families.entry(FontFamily::Proportional).or_default().insert(0, "Inter".into());
+    if let Some(jp) = japanese {
+        // Chữ Nhật: ngay sau Inter (Inter vẫn vẽ chữ Latinh / Kirin).
+        f.font_data.insert("MPLUS1p".into(), jp);
+        f.families.entry(FontFamily::Proportional).or_default().insert(1, "MPLUS1p".into());
+        f.families.entry(FontFamily::Monospace).or_default().push("MPLUS1p".into());
+    }
     // Biểu tượng / emoji to hơn một chút cho dễ nhìn.
     for (name, data) in f.font_data.iter_mut() {
         if name.contains("moji") || name.contains("icon") {
@@ -32,8 +47,13 @@ fn fonts() -> FontDefinitions {
     f
 }
 
+/// Thêm font tiếng Nhật vào bộ font đang dùng.
+pub fn add_japanese(ctx: &egui::Context, data: FontData) {
+    ctx.set_fonts(fonts(Some(Arc::new(data))));
+}
+
 pub fn apply(ctx: &egui::Context) {
-    ctx.set_fonts(fonts());
+    ctx.set_fonts(fonts(None));
     ctx.set_visuals(visuals());
     ctx.all_styles_mut(|s| {
         s.text_styles = [

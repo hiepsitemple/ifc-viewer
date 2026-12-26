@@ -5,6 +5,7 @@
 //! Profile…). Có thể chọn thêm một cột "nhóm" để mỗi nhóm một màu; nếu ô của cột đó là mã màu
 //! (`#FF8800`, `255,136,0`) thì dùng đúng màu ấy.
 
+use crate::i18n::tr;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
@@ -169,7 +170,7 @@ pub fn parse_paste(text: &str) -> Sheet {
         .take(MAX_ROWS)
         .map(|l| l.split('\t').map(|c| c.trim().to_owned()).collect())
         .collect();
-    Sheet { name: "Phần dán".into(), rows }
+    Sheet { name: tr("Phần dán").into(), rows }
 }
 
 /// Giải mã chữ: UTF-8 (bỏ BOM), nếu không phải thì coi là Windows-1252 (CSV của Excel bản Windows).
@@ -243,7 +244,7 @@ pub fn read_file(name: &str, bytes: Vec<u8>) -> Result<Vec<Sheet>, String> {
     let ext = name.rsplit('.').next().unwrap_or("").to_lowercase();
     if matches!(ext.as_str(), "xlsx" | "xlsm" | "xlsb" | "xls" | "ods") {
         use calamine::Reader;
-        let mut wb = calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes)).map_err(|e| format!("Không đọc được file Excel: {e}"))?;
+        let mut wb = calamine::open_workbook_auto_from_rs(std::io::Cursor::new(bytes)).map_err(|e| trf!("Không đọc được file Excel: {e}"; e = e))?;
         let mut sheets = Vec::new();
         for sheet_name in wb.sheet_names() {
             let Ok(range) = wb.worksheet_range(&sheet_name) else { continue };
@@ -258,13 +259,13 @@ pub fn read_file(name: &str, bytes: Vec<u8>) -> Result<Vec<Sheet>, String> {
             }
         }
         if sheets.is_empty() {
-            return Err("File Excel không có dữ liệu.".into());
+            return Err(tr("File Excel không có dữ liệu.").into());
         }
         Ok(sheets)
     } else {
         let rows = parse_csv(&decode(&bytes));
         if rows.is_empty() {
-            return Err("File không có dữ liệu.".into());
+            return Err(tr("File không có dữ liệu.").into());
         }
         Ok(vec![Sheet { name: name.to_owned(), rows }])
     }
@@ -489,7 +490,7 @@ impl ListFilter {
                 let head = sheet.rows.first().and_then(|r| r.get(c)).filter(|h| self.header && !h.is_empty());
                 match head {
                     Some(h) => format!("{} · {h}", col_letter(c)),
-                    None => format!("Cột {}", col_letter(c)),
+                    None => trf!("Cột {}", col_letter(c)),
                 }
             })
             .collect()
@@ -547,7 +548,7 @@ impl ListFilter {
                 .map(|r| {
                     let v = r.get(self.value_col).cloned().unwrap_or_default();
                     let g = match self.group_col {
-                        Some(c) => r.get(c).cloned().filter(|g| !g.is_empty()).unwrap_or_else(|| "(trống)".into()),
+                        Some(c) => r.get(c).cloned().filter(|g| !g.is_empty()).unwrap_or_else(|| tr("(trống)").into()),
                         None => String::new(),
                     };
                     (v, g)
@@ -565,14 +566,14 @@ impl ListFilter {
         let rows = self.data_rows().to_vec();
         match auto_detect(m, &rows) {
             Some((c, k, n, total)) => {
-                self.auto_note = Some(format!("Tự nhận: cột {} khớp thuộc tính «{}» ({n}/{total} giá trị mẫu).", col_letter(c), k.label()));
+                self.auto_note = Some(trf!("Tự nhận: cột {} khớp thuộc tính «{}» ({n}/{total} giá trị mẫu).", col_letter(c), k.label(); n = n, total = total));
                 self.value_col = c;
                 if self.group_col == Some(c) {
                     self.group_col = None;
                 }
                 self.key = k;
             }
-            None => self.auto_note = Some("Không tìm thấy thuộc tính nào khớp với danh sách. Hãy chọn tay cột và thuộc tính.".into()),
+            None => self.auto_note = Some(tr("Không tìm thấy thuộc tính nào khớp với danh sách. Hãy chọn tay cột và thuộc tính.").into()),
         }
     }
 
@@ -593,16 +594,16 @@ impl ListFilter {
 
         let mut action = None;
         ui.horizontal_wrapped(|ui| {
-            if ui.button("📂 Mở Excel / CSV…").clicked() {
+            if ui.button(tr("📂 Mở Excel / CSV…")).clicked() {
                 let slot = self.loaded.clone();
-                io.pick_file("Danh sách", &["xlsx", "xlsm", "xls", "ods", "csv", "txt", "tsv"], move |name, bytes| {
+                io.pick_file(tr("Danh sách"), &["xlsx", "xlsm", "xls", "ods", "csv", "txt", "tsv"], move |name, bytes| {
                     let r = read_file(&name, bytes).map(|s| (name, s));
                     if let Ok(mut l) = slot.lock() {
                         *l = Some(r);
                     }
                 });
             }
-            if self.file.is_some() && ui.button("✏ Dán tay").on_hover_text("Bỏ file, dùng danh sách dán tay").clicked() {
+            if self.file.is_some() && ui.button(tr("✏ Dán tay")).on_hover_text(tr("Bỏ file, dùng danh sách dán tay")).clicked() {
                 self.file = None;
                 self.data_changed();
             }
@@ -628,7 +629,7 @@ impl ListFilter {
         } else {
             let r = ui.add(
                 egui::TextEdit::multiline(&mut self.text)
-                    .hint_text("Dán danh sách vào đây, mỗi dòng một cấu kiện.\nChép nhiều cột từ Excel cũng được (vd: Tag ⇥ Nhóm).")
+                    .hint_text(tr("Dán danh sách vào đây, mỗi dòng một cấu kiện.\nChép nhiều cột từ Excel cũng được (vd: Tag ⇥ Nhóm)."))
                     .desired_rows(5)
                     .desired_width(f32::INFINITY),
             );
@@ -643,7 +644,7 @@ impl ListFilter {
 
         let total_rows = self.sheet().rows.len();
         if total_rows == 0 {
-            ui.weak("Chưa có danh sách.");
+            ui.weak(tr("Chưa có danh sách."));
             return None;
         }
         // Lần đầu có dữ liệu mới: tự tìm thuộc tính khớp.
@@ -654,11 +655,11 @@ impl ListFilter {
         let names = self.column_names();
         let mut changed = false;
         ui.horizontal(|ui| {
-            changed |= ui.checkbox(&mut self.header, "Dòng đầu là tiêu đề").changed();
-            ui.weak(format!("{} dòng", self.data_rows().len()));
+            changed |= ui.checkbox(&mut self.header, tr("Dòng đầu là tiêu đề")).changed();
+            ui.weak(trf!("{} dòng", self.data_rows().len()));
         });
         egui::Grid::new("list-grid").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-            ui.label("Cột giá trị:");
+            ui.label(tr("Cột giá trị:"));
             egui::ComboBox::from_id_salt("list-value-col")
                 .selected_text(names.get(self.value_col).cloned().unwrap_or_default())
                 .width(220.0)
@@ -669,31 +670,31 @@ impl ListFilter {
                 });
             ui.end_row();
 
-            ui.label("Khớp với:");
+            ui.label(tr("Khớp với:"));
             ui.horizontal(|ui| {
                 if let Some(k) = key_combo(ui, ui.make_persistent_id("list-key"), keys, &self.key, &mut self.key_search) {
                     self.key = k;
                 }
-                if ui.small_button("🔍 Tự tìm").on_hover_text("Tìm cột và thuộc tính khớp nhiều giá trị nhất").clicked() {
+                if ui.small_button(tr("🔍 Tự tìm")).on_hover_text(tr("Tìm cột và thuộc tính khớp nhiều giá trị nhất")).clicked() {
                     self.run_auto(m);
                 }
             });
             ui.end_row();
 
-            ui.label("Cách khớp:");
+            ui.label(tr("Cách khớp:"));
             ui.horizontal(|ui| {
-                ui.radio_value(&mut self.mode, MatchMode::Exact, "Đúng bằng").on_hover_text("Không phân biệt hoa thường. Dùng * hoặc ? làm ký tự đại diện, vd: HEA*");
-                ui.radio_value(&mut self.mode, MatchMode::Contains, "Chứa");
+                ui.radio_value(&mut self.mode, MatchMode::Exact, tr("Đúng bằng")).on_hover_text(tr("Không phân biệt hoa thường. Dùng * hoặc ? làm ký tự đại diện, vd: HEA*"));
+                ui.radio_value(&mut self.mode, MatchMode::Contains, tr("Chứa"));
             });
             ui.end_row();
 
-            ui.label("Cột nhóm / màu:");
+            ui.label(tr("Cột nhóm / màu:"));
             let current = match self.group_col {
                 Some(c) => names.get(c).cloned().unwrap_or_default(),
-                None => "(không chia nhóm)".into(),
+                None => tr("(không chia nhóm)").into(),
             };
             egui::ComboBox::from_id_salt("list-group-col").selected_text(current).width(220.0).show_ui(ui, |ui| {
-                changed |= ui.selectable_value(&mut self.group_col, None, "(không chia nhóm)").changed();
+                changed |= ui.selectable_value(&mut self.group_col, None, tr("(không chia nhóm)")).changed();
                 for (i, n) in names.iter().enumerate() {
                     changed |= ui.selectable_value(&mut self.group_col, Some(i), n).changed();
                 }
@@ -713,7 +714,7 @@ impl ListFilter {
         let found: usize = res.groups.iter().map(|g| g.found).sum();
         ui.add_space(4.0);
         ui.label(
-            RichText::new(format!("Khớp: {} cấu kiện · {found}/{} dòng tìm thấy", all.len(), res.rows))
+            RichText::new(trf!("Khớp: {} cấu kiện · {found}/{} dòng tìm thấy", all.len(), res.rows; found = found))
                 .strong()
                 .color(Color32::from_rgb(30, 100, 200)),
         );
@@ -727,12 +728,12 @@ impl ListFilter {
                             self.colors.insert(g.label.clone(), c);
                         }
                         ui.label(RichText::new(&g.label).strong());
-                        ui.weak(format!("{} cấu kiện · {}/{} dòng", g.elements.len(), g.found, g.rows));
+                        ui.weak(trf!("{} cấu kiện · {}/{} dòng", g.elements.len(), g.found, g.rows));
                         ui.add_enabled_ui(!g.elements.is_empty(), |ui| {
-                            if ui.small_button("🎯").on_hover_text("Chỉ hiện nhóm này").clicked() {
+                            if ui.small_button("🎯").on_hover_text(tr("Chỉ hiện nhóm này")).clicked() {
                                 action = Some(FilterAction::Isolate(g.elements.clone()));
                             }
-                            if ui.small_button("👆").on_hover_text("Chọn nhóm này").clicked() {
+                            if ui.small_button("👆").on_hover_text(tr("Chọn nhóm này")).clicked() {
                                 action = Some(FilterAction::Select(g.elements.clone()));
                             }
                         });
@@ -742,10 +743,10 @@ impl ListFilter {
         }
 
         if !res.missing.is_empty() {
-            egui::CollapsingHeader::new(RichText::new(format!("⚠ Không tìm thấy ({})", res.missing.len())).color(Color32::from_rgb(200, 110, 20)))
+            egui::CollapsingHeader::new(RichText::new(trf!("⚠ Không tìm thấy ({})", res.missing.len())).color(Color32::from_rgb(200, 110, 20)))
                 .id_salt("list-missing")
                 .show(ui, |ui| {
-                    if ui.small_button("📋 Chép danh sách").clicked() {
+                    if ui.small_button(tr("📋 Chép danh sách")).clicked() {
                         ui.ctx().copy_text(res.missing.join("\n"));
                     }
                     egui::ScrollArea::vertical().id_salt("list-missing-scroll").max_height(140.0).show(ui, |ui| {
@@ -753,7 +754,7 @@ impl ListFilter {
                             ui.label(v);
                         }
                         if res.missing.len() > 500 {
-                            ui.weak(format!("… và {} giá trị nữa", res.missing.len() - 500));
+                            ui.weak(trf!("… và {} giá trị nữa", res.missing.len() - 500));
                         }
                     });
                 });
@@ -761,16 +762,16 @@ impl ListFilter {
 
         ui.add_enabled_ui(!all.is_empty(), |ui| {
             ui.horizontal_wrapped(|ui| {
-                if ui.button("🎯 Chỉ hiện").clicked() {
+                if ui.button(tr("🎯 Chỉ hiện")).clicked() {
                     action = Some(FilterAction::Isolate(all.clone()));
                 }
-                if ui.button("🙈 Ẩn").clicked() {
+                if ui.button(tr("🙈 Ẩn")).clicked() {
                     action = Some(FilterAction::Hide(all.clone()));
                 }
-                if ui.button("👻 Trong suốt phần còn lại").clicked() {
+                if ui.button(tr("👻 Trong suốt phần còn lại")).clicked() {
                     action = Some(FilterAction::GhostOthers(all.clone()));
                 }
-                if ui.button("👆 Chọn").clicked() {
+                if ui.button(tr("👆 Chọn")).clicked() {
                     action = Some(FilterAction::Select(all.clone()));
                 }
             });
@@ -778,7 +779,7 @@ impl ListFilter {
                 if self.group_col.is_none() {
                     ui.color_edit_button_srgb(&mut self.color);
                 }
-                let label = if self.group_col.is_some() { "🎨 Tô màu theo nhóm" } else { "🎨 Tô màu" };
+                let label = if self.group_col.is_some() { tr("🎨 Tô màu theo nhóm") } else { tr("🎨 Tô màu") };
                 if ui.button(label).clicked() {
                     let res = self.matched(m).clone();
                     action = Some(FilterAction::ColorGroups(res.groups.into_iter().map(|g| (g.elements, g.color)).collect()));
@@ -786,10 +787,10 @@ impl ListFilter {
             });
         });
         ui.horizontal_wrapped(|ui| {
-            if ui.button("🧽 Bỏ màu đã tô").clicked() {
+            if ui.button(tr("🧽 Bỏ màu đã tô")).clicked() {
                 action = Some(FilterAction::ClearColors);
             }
-            if ui.button("↺ Bỏ lọc").on_hover_text("Hiện lại tất cả, bỏ trong suốt").clicked() {
+            if ui.button(tr("↺ Bỏ lọc")).on_hover_text(tr("Hiện lại tất cả, bỏ trong suốt")).clicked() {
                 action = Some(FilterAction::Reset);
             }
         });
