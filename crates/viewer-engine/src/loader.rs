@@ -131,10 +131,12 @@ fn run(name: String, bytes: Arc<Vec<u8>>, tx: Sender<LoadMsg>, ctx: egui::Contex
             yield_now().await;
         }
         drop(gctx);
+        let mut geometry = acc.finish();
+        geometry.grid_lines = ifc_core::grid::extract(&bytes, parsed.index.clone(), &parsed.model, geometry.origin);
         let loaded = Loaded {
             name,
             model: parsed.model,
-            geometry: acc.finish(),
+            geometry,
             bytes: bytes.clone(),
             seconds: (now() - t0) / 1000.0,
         };

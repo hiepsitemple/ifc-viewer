@@ -243,3 +243,44 @@ fn clipped_solid_keeps_inner_style_color() {
     let v = l.geometry.vertices.iter().find(|v| v.element == wall_1).expect("tường có hình");
     assert_eq!(v.color, [237, 230, 214, 255]);
 }
+
+/// Lưới trục: `IfcGrid` đặt lệch (2, 3, 0) m, hai trục từ `IfcPolyline` 2D và một trục `IfcTrimmedCurve`.
+#[test]
+fn grid_axes_in_model_coordinates() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/nha-mau-2-tang.ifc");
+    let text = std::fs::read_to_string(path).unwrap();
+    let extra = "#99201=IFCCARTESIANPOINT((2.,3.,0.));\n\
+#99202=IFCAXIS2PLACEMENT3D(#99201,$,$);\n\
+#99203=IFCLOCALPLACEMENT(#40,#99202);\n\
+#99211=IFCCARTESIANPOINT((0.,-1.));\n\
+#99212=IFCCARTESIANPOINT((0.,10.));\n\
+#99213=IFCPOLYLINE((#99211,#99212));\n\
+#99214=IFCGRIDAXIS('A',#99213,.T.);\n\
+#99221=IFCCARTESIANPOINT((-1.,0.));\n\
+#99222=IFCCARTESIANPOINT((8.,0.));\n\
+#99223=IFCPOLYLINE((#99221,#99222));\n\
+#99224=IFCGRIDAXIS('1',#99223,.T.);\n\
+#99231=IFCCARTESIANPOINT((-1.,5.));\n\
+#99232=IFCDIRECTION((1.,0.));\n\
+#99233=IFCVECTOR(#99232,1.);\n\
+#99234=IFCLINE(#99231,#99233);\n\
+#99235=IFCTRIMMEDCURVE(#99234,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(9.)),.T.,.PARAMETER.);\n\
+#99236=IFCGRIDAXIS('2',#99235,.T.);\n\
+#99240=IFCGRID('0ggggggggggggggggggggg',$,'Grid',$,$,#99203,$,(#99214),(#99224,#99236),$);\n\
+#99241=IFCRELCONTAINEDINSPATIALSTRUCTURE('0hhhhhhhhhhhhhhhhhhhhh',$,$,$,(#99240),#41);\n";
+    let text = text.replacen("ENDSEC;\nEND-ISO", &format!("{extra}ENDSEC;\nEND-ISO"), 1);
+    assert!(text.contains("#99240"));
+    let l = load(text.as_bytes(), &|_| {}).expect("load");
+    let lines = &l.geometry.grid_lines;
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    let o = l.geometry.origin;
+    let at = |tag: &str| lines.iter().find(|x| x.tag == tag).unwrap();
+    let w = |p: [f32; 3]| [p[0] as f64 + o[0], p[1] as f64 + o[1], p[2] as f64 + o[2]];
+    let close = |a: [f64; 3], b: [f64; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-3);
+    // Tầng 1 đặt tại cao độ của #40.
+    let z = w(at("A").start)[2];
+    assert!(close(w(at("A").start), [2.0, 2.0, z]) && close(w(at("A").end), [2.0, 13.0, z]), "{:?}", at("A"));
+    assert!(close(w(at("1").start), [1.0, 3.0, z]) && close(w(at("1").end), [10.0, 3.0, z]));
+    assert!(close(w(at("2").start), [1.0, 8.0, z]) && close(w(at("2").end), [10.0, 8.0, z]), "{:?}", at("2"));
+    assert_eq!(l.model.element(at("A").element).ifc_type, "IfcGrid");
+}

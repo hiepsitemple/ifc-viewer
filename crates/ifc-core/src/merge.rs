@@ -105,6 +105,14 @@ pub fn append(dst_m: &mut IfcModel, dst_g: &mut ModelGeometry, model: IfcModel, 
     finish_model(dst_m);
 
     // ---- Hình học ----
+    dst_g.grid_lines.extend(geom.grid_lines.into_iter().map(|mut l| {
+        l.element += e0;
+        if moved {
+            l.start = add(l.start);
+            l.end = add(l.end);
+        }
+        l
+    }));
     dst_g.vertices.extend(geom.vertices.into_iter().map(|mut v| {
         if moved {
             v.position = add(v.position);
@@ -203,6 +211,13 @@ pub fn remove(m: &mut IfcModel, g: &mut ModelGeometry, part: &Part) {
         }
     }
     g.failures = std::mem::take(&mut g.failures).into_iter().filter_map(|(e, msg)| map_e(e).map(|e| (e, msg))).collect();
+    g.grid_lines = std::mem::take(&mut g.grid_lines)
+        .into_iter()
+        .filter_map(|mut l| {
+            l.element = map_e(l.element)?;
+            Some(l)
+        })
+        .collect();
     g.bounds = Aabb::EMPTY;
     for b in &g.element_bounds {
         if b.is_valid() {

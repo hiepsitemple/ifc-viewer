@@ -58,11 +58,15 @@ pub struct Prefs {
     pub reopen_last_project: bool,
     /// Ngôn ngữ giao diện (mặc định tiếng Anh).
     pub lang: crate::i18n::Lang,
+    /// Bấm / quét chọn theo cụm lắp ghép (assembly) thay vì từng cấu kiện.
+    pub select_assemblies: bool,
+    /// Hiện lưới trục (`IfcGrid`).
+    pub show_grid: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { ui_scale: 1.0, background: Background::Light, orbit_speed: 1.0, zoom_speed: 1.0, invert_zoom: false, reopen_last_project: false, lang: crate::i18n::Lang::En }
+        Self { ui_scale: 1.0, background: Background::Light, orbit_speed: 1.0, zoom_speed: 1.0, invert_zoom: false, reopen_last_project: false, lang: crate::i18n::Lang::En, select_assemblies: false, show_grid: true }
     }
 }
 

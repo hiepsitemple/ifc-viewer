@@ -94,6 +94,8 @@ pub struct ModelGeometry {
     pub ranges: Vec<MeshRange>,
     /// Phần tử dựng hình lỗi: (chỉ số, thông báo).
     pub failures: Vec<(ElementIndex, String)>,
+    /// Trục lưới (`IfcGrid`), cùng hệ toạ độ với đỉnh.
+    pub grid_lines: Vec<crate::grid::GridLine>,
 }
 
 impl ModelGeometry {

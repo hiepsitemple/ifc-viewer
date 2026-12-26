@@ -44,6 +44,33 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
                 }
             }
             ui.separator();
+            // Chế độ chọn: từng cấu kiện hay cả cụm lắp ghép.
+            let by_assembly = app.prefs.select_assemblies;
+            if ui
+                .add_enabled(has_scene, egui::Button::selectable(!by_assembly, crate::icons::rich(tr("🧊 Cấu kiện"))))
+                .on_hover_text(tr("Bấm / quét chọn từng cấu kiện rời"))
+                .clicked()
+            {
+                app.prefs.select_assemblies = false;
+            }
+            if ui
+                .add_enabled(has_scene, egui::Button::selectable(by_assembly, crate::icons::rich(tr("🧩 Assembly"))))
+                .on_hover_text(tr("Bấm / quét chọn cả cụm lắp ghép (dầm + bản mã + bu lông…)"))
+                .clicked()
+            {
+                app.prefs.select_assemblies = true;
+            }
+            let grid_lines = app.scene.as_ref().map_or(0, |s| s.geometry.grid_lines.len());
+            let grid_hint = if grid_lines > 0 { trf!("Hiện / ẩn lưới trục ({n} trục)"; n = grid_lines) } else { tr("File không có lưới trục").to_owned() };
+            if ui
+                .add_enabled(grid_lines > 0, egui::Button::selectable(app.prefs.show_grid && grid_lines > 0, crate::icons::rich(tr("▦ Lưới trục"))))
+                .on_hover_text(grid_hint)
+                .on_disabled_hover_text(tr("File không có lưới trục"))
+                .clicked()
+            {
+                app.prefs.show_grid = !app.prefs.show_grid;
+            }
+            ui.separator();
             let cut = egui::Button::selectable(app.cut_tool, tr("✂ Kéo cắt"));
             if ui
                 .add_enabled(has_scene, cut)

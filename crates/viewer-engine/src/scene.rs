@@ -272,9 +272,12 @@ impl Scene {
                 }
             }
         }
+        // Chọn một cụm (assembly) hay phần tử cha: tô sáng cả các phần tử con.
         for &s in self.selected.iter().chain(self.multi.iter()) {
-            if (s as usize) < n {
-                rgba[s as usize * 8 + 1] = 255;
+            for d in self.model.descendants(s) {
+                if (d as usize) < n {
+                    rgba[d as usize * 8 + 1] = 255;
+                }
             }
         }
         Some(rgba)
@@ -399,6 +402,23 @@ impl Scene {
             }
         }
         if b.is_valid() { b } else { self.geometry.bounds }
+    }
+
+    /// Cụm lắp ghép ngoài cùng chứa `e` (cha không phải phần tử không gian), hoặc chính `e`.
+    pub fn assembly_of(&self, e: ElementIndex) -> ElementIndex {
+        let mut cur = e;
+        while let Some(p) = self.model.element(cur).parent {
+            if self.model.element(p).is_spatial {
+                break;
+            }
+            cur = p;
+        }
+        cur
+    }
+
+    /// Phần tử thuộc file đang bị tắt (con mắt trong Directory).
+    pub fn in_hidden_file(&self, e: ElementIndex) -> bool {
+        self.hidden_ranges.iter().any(|r| r.contains(&e))
     }
 
     /// Đường từ gốc tới phần tử (để mở cây).

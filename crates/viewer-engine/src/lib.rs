@@ -24,6 +24,7 @@ pub mod filter;
 pub mod measure;
 pub mod notes;
 pub mod gizmo;
+pub mod grid;
 pub mod gpu;
 pub mod io;
 pub mod loader;

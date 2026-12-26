@@ -1244,7 +1244,12 @@ impl ViewerApp {
         if response.drag_stopped() {
             if let (Some((r, crossing)), Some(scene)) = (box_rect.filter(|_| self.box_select.is_some()), &mut self.scene) {
                 if r.width() > 3.0 || r.height() > 3.0 {
-                    let list = box_pick(scene, &vp, rect, r, crossing);
+                    let mut list = box_pick(scene, &vp, rect, r, crossing);
+                    if self.prefs.select_assemblies {
+                        list = list.into_iter().map(|e| scene.assembly_of(e)).collect();
+                        list.sort_unstable();
+                        list.dedup();
+                    }
                     let add = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
                     scene.select_many(list, add);
                     self.dir.selected_files.clear();
@@ -1354,6 +1359,10 @@ impl ViewerApp {
                     }
                 } else {
                     let hit = hit.map(|h| h.element);
+                    let hit = match (&self.scene, self.prefs.select_assemblies) {
+                        (Some(scene), true) => hit.map(|e| scene.assembly_of(e)),
+                        _ => hit,
+                    };
                     let ctrl = ui.input(|i| i.modifiers.command || i.modifiers.ctrl);
                     match (ctrl, hit, &mut self.scene) {
                         // Giữ Ctrl + bấm: thêm / bỏ phần tử khỏi lựa chọn.
@@ -1449,6 +1458,11 @@ impl ViewerApp {
         }
         if let Some((pointer, hit)) = cut_preview {
             gizmo::draw_cut_preview(&painter, &vp, rect, pointer, hit.map(|h| (h.point, h.normal)));
+        }
+        if self.prefs.show_grid {
+            if let Some(scene) = &self.scene {
+                crate::grid::draw(&painter, scene, &vp, rect, self.prefs.background.is_dark());
+            }
         }
         if self.notes.visible {
             let key = self.file_key();

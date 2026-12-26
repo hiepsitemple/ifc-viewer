@@ -16,6 +16,7 @@
 //! ```
 
 pub mod geometry;
+pub mod grid;
 pub mod merge;
 pub mod model;
 pub mod parse;
@@ -60,9 +61,10 @@ pub fn load(content: &[u8], progress: &(dyn Fn(LoadStage) + Sync)) -> Result<Loa
     let parsed = parse_model(content)?;
     progress(LoadStage::Preparing);
     let shared = GeometryShared::prepare(content, parsed.index.clone());
-    let geometry = build_geometry(content, &parsed.model, &parsed.jobs, &shared, &|d, t| {
+    let mut geometry = build_geometry(content, &parsed.model, &parsed.jobs, &shared, &|d, t| {
         progress(LoadStage::Meshing(d, t))
     });
+    geometry.grid_lines = grid::extract(content, parsed.index.clone(), &parsed.model, geometry.origin);
     progress(LoadStage::Done);
     Ok(LoadedModel { model: parsed.model, geometry })
 }

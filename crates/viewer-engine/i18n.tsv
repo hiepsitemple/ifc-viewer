@@ -639,3 +639,10 @@ Tuỳ chỉnh	Custom	Personnalisé	Personalizado	カスタム	Свой
 Đặt lại	Reset	Réinitialiser	Restablecer	リセット	Сбросить
 🎨 Màu và trong suốt	🎨 Colour and transparency	🎨 Couleur et transparence	🎨 Color y transparencia	🎨 色と透明度	🎨 Цвет и прозрачность
 🖼 Dùng ảnh này làm ảnh dự án	🖼 Use as project image	🖼 Utiliser comme image du projet	🖼 Usar como imagen del proyecto	🖼 プロジェクト画像にする	🖼 Сделать изображением проекта
+Bấm / quét chọn cả cụm lắp ghép (dầm + bản mã + bu lông…)	Click / box-select whole assemblies (beam + plates + bolts…)	Cliquer / sélectionner par zone des assemblages entiers (poutre + platines + boulons…)	Clic / selección por área de ensamblajes completos (viga + placas + pernos…)	クリック／範囲選択でアセンブリ全体を選択（梁＋プレート＋ボルト…）	Щелчок / рамка выбирают сборку целиком (балка + пластины + болты…)
+Bấm / quét chọn từng cấu kiện rời	Click / box-select individual parts	Cliquer / sélectionner par zone les pièces individuelles	Clic / selección por área de piezas individuales	クリック／範囲選択で個別の部材を選択	Щелчок / рамка выбирают отдельные детали
+File không có lưới trục	The file has no grid	Le fichier n'a pas de quadrillage	El archivo no tiene rejilla	ファイルに通り芯がありません	В файле нет сетки осей
+Hiện / ẩn lưới trục ({n} trục)	Show / hide grid ({n} axes)	Afficher / masquer le quadrillage ({n} axes)	Mostrar / ocultar rejilla ({n} ejes)	通り芯の表示／非表示（{n} 本）	Показать / скрыть сетку осей ({n} осей)
+▦ Lưới trục	▦ Grid	▦ Quadrillage	▦ Rejilla	▦ 通り芯	▦ Сетка осей
+🧊 Cấu kiện	🧊 Parts	🧊 Pièces	🧊 Piezas	🧊 部材	🧊 Детали
+🧩 Assembly	🧩 Assemblies	🧩 Assemblages	🧩 Ensamblajes	🧩 アセンブリ	🧩 Сборки
