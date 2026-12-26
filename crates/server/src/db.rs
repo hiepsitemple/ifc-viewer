@@ -83,6 +83,12 @@ CREATE TABLE IF NOT EXISTS project_layouts (
     updated    INTEGER NOT NULL,
     updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
+-- Ảnh đại diện của dự án (PNG, chụp từ một view đã lưu).
+CREATE TABLE IF NOT EXISTS project_images (
+    project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    png        BLOB NOT NULL,
+    updated    INTEGER NOT NULL
+);
 "#;
 
 /// Phiên bản dữ liệu (PRAGMA user_version).
@@ -656,6 +662,27 @@ impl Db {
         self.project_layout(project)
     }
 
+    /// Ảnh đại diện của dự án (PNG).
+    pub fn project_image(&self, project: i64) -> DbResult<Option<(Vec<u8>, i64)>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT png, updated FROM project_images WHERE project_id = ?1", [project], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?)
+    }
+
+    /// Đặt (`Some`) hoặc bỏ (`None`) ảnh đại diện của dự án.
+    pub fn set_project_image(&self, project: i64, png: Option<&[u8]>) -> DbResult<()> {
+        match png {
+            Some(b) => self.conn().execute(
+                "INSERT INTO project_images (project_id, png, updated) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(project_id) DO UPDATE SET png = excluded.png, updated = excluded.updated",
+                params![project, b, now()],
+            )?,
+            None => self.conn().execute("DELETE FROM project_images WHERE project_id = ?1", [project])?,
+        };
+        Ok(())
+    }
+
     /// Mọi tài khoản đang hoạt động và mọi nhóm (chỉ tên), để chọn thành viên dự án.
     pub fn people(&self) -> DbResult<People> {
         let conn = self.conn();
@@ -670,11 +697,12 @@ impl Db {
 
     /// Các dự án `user` xem được.
     pub fn projects_for(&self, user: &UserInfo) -> DbResult<Vec<ProjectInfo>> {
-        let rows: Vec<(ProjectRow, Option<String>, Option<String>)> = {
+        let rows: Vec<(ProjectRow, Option<String>, Option<String>, Option<i64>)> = {
             let conn = self.conn();
             let mut st = conn.prepare(
-                "SELECT p.id, p.name, p.folder, p.owner_user, p.owner_team, u.display_name, t.name FROM projects p
+                "SELECT p.id, p.name, p.folder, p.owner_user, p.owner_team, u.display_name, t.name, i.updated FROM projects p
                  LEFT JOIN users u ON u.id = p.owner_user LEFT JOIN teams t ON t.id = p.owner_team
+                 LEFT JOIN project_images i ON i.project_id = p.id
                  ORDER BY p.name COLLATE NOCASE",
             )?;
             st.query_map([], |r| {
@@ -682,18 +710,19 @@ impl Db {
                     ProjectRow { id: r.get(0)?, name: r.get(1)?, folder: r.get(2)?, owner_user: r.get(3)?, owner_team: r.get(4)? },
                     r.get(5)?,
                     r.get(6)?,
+                    r.get(7)?,
                 ))
             })?
             .collect::<Result<_, _>>()?
         };
         let mut out = Vec::new();
-        for (p, user_name, team_name) in rows {
+        for (p, user_name, team_name, image_updated) in rows {
             let Some(role) = self.role_in(user, &p)? else { continue };
             let (kind, owner) = match (p.owner_team, team_name) {
                 (Some(_), Some(t)) => (ProjectKind::Team, t),
                 _ => (ProjectKind::Personal, user_name.unwrap_or_else(|| "?".into())),
             };
-            out.push(ProjectInfo { id: p.id, name: p.name, kind, owner, team_id: p.owner_team, role });
+            out.push(ProjectInfo { id: p.id, name: p.name, kind, owner, team_id: p.owner_team, role, image_updated });
         }
         Ok(out)
     }
@@ -720,6 +749,24 @@ mod tests {
     fn user(db: &Db, name: &str, admin: bool) -> UserInfo {
         // Mã băm giả: test không cần Argon2 thật (chậm).
         db.create_user(name, "", "x", admin).unwrap()
+    }
+
+    #[test]
+    fn project_image_round_trip() {
+        let db = Db::open_in_memory().unwrap();
+        let an = user(&db, "an", false);
+        let p = db.create_project("Nhà An", Some(an.id), None).unwrap();
+        assert_eq!(db.projects_for(&an).unwrap()[0].image_updated, None);
+        db.set_project_image(p.id, Some(b"\x89PNG\r\n\x1a\nabc")).unwrap();
+        assert!(db.projects_for(&an).unwrap()[0].image_updated.is_some());
+        assert_eq!(db.project_image(p.id).unwrap().unwrap().0, b"\x89PNG\r\n\x1a\nabc");
+        // Ghi đè rồi xoá; xoá dự án thì ảnh đi theo.
+        db.set_project_image(p.id, Some(b"\x89PNG\r\n\x1a\nxyz")).unwrap();
+        db.set_project_image(p.id, None).unwrap();
+        assert!(db.project_image(p.id).unwrap().is_none());
+        db.set_project_image(p.id, Some(b"\x89PNG")).unwrap();
+        db.delete_project(p.id).unwrap();
+        assert!(db.project_image(p.id).unwrap().is_none());
     }
 
     #[test]

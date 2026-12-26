@@ -312,7 +312,7 @@ pub async fn create_project(
         return Err(e.into());
     }
     tracing::info!(user = %u.info.username, project = %p.name, "tạo dự án");
-    Ok((StatusCode::CREATED, Json(ProjectInfo { id: p.id, name: p.name, kind, owner, team_id: owner_team, role: Role::Manager })))
+    Ok((StatusCode::CREATED, Json(ProjectInfo { id: p.id, name: p.name, kind, owner, team_id: owner_team, role: Role::Manager, image_updated: None })))
 }
 
 /// Xoá dự án: bỏ khỏi danh sách và chuyển thư mục vào `_projects/_deleted/` (admin lấy lại được qua File Station).
@@ -518,6 +518,55 @@ pub async fn put_layout(
     }
     check_size(&body)?;
     Ok(Json(db(&app)?.set_project_layout(id, u.info.id, &body)?))
+}
+
+/// Ảnh đại diện của dự án (mọi thành viên xem được).
+pub async fn get_project_image(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<Response, AppError> {
+    project_role(&app, &u, id)?;
+    match db(&app)?.project_image(id)? {
+        Some((png, _)) => Ok(([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "private, max-age=60")], png).into_response()),
+        None => Err(AppError::new(StatusCode::NOT_FOUND, "dự án chưa có ảnh")),
+    }
+}
+
+/// Kích thước tối đa của ảnh đại diện.
+const MAX_PROJECT_IMAGE: usize = 2 * 1024 * 1024;
+
+/// Đặt ảnh đại diện (thân là file PNG): người Sửa trở lên.
+pub async fn put_project_image(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+    req: Request,
+) -> Result<StatusCode, AppError> {
+    if project_role(&app, &u, id)? < Role::Editor {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ người Sửa trở lên mới đổi được ảnh dự án"));
+    }
+    let bytes = axum::body::to_bytes(req.into_body(), MAX_PROJECT_IMAGE)
+        .await
+        .map_err(|_| AppError::new(StatusCode::PAYLOAD_TOO_LARGE, "ảnh quá lớn (tối đa 2 MB)"))?;
+    if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "ảnh phải là file PNG"));
+    }
+    db(&app)?.set_project_image(id, Some(&bytes))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Bỏ ảnh đại diện: người Sửa trở lên.
+pub async fn delete_project_image(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<StatusCode, AppError> {
+    if project_role(&app, &u, id)? < Role::Editor {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ người Sửa trở lên mới đổi được ảnh dự án"));
+    }
+    db(&app)?.set_project_image(id, None)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Quyền của người dùng trong dự án `id` (lỗi 404 khi không phải thành viên).

@@ -760,7 +760,7 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, can_delete_remot
 
 /// Menu màu: bảng chọn màu, bên cạnh là thanh kéo độ trong suốt 0–100 %.
 fn color_menu(ui: &mut egui::Ui, item: Item, current: Option<[u8; 3]>, transparency: Option<u8>, cmds: &mut Vec<Cmd>) {
-    ui.menu_button(crate::icons::rich(tr("🎨 Màu hiển thị")), |ui| {
+    ui.menu_button(crate::icons::rich(tr("🎨 Màu và trong suốt")), |ui| {
         let mut out = ColorEdit::default();
         color_transparency_editor(ui, current, transparency, &mut out);
         if let Some(c) = out.color {
@@ -783,36 +783,82 @@ pub struct ColorEdit {
     pub close: bool,
 }
 
-/// Bảng chọn màu + thanh kéo dọc "Trong suốt" 0–100 % (dùng chung cho file, thư mục, loại
-/// IFC, phần tử).
+/// Bảng màu dựng sẵn (6 cột × 5 hàng).
+const PALETTE: [[u8; 3]; 30] = [
+    [0xB5, 0x13, 0x5A], [0xF4, 0x51, 0x1E], [0xFF, 0xF1, 0x3B], [0x0B, 0x80, 0x43], [0x3F, 0x51, 0xB5], [0x1F, 0x1F, 0x2E],
+    [0xE9, 0x1E, 0x9C], [0xEF, 0x6C, 0x00], [0xE4, 0xC4, 0x41], [0x00, 0x96, 0x88], [0x79, 0x86, 0xCB], [0x61, 0x61, 0x6B],
+    [0xD5, 0x00, 0x00], [0xF6, 0x89, 0x1F], [0xC0, 0xCA, 0x33], [0x4E, 0xCD, 0xC4], [0xB3, 0x9D, 0xDB], [0xA8, 0xA8, 0xB0],
+    [0xFF, 0x17, 0x44], [0xF0, 0x93, 0x00], [0x7C, 0xB3, 0x42], [0x03, 0x9B, 0xE5], [0xE1, 0xA0, 0xDC], [0xCF, 0xCF, 0xD4],
+    [0xE6, 0x7C, 0x73], [0xFB, 0xC0, 0x2D], [0x33, 0xB6, 0x79], [0x3F, 0x6F, 0xDF], [0xAD, 0x5C, 0xCF], [0xF0, 0xF0, 0xF5],
+];
+
+/// Bảng chọn màu (lưới màu dựng sẵn + màu tuỳ chỉnh), thanh "Trong suốt" 0–100 % và nút
+/// "Đặt lại" (dùng chung cho file, thư mục, loại IFC, phần tử, lựa chọn).
 pub fn color_transparency_editor(ui: &mut egui::Ui, current: Option<[u8; 3]>, transparency: Option<u8>, out: &mut ColorEdit) {
-    ui.horizontal_top(|ui| {
-        ui.vertical(|ui| {
-            let mut c = current.map(|c| Color32::from_rgb(c[0], c[1], c[2])).unwrap_or(Color32::from_rgb(200, 120, 60));
-            if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
-                out.color = Some(Some([c.r(), c.g(), c.b()]));
+    ui.set_width(250.0);
+    ui.add_space(2.0);
+    ui.label(RichText::new(tr("Màu")).weak());
+    let d = 28.0;
+    egui::Grid::new("color-palette").spacing(egui::vec2(10.0, 10.0)).show(ui, |ui| {
+        for (k, c) in PALETTE.iter().enumerate() {
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(d, d), Sense::click());
+            let col = Color32::from_rgb(c[0], c[1], c[2]);
+            let p = ui.painter();
+            let on = current == Some(*c);
+            if on || r.hovered() {
+                p.circle_filled(rect.center(), d * 0.5 + 3.0, Color32::from_gray(if on { 215 } else { 232 }));
             }
-            if current.is_some() && ui.button(tr("Bỏ màu (dùng màu gốc)")).clicked() {
-                out.color = Some(None);
-                out.close = true;
+            p.circle_filled(rect.center(), d * 0.5 - 2.0, col);
+            if c.iter().all(|v| *v > 230) {
+                p.circle_stroke(rect.center(), d * 0.5 - 2.0, egui::Stroke::new(1.0, Color32::from_gray(205)));
             }
-        });
-        ui.separator();
-        ui.vertical(|ui| {
-            ui.label(tr("Trong suốt"));
-            let mut t = transparency.unwrap_or(0) as f32;
-            // Thanh dọc dài bằng bảng chọn màu (độ dài thanh trượt lấy theo slider_width).
-            ui.spacing_mut().slider_width = 150.0;
-            let slider = egui::Slider::new(&mut t, 0.0..=100.0).vertical().suffix(" %").integer();
-            if ui.add(slider).changed() {
-                let t = t.round() as u8;
-                out.transparency = Some((t > 0).then_some(t));
+            if r.clicked() {
+                out.color = Some(Some(*c));
             }
-            if transparency.is_some_and(|t| t > 0) && ui.small_button("0 %").on_hover_text(tr("Bỏ trong suốt")).clicked() {
-                out.transparency = Some(None);
+            if k % 6 == 5 {
+                ui.end_row();
             }
-        });
+        }
     });
+    ui.add_space(6.0);
+    ui.label(RichText::new(tr("Tuỳ chỉnh")).weak());
+    let id = ui.make_persistent_id("custom-color-open");
+    let mut open = ui.data(|m| m.get_temp::<bool>(id)).unwrap_or(false);
+    let custom = current.filter(|c| !PALETTE.contains(c));
+    ui.horizontal(|ui| {
+        let plus = RichText::new(egui_phosphor::fill::PLUS_CIRCLE).size(26.0);
+        if ui.add(egui::Button::new(plus).frame(false)).on_hover_text(tr("Chọn màu khác")).clicked() {
+            open = !open;
+        }
+        if let Some(c) = custom {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(d, d), Sense::hover());
+            ui.painter().circle_filled(rect.center(), d * 0.5 + 3.0, Color32::from_gray(215));
+            ui.painter().circle_filled(rect.center(), d * 0.5 - 2.0, Color32::from_rgb(c[0], c[1], c[2]));
+        }
+    });
+    if open {
+        let mut c = current.map(|c| Color32::from_rgb(c[0], c[1], c[2])).unwrap_or(Color32::from_rgb(200, 120, 60));
+        if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
+            out.color = Some(Some([c.r(), c.g(), c.b()]));
+        }
+    }
+    ui.data_mut(|m| m.insert_temp(id, open));
+    ui.add_space(8.0);
+    ui.label(RichText::new(tr("Trong suốt")).weak());
+    let mut t = transparency.unwrap_or(0) as f32;
+    ui.spacing_mut().slider_width = 200.0;
+    if ui.add(egui::Slider::new(&mut t, 0.0..=100.0).suffix(" %").integer()).changed() {
+        let t = t.round() as u8;
+        out.transparency = Some((t > 0).then_some(t));
+    }
+    ui.add_space(6.0);
+    ui.separator();
+    let reset = egui::Button::new(tr("Đặt lại")).min_size(egui::vec2(ui.available_width(), 30.0));
+    if ui.add_enabled(current.is_some() || transparency.is_some_and(|t| t > 0), reset).on_hover_text(tr("Dùng lại màu gốc, bỏ trong suốt")).clicked() {
+        out.color = Some(None);
+        out.transparency = Some(None);
+        out.close = true;
+    }
 }
 
 fn rename_box(ui: &mut egui::Ui, text: &mut String, cmds: &mut Vec<Cmd>) {

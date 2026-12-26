@@ -125,6 +125,8 @@ pub enum ViewAction {
     Update(usize),
     Delete(usize),
     Rename(usize, String),
+    /// Lấy ảnh của view làm ảnh đại diện dự án.
+    ProjectImage(usize),
     /// Vẽ ảnh thu nhỏ còn thiếu của view `i`.
     Thumb(usize),
 }
@@ -136,7 +138,7 @@ pub struct StripState {
 }
 
 /// Vẽ dải view trong vùng `rect` (đáy khung 3D). Trả về thao tác nếu có.
-pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState) -> Option<ViewAction> {
+pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState, can_set_project_image: bool) -> Option<ViewAction> {
     let mut action = None;
     if ui
         .button(crate::icons::rich(tr("📷 Lưu view hiện tại")))
@@ -178,6 +180,15 @@ pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState) 
                             action = Some(ViewAction::Update(i));
                             ui.close();
                         }
+                        if can_set_project_image
+                            && ui
+                                .button(crate::icons::rich(tr("🖼 Dùng ảnh này làm ảnh dự án")))
+                                .on_hover_text(tr("Hiện trên thẻ dự án ở trang danh sách dự án"))
+                                .clicked()
+                        {
+                            action = Some(ViewAction::ProjectImage(i));
+                            ui.close();
+                        }
                         if ui.button(crate::icons::rich(tr("🗑 Xoá"))).clicked() {
                             action = Some(ViewAction::Delete(i));
                             ui.close();
@@ -186,13 +197,24 @@ pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState) 
                     match &mut state.renaming {
                         Some((ri, text)) if *ri == i => {
                             let r = ui.add(egui::TextEdit::singleline(text).desired_width(size.x));
-                            r.request_focus();
-                            if r.lost_focus() {
+                            // Chỉ giành focus ở khung hình đầu: giành mỗi khung hình thì ô không bao
+                            // giờ "mất focus", Enter / bấm ra ngoài không lưu được tên.
+                            let started = ui.make_persistent_id(("view-rename-started", i));
+                            let first = !ui.data(|m| m.get_temp::<bool>(started).unwrap_or(false));
+                            if first {
+                                r.request_focus();
+                                ui.data_mut(|m| m.insert_temp(started, true));
+                            }
+                            let esc = ui.input(|k| k.key_pressed(egui::Key::Escape));
+                            let enter = ui.input(|k| k.key_pressed(egui::Key::Enter));
+                            // Khung hình đầu: cú bấm mục "Đổi tên" trong menu không tính là bấm ra ngoài.
+                            if esc || enter || (!first && (r.lost_focus() || r.clicked_elsewhere())) {
                                 let name = text.trim().to_owned();
-                                if !name.is_empty() && !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                if !esc && !name.is_empty() && name != v.name {
                                     action = Some(ViewAction::Rename(i, name));
                                 }
                                 state.renaming = None;
+                                ui.data_mut(|m| m.remove::<bool>(started));
                             }
                         }
                         _ => {

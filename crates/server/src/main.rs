@@ -144,6 +144,10 @@ pub fn build_router(cfg: Arc<App>) -> Router {
         .route(&format!("{API_PROJECTS}/{{id}}/items/{{item}}/reply"), post(accounts::reply_shared_item))
         .route(&format!("{API_PROJECTS}/{{id}}/layout"), get(accounts::get_layout).put(accounts::put_layout))
         .route(
+            &format!("{API_PROJECTS}/{{id}}/image"),
+            get(accounts::get_project_image).put(accounts::put_project_image).delete(accounts::delete_project_image),
+        )
+        .route(
             &project_file,
             get(accounts::get_project_file)
                 .put(accounts::put_project_file)

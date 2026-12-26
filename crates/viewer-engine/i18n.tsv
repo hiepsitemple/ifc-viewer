@@ -628,3 +628,14 @@ Chuột phải: xoay · Lăn: zoom · F: vừa khung	Right: orbit · Wheel: zoom
  (dừng ở {LIMIT} — thu hẹp nhóm hoặc tăng dung sai)	 (stopped at {LIMIT} — narrow the groups or raise the tolerance)	 (arrêt à {LIMIT} — réduisez les groupes ou augmentez la tolérance)	 (detenido en {LIMIT}: reduce los grupos o aumenta la tolerancia)	（{LIMIT} 件で停止 — グループを絞るか許容値を上げてください）	 (остановлено на {LIMIT} — сузьте группы или увеличьте допуск)
 📊 Xuất	📊 Export	📊 Export	📊 Exportar	📊 エクスポート	📊 Экспорт
 Mở một mô hình để xuất dữ liệu.	Open a model to export its data.	Ouvrez un modèle pour exporter ses données.	Abra un modelo para exportar sus datos.	データを出力するにはモデルを開いてください。	Откройте модель, чтобы экспортировать данные.
+Chọn màu khác	Pick another colour	Choisir une autre couleur	Elegir otro color	別の色を選ぶ	Выбрать другой цвет
+Dùng lại màu gốc, bỏ trong suốt	Restore the original colour and remove transparency	Rétablir la couleur d'origine et supprimer la transparence	Restaurar el color original y quitar la transparencia	元の色に戻し、透明度を解除	Вернуть исходный цвет и убрать прозрачность
+Hiện trên thẻ dự án ở trang danh sách dự án	Shown on the project card in the project list	Affichée sur la carte du projet dans la liste des projets	Se muestra en la tarjeta del proyecto en la lista de proyectos	プロジェクト一覧のカードに表示されます	Показывается на карточке проекта в списке проектов
+Không tạo được ảnh: {e}	Could not create the image: {e}	Impossible de créer l'image : {e}	No se pudo crear la imagen: {e}	画像を作成できません: {e}	Не удалось создать изображение: {e}
+Màu	Colour	Couleur	Color	色	Цвет
+Tuỳ chỉnh	Custom	Personnalisé	Personalizado	カスタム	Свой
+Đang lưu ảnh dự án…	Saving project image…	Enregistrement de l'image du projet…	Guardando la imagen del proyecto…	プロジェクト画像を保存中…	Сохранение изображения проекта…
+Đã đặt ảnh dự án	Project image set	Image du projet définie	Imagen del proyecto establecida	プロジェクト画像を設定しました	Изображение проекта установлено
+Đặt lại	Reset	Réinitialiser	Restablecer	リセット	Сбросить
+🎨 Màu và trong suốt	🎨 Colour and transparency	🎨 Couleur et transparence	🎨 Color y transparencia	🎨 色と透明度	🎨 Цвет и прозрачность
+🖼 Dùng ảnh này làm ảnh dự án	🖼 Use as project image	🖼 Utiliser comme image du projet	🖼 Usar como imagen del proyecto	🖼 プロジェクト画像にする	🖼 Сделать изображением проекта

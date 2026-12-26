@@ -242,7 +242,19 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
                     for p in list {
-                        if project_card(ui, p).clicked() {
+                        // Tải ảnh đại diện khi chưa có hoặc đã đổi.
+                        let image = match p.image_updated {
+                            Some(u) => match app.server.project_images.get(&p.id) {
+                                Some((v, t)) if *v == u => t.clone(),
+                                _ => {
+                                    app.server.project_images.insert(p.id, (u, None));
+                                    app.io.get_project_image(&app.server.settings, p.id, u);
+                                    None
+                                }
+                            },
+                            None => None,
+                        };
+                        if project_card(ui, p, image.as_ref()).clicked() {
                             open = Some(p.id);
                         }
                     }
@@ -255,8 +267,8 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
     });
 }
 
-fn project_card(ui: &mut egui::Ui, p: &ProjectInfo) -> egui::Response {
-    let size = Vec2::new(230.0, 104.0);
+fn project_card(ui: &mut egui::Ui, p: &ProjectInfo, image: Option<&egui::TextureHandle>) -> egui::Response {
+    let size = Vec2::new(240.0, 196.0);
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
     let hovered = resp.hovered();
     let dark = ui.visuals().dark_mode;
@@ -268,32 +280,26 @@ fn project_card(ui: &mut egui::Ui, p: &ProjectInfo) -> egui::Response {
     };
     let border = if hovered { Color32::from_rgb(40, 110, 205) } else { ui.visuals().widgets.noninteractive.bg_stroke.color };
     let painter = ui.painter();
-    painter.rect(rect, 10.0, fill, Stroke::new(if hovered { 2.0 } else { 1.0 }, border), egui::StrokeKind::Inside);
-    let icon = match p.kind {
-        ProjectKind::Personal | ProjectKind::Common => "\u{E24A}",
-        ProjectKind::Team => "\u{E4D6}",
-    };
+    painter.rect(rect, 10.0, fill, Stroke::NONE, egui::StrokeKind::Inside);
+    // Ảnh (16:9) ở trên, tên dự án ở dưới.
+    let img = Rect::from_min_size(rect.min, Vec2::new(rect.width(), rect.width() * 9.0 / 16.0));
+    let radius = egui::CornerRadius { nw: 10, ne: 10, sw: 0, se: 0 };
+    match image {
+        Some(t) => {
+            egui::Image::new((t.id(), img.size())).corner_radius(radius).paint_at(ui, img);
+        }
+        None => {
+            let bg = if dark { Color32::from_rgb(55, 62, 76) } else { Color32::from_rgb(226, 234, 245) };
+            painter.rect_filled(img, radius, bg);
+            let c = if dark { Color32::from_rgb(120, 135, 160) } else { Color32::from_rgb(150, 170, 200) };
+            painter.text(img.center(), egui::Align2::CENTER_CENTER, egui_phosphor::fill::BUILDINGS, egui::FontId::proportional(44.0), c);
+        }
+    }
     let text = ui.visuals().text_color();
-    let weak = ui.visuals().weak_text_color();
-    painter.text(rect.min + Vec2::new(16.0, 18.0), egui::Align2::LEFT_TOP, icon, egui::FontId::proportional(25.0), text);
-    let name = painter.layout(p.name.clone(), egui::FontId::proportional(17.0), text, rect.width() - 64.0);
-    painter.galley(rect.min + Vec2::new(50.0, 16.0), name, text);
-    let owner = match p.kind {
-        ProjectKind::Personal | ProjectKind::Common => trf!("Cá nhân · {}", p.owner),
-        ProjectKind::Team => trf!("Nhóm {}", p.owner),
-    };
-    painter.text(Pos2::new(rect.left() + 16.0, rect.bottom() - 14.0), egui::Align2::LEFT_BOTTOM, owner, egui::FontId::proportional(14.0), weak);
-    // Huy hiệu quyền
-    let badge = crate::i18n::role(p.role);
-    let g = painter.layout_no_wrap(badge.to_owned(), egui::FontId::proportional(13.0), Color32::WHITE);
-    let br = Rect::from_min_size(Pos2::new(rect.right() - g.size().x - 26.0, rect.bottom() - 30.0), g.size() + Vec2::new(12.0, 6.0));
-    let badge_color = match p.role {
-        Role::Viewer => Color32::from_rgb(120, 130, 145),
-        Role::Editor => Color32::from_rgb(40, 150, 100),
-        Role::Manager => Color32::from_rgb(40, 110, 205),
-    };
-    painter.rect_filled(br, 8.0, badge_color);
-    painter.galley(br.min + Vec2::new(6.0, 3.0), g, Color32::WHITE);
+    let name = painter.layout(p.name.clone(), egui::FontId::proportional(16.0), text, rect.width() - 24.0);
+    let name_top = img.bottom() + (rect.bottom() - img.bottom() - name.size().y) / 2.0;
+    painter.galley(Pos2::new(rect.left() + 12.0, name_top), name, text);
+    painter.rect_stroke(rect, 10.0, Stroke::new(if hovered { 2.0 } else { 1.0 }, border), egui::StrokeKind::Inside);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Bấm để mở dự án"))
 }
 

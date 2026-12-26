@@ -4243,6 +4243,7 @@ dependencies = [
  "ifc-core",
  "js-sys",
  "log",
+ "png",
  "rfd",
  "rust_xlsxwriter",
  "rustc-hash 2.1.5",

@@ -116,6 +116,8 @@ pub struct ServerState {
     /// Người đang đăng nhập (khi server bật tài khoản).
     pub me: Option<api_types::Me>,
     pub projects: Vec<api_types::ProjectInfo>,
+    /// Ảnh đại diện dự án đã tải: id → (phiên bản, ảnh; None khi đang tải hoặc lỗi).
+    pub project_images: std::collections::HashMap<i64, (i64, Option<egui::TextureHandle>)>,
     /// Ô nhập của khung đăng nhập.
     pub login_user: String,
     pub login_password: String,
@@ -211,6 +213,8 @@ pub struct ViewerApp {
     strip: StripState,
     /// Thao tác trên dải view, xử lý ở khung hình kế tiếp (trước khi vẽ).
     view_action: Option<ViewAction>,
+    /// Ảnh dự án đang đọc từ GPU: (dự án, ảnh).
+    project_capture: Option<(i64, crate::gpu::Capture)>,
     /// Tay nắm mặt cắt đang được kéo.
     gizmo_drag: Option<Handle>,
     /// Mặt cắt đang được chọn (bấm vào nét viền hoặc tay nắm): khi đó tô nền bên trong.
@@ -279,10 +283,10 @@ enum Cmd {
     FitAll,
     SectionOff,
     SaveView,
+    ColorSelection(Option<[u8; 3]>),
+    AlphaSelection(Option<u8>),
     ColorElement(ifc_core::ElementIndex, Option<[u8; 3]>),
-    ColorType(String, Option<[u8; 3]>),
     AlphaElement(ifc_core::ElementIndex, Option<u8>),
-    AlphaType(String, Option<u8>),
     ClearColors,
     ClearGhost,
     /// Thao tác trên mọi phần tử đang chọn (chọn nhiều).
@@ -349,6 +353,7 @@ impl ViewerApp {
             views,
             strip: StripState::default(),
             view_action: None,
+            project_capture: None,
             gizmo_drag: None,
             section_selected: false,
             cut_tool: false,
@@ -687,6 +692,10 @@ impl ViewerApp {
                             self.notify(tr("Đã đổi mật khẩu"), false);
                         }
                         (Action::LogoutOthers, Ok(())) => self.notify(tr("Đã đăng xuất các thiết bị khác"), false),
+                        (Action::ProjectImage, Ok(())) => {
+                            self.notify(tr("Đã đặt ảnh dự án"), false);
+                            self.io.fetch_projects(&self.server.settings);
+                        }
                         (Action::Team(msg), Ok(())) => {
                             self.notify(msg, false);
                             self.io.fetch_me(&self.server.settings);
@@ -775,6 +784,12 @@ impl ViewerApp {
                 IoEvent::SharedCreated { project, local, result } => self.on_shared_created(project, local, result),
                 IoEvent::SharedUpdated(p, r) => self.on_shared_updated(p, r),
                 IoEvent::SharedLayout(p, r) => self.on_shared_layout(p, r),
+                IoEvent::ProjectImage { id, updated, result } => {
+                    let tex = result.ok().and_then(|b| decode_png(&b).ok()).map(|img| {
+                        ctx.load_texture(format!("project-image-{id}-{updated}"), img, egui::TextureOptions::LINEAR)
+                    });
+                    self.server.project_images.insert(id, (updated, tex));
+                }
                 IoEvent::Error(e) => {
                     self.server.busy = false;
                     self.notify(e, true);
@@ -1155,6 +1170,10 @@ impl ViewerApp {
         if let Some(action) = self.view_action.take() {
             self.apply_view_action(action, frame, ui.ctx().pixels_per_point());
         }
+        if self.project_capture.is_some() {
+            self.poll_project_capture(frame);
+            ui.ctx().request_repaint();
+        }
 
         // ---- Thao tác ----
         let vp = self.camera.view_proj(aspect);
@@ -1522,8 +1541,9 @@ impl ViewerApp {
             ui.weak(tr("Mở mô hình để lưu view."));
             return;
         };
+        let can_image = self.server.settings.accounts && self.server.settings.project > 0 && self.server.can_edit();
         let list = self.views.by_file.entry(key).or_default();
-        if let Some(a) = views::panel_ui(ui, list, &mut self.strip) {
+        if let Some(a) = views::panel_ui(ui, list, &mut self.strip, can_image) {
             self.view_action = Some(a);
             ui.ctx().request_repaint();
         }
@@ -1594,6 +1614,14 @@ impl ViewerApp {
                     }
                 }
             }
+            ViewAction::ProjectImage(i) => {
+                let Some(v) = self.views.by_file.get(&key).and_then(|l| l.get(i)).cloned() else { return };
+                let project = self.server.settings.project;
+                if let Some(c) = self.capture_view(&v, rs) {
+                    self.project_capture = Some((project, c));
+                    self.notify(tr("Đang lưu ảnh dự án…"), false);
+                }
+            }
             ViewAction::Rename(i, name) => {
                 let author = self.views.by_file.get(&key).and_then(|l| l.get(i)).map(|v| v.author_id);
                 if author.is_some_and(|a| !self.can_edit_shared(a)) {
@@ -1605,6 +1633,39 @@ impl ViewerApp {
                     self.push_view(uid);
                 }
             }
+        }
+    }
+
+    /// Chụp view `v` thành ảnh (đọc từ GPU về), cho ảnh đại diện dự án.
+    fn capture_view(&mut self, v: &SavedView, rs: Option<&egui_wgpu::RenderState>) -> Option<crate::gpu::Capture> {
+        let (Some(gpu), Some(rs), Some(scene)) = (&mut self.gpu, rs, &mut self.scene) else { return None };
+        let current = SavedView::capture(String::new(), &self.camera, self.section, scene);
+        let mut cam = self.camera.clone();
+        let mut section = self.section;
+        v.restore(&mut cam, &mut section, scene);
+        if let Some(state) = scene.take_state_update() {
+            gpu.write_state(&rs.queue, &state);
+        }
+        let size = PROJECT_IMAGE;
+        let g = make_globals(&cam, &section, size[0] as f32 / size[1] as f32);
+        let c = gpu.capture(rs, size, &g, self.prefs.background.rgba());
+        let (mut c2, mut s2) = (self.camera.clone(), self.section);
+        current.restore(&mut c2, &mut s2, scene);
+        Some(c)
+    }
+
+    /// Ảnh đang đọc từ GPU xong thì nén PNG và gửi lên server.
+    fn poll_project_capture(&mut self, frame: &eframe::Frame) {
+        let Some((project, c)) = &self.project_capture else { return };
+        let Some(rs) = frame.wgpu_render_state() else { return };
+        let Some(rgba) = c.try_take(&rs.device) else {
+            return;
+        };
+        let (project, size) = (*project, c.size());
+        self.project_capture = None;
+        match encode_png(&rgba, size) {
+            Ok(png) => self.io.put_project_image(&self.server.settings, project, png),
+            Err(e) => self.notify(trf!("Không tạo được ảnh: {e}"; e = e), true),
         }
     }
 
@@ -1645,8 +1706,11 @@ impl ViewerApp {
                 ui.close();
             }
         };
-        if let Some(e) = target.element.filter(|e| scene.multi_selection() && scene.is_selected(*e)) {
-            let n = scene.selection_elements().len();
+        // Chọn nhiều: chỉ có lệnh cho cả lựa chọn (không có lệnh cho riêng một phần tử).
+        let multi = target.element.filter(|e| scene.multi_selection() && scene.is_selected(*e));
+        if let Some(e) = multi {
+            let sel = scene.selection_elements();
+            let n = sel.len();
             ui.label(egui::RichText::new(trf!("{n} phần tử đang chọn"; n = n)).strong());
             item(ui, tr("🎯 Chỉ hiện các phần tử đang chọn"), Cmd::IsolateSelection);
             item(ui, tr("🙈 Ẩn các phần tử đang chọn"), Cmd::HideSelection);
@@ -1655,8 +1719,17 @@ impl ViewerApp {
             item(ui, tr("📊 Xuất Excel các phần tử đang chọn…"), Cmd::ExportSelection);
             item(ui, tr("📝 Thêm ghi chú cho các phần tử đang chọn…"), Cmd::AddNoteSelection(e, target.point));
             ui.separator();
+            let first = sel.first().copied().unwrap_or(e);
+            let edit = color_menu(ui, tr("🎨 Màu và trong suốt"), scene.custom_color(first), scene.element_transparency.get(&first).copied());
+            if let Some(c) = edit.color {
+                color_cmd = Some(Cmd::ColorSelection(c));
+            }
+            if let Some(t) = edit.transparency {
+                color_cmd = Some(Cmd::AlphaSelection(t));
+            }
+            ui.separator();
         }
-        if let Some(e) = target.element {
+        if let Some(e) = target.element.filter(|_| multi.is_none()) {
             let el = scene.model.element(e);
             ui.label(egui::RichText::new(el.label()).strong());
             ui.weak(&el.ifc_type);
@@ -1681,26 +1754,16 @@ impl ViewerApp {
             }
             item(ui, tr("📊 Xuất Excel phần tử này…"), Cmd::ExportSelection);
             ui.separator();
-            let note_label = if scene.multi_selection() && scene.is_selected(e) { tr("📝 Thêm ghi chú cho riêng phần tử này…") } else { tr("📝 Thêm ghi chú…") };
-            item(ui, note_label, Cmd::AddNote(e, target.point));
+            item(ui, tr("📝 Thêm ghi chú…"), Cmd::AddNote(e, target.point));
             ui.separator();
             let own = scene.element_colors.get(&e).copied();
             let own_t = scene.element_transparency.get(&e).copied();
-            let edit = color_menu(ui, tr("🎨 Màu / trong suốt phần tử này"), own, own_t);
+            let edit = color_menu(ui, tr("🎨 Màu và trong suốt"), own, own_t);
             if let Some(c) = edit.color {
                 color_cmd = Some(Cmd::ColorElement(e, c));
             }
             if let Some(t) = edit.transparency {
                 color_cmd = Some(Cmd::AlphaElement(e, t));
-            }
-            let by_type = self.type_colors.get(&el.ifc_type).copied();
-            let type_t = self.type_transparency.get(&el.ifc_type).copied();
-            let edit = color_menu(ui, &trf!("🎨 Màu / trong suốt cho tất cả {}", el.ifc_type), by_type, type_t);
-            if let Some(c) = edit.color {
-                color_cmd = Some(Cmd::ColorType(el.ifc_type.clone(), c));
-            }
-            if let Some(t) = edit.transparency {
-                color_cmd = Some(Cmd::AlphaType(el.ifc_type.clone(), t));
             }
             ui.separator();
         }
@@ -1721,22 +1784,6 @@ impl ViewerApp {
 
     fn run_cmd(&mut self, cmd: Cmd) {
         match cmd {
-            Cmd::ColorType(t, c) => {
-                match c {
-                    Some(c) => self.type_colors.insert(t, c),
-                    None => self.type_colors.remove(&t),
-                };
-                self.apply_type_colors();
-                return;
-            }
-            Cmd::AlphaType(t, a) => {
-                match a {
-                    Some(a) => self.type_transparency.insert(t, a),
-                    None => self.type_transparency.remove(&t),
-                };
-                self.apply_type_colors();
-                return;
-            }
             Cmd::FitSelection => {
                 self.fit_view();
                 return;
@@ -1859,11 +1906,36 @@ impl ViewerApp {
                 scene.select(None);
                 scene.touch();
             }
+            // Màu áp cho cả phần tử con (cụm lắp ghép Tekla: dầm + bản mã + bu lông).
             Cmd::ColorElement(e, c) => {
-                match c {
-                    Some(c) => scene.element_colors.insert(e, c),
-                    None => scene.element_colors.remove(&e),
-                };
+                for t in scene.model.descendants(e) {
+                    match c {
+                        Some(c) => scene.element_colors.insert(t, c),
+                        None => scene.element_colors.remove(&t),
+                    };
+                }
+                scene.touch();
+            }
+            Cmd::ColorSelection(c) => {
+                for s in scene.selection_elements() {
+                    for t in scene.model.descendants(s) {
+                        match c {
+                            Some(c) => scene.element_colors.insert(t, c),
+                            None => scene.element_colors.remove(&t),
+                        };
+                    }
+                }
+                scene.touch();
+            }
+            Cmd::AlphaSelection(a) => {
+                for s in scene.selection_elements() {
+                    for t in scene.model.descendants(s) {
+                        match a {
+                            Some(a) => scene.element_transparency.insert(t, a),
+                            None => scene.element_transparency.remove(&t),
+                        };
+                    }
+                }
                 scene.touch();
             }
             _ => {}
@@ -2120,4 +2192,42 @@ mod web_drag {
     pub fn last_pos() -> Option<egui::Pos2> {
         POS.with(|p| p.get()).map(|(x, y)| egui::pos2(x, y))
     }
+}
+
+/// Kích thước ảnh đại diện dự án (điểm ảnh).
+const PROJECT_IMAGE: [u32; 2] = [640, 360];
+
+/// Nén ảnh RGBA thành PNG (bỏ kênh alpha: nền đã đục).
+fn encode_png(rgba: &[u8], size: [u32; 2]) -> Result<Vec<u8>, String> {
+    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let mut out = Vec::new();
+    {
+        let mut enc = png::Encoder::new(&mut out, size[0], size[1]);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut w = enc.write_header().map_err(|e| e.to_string())?;
+        w.write_image_data(&rgb).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
+/// Giải nén PNG thành ảnh cho egui.
+pub(crate) fn decode_png(bytes: &[u8]) -> Result<egui::ColorImage, String> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut r = dec.read_info().map_err(|e| e.to_string())?;
+    let mut buf = vec![0; r.output_buffer_size().ok_or("ảnh quá lớn")?];
+    let info = r.next_frame(&mut buf).map_err(|e| e.to_string())?;
+    let px = &buf[..info.buffer_size()];
+    let size = [info.width as usize, info.height as usize];
+    Ok(match info.color_type {
+        png::ColorType::Rgba => egui::ColorImage::from_rgba_unmultiplied(size, px),
+        png::ColorType::Rgb => egui::ColorImage::from_rgb(size, px),
+        png::ColorType::Grayscale => egui::ColorImage::from_gray(size, px),
+        png::ColorType::GrayscaleAlpha => {
+            let rgba: Vec<u8> = px.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0], p[1]]).collect();
+            egui::ColorImage::from_rgba_unmultiplied(size, &rgba)
+        }
+        png::ColorType::Indexed => return Err("bảng màu chưa được mở rộng".into()),
+    })
 }

@@ -63,7 +63,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
     if (st.g < 0.5 && st.b > 0.5) {
         ghost = 1.0;
     }
-    out.flags = vec4<f32>(st.g, ghost, st.a, 0.0);
+    out.flags = vec4<f32>(st.g, ghost, st.a, custom.a);
     return out;
 }
 
@@ -82,7 +82,8 @@ fn shade(in: VertexOut, front: bool) -> vec4<f32> {
     var base = pow(in.color.rgb, vec3<f32>(2.2));
     var alpha = in.color.a;
     if (in.flags.x > 0.5) {
-        base = mix(base, g.highlight.rgb, 0.65);
+        // Phần tử có màu tuỳ chỉnh: tô sáng nhẹ để vẫn thấy màu đã chọn.
+        base = mix(base, g.highlight.rgb, select(0.65, 0.3, in.flags.w > 0.5));
         alpha = max(alpha, 0.85);
     }
     var n = normalize(in.normal);

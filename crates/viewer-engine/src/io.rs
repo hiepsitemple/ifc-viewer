@@ -49,6 +49,8 @@ pub enum IoEvent {
     SharedCreated { project: i64, local: u64, result: Result<api_types::SharedItem, String> },
     SharedUpdated(i64, Result<api_types::SharedItem, String>),
     SharedLayout(i64, Result<api_types::ProjectLayout, String>),
+    /// Ảnh đại diện của dự án `id` (PNG), phiên bản `updated`.
+    ProjectImage { id: i64, updated: i64, result: Result<Vec<u8>, String> },
     Error(String),
 }
 
@@ -64,6 +66,8 @@ pub enum Action {
     Admin(String),
     /// Thành viên nhóm tự sửa nhóm: tải lại thông tin người đang đăng nhập.
     Team(String),
+    /// Đã đặt ảnh đại diện cho dự án.
+    ProjectImage,
 }
 
 #[derive(Clone)]
@@ -404,6 +408,24 @@ impl Io {
         ehttp::fetch(s.json(ehttp::Method::POST, api_types::API_PROJECTS, &body), move |r| {
             io.send(IoEvent::ProjectCreated(parse_json(r)))
         });
+    }
+
+    pub fn get_project_image(&self, s: &ServerSettings, id: i64, updated: i64) {
+        let io = self.clone();
+        let path = format!("{}/{id}/image", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| {
+            let result = r.and_then(|r| if r.ok { Ok(r.bytes) } else { Err(format!("HTTP {}", r.status)) });
+            io.send(IoEvent::ProjectImage { id, updated, result })
+        });
+    }
+
+    pub fn put_project_image(&self, s: &ServerSettings, id: i64, png: Vec<u8>) {
+        let io = self.clone();
+        let path = format!("{}/{id}/image", api_types::API_PROJECTS);
+        let mut req = s.request("PUT", &path, png);
+        req.headers.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
+        req.headers.insert("Content-Type", "image/png");
+        ehttp::fetch(req, move |r| io.send(IoEvent::Done { what: Action::ProjectImage, result: parse_empty(r) }));
     }
 
     pub fn delete_project(&self, s: &ServerSettings, id: i64) {

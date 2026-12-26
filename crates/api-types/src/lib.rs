@@ -213,6 +213,9 @@ pub struct ProjectInfo {
     pub team_id: Option<i64>,
     /// Quyền của người đang đăng nhập.
     pub role: Role,
+    /// Thời điểm cập nhật ảnh đại diện (lấy từ một view), None khi chưa có ảnh.
+    #[serde(default)]
+    pub image_updated: Option<i64>,
 }
 
 /// Thành viên của một dự án: một người hoặc cả một nhóm (đúng một trong hai id).

@@ -12,6 +12,7 @@ api-types = { workspace = true }
 eframe    = { workspace = true }
 egui      = { workspace = true }
 egui-phosphor = { workspace = true }
+png           = "0.18"
 # Cùng phiên bản với eframe; chỉ để bật WebGL2 fallback + WebGPU trên web
 wgpu      = { workspace = true, features = ["wgsl", "webgpu", "webgl"] }
 glam      = { workspace = true, features = ["bytemuck"] }

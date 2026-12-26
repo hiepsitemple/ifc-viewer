@@ -28,8 +28,41 @@ pub struct Globals {
 struct Targets {
     size: [u32; 2],
     msaa: Option<wgpu::TextureView>,
+    resolve_tex: wgpu::Texture,
     resolve: wgpu::TextureView,
     depth: wgpu::TextureView,
+}
+
+/// Ảnh đang được đọc từ GPU về (RGBA8). `try_take` trả ảnh khi GPU đã chép xong.
+pub struct Capture {
+    buf: wgpu::Buffer,
+    size: [u32; 2],
+    row: u32,
+    ready: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Capture {
+    pub fn size(&self) -> [u32; 2] {
+        self.size
+    }
+
+    pub fn try_take(&self, device: &wgpu::Device) -> Option<Vec<u8>> {
+        let _ = device.poll(wgpu::PollType::Poll);
+        if !self.ready.load(std::sync::atomic::Ordering::Acquire) {
+            return None;
+        }
+        let [w, h] = self.size;
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        {
+            let Ok(data) = self.buf.slice(..).get_mapped_range() else { return None };
+            for y in 0..h as usize {
+                let start = y * self.row as usize;
+                out.extend_from_slice(&data[start..start + w as usize * 4]);
+            }
+        }
+        self.buf.unmap();
+        Some(out)
+    }
 }
 
 struct ModelBuffers {
@@ -319,6 +352,39 @@ impl GpuScene {
         rs.renderer.write().register_native_texture(&rs.device, &t.resolve, wgpu::FilterMode::Linear)
     }
 
+    /// Vẽ một khung hình kích thước `size` rồi đọc điểm ảnh về CPU (cho ảnh đại diện dự án).
+    pub fn capture(&mut self, rs: &egui_wgpu::RenderState, size: [u32; 2], globals: &Globals, background: [f64; 4]) -> Capture {
+        let size = [size[0].max(1), size[1].max(1)];
+        let t = make_targets(&rs.device, size, self.sample_count);
+        rs.queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(globals));
+        let row = (size[0] * 4).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buf = rs.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ifc-capture"),
+            size: (row * size[1]) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = rs.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("ifc-capture") });
+        self.encode(&mut encoder, t.msaa.as_ref(), &t.resolve, &t.depth, background);
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: &t.resolve_tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(size[1]) },
+            },
+            wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+        );
+        rs.queue.submit([encoder.finish()]);
+        let ready = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = ready.clone();
+        buf.slice(..).map_async(wgpu::MapMode::Read, move |r| {
+            if r.is_ok() {
+                flag.store(true, std::sync::atomic::Ordering::Release);
+            }
+        });
+        Capture { buf, size, row, ready }
+    }
+
     pub fn free_thumbnail(rs: &egui_wgpu::RenderState, id: egui::TextureId) {
         rs.renderer.write().free_texture(&id);
     }
@@ -338,28 +404,28 @@ impl GpuScene {
 fn make_targets(device: &wgpu::Device, size: [u32; 2], sample_count: u32) -> Targets {
     let extent = wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 };
     let tex = |label: &str, format, samples, usage| {
-        device
-            .create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: extent,
-                mip_level_count: 1,
-                sample_count: samples,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage,
-                view_formats: &[],
-            })
-            .create_view(&Default::default())
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label),
+            size: extent,
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        })
     };
-    let resolve = tex(
+    let resolve_tex = tex(
         "ifc-color",
         COLOR_FORMAT,
         1,
-        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
     );
-    let msaa = (sample_count > 1).then(|| tex("ifc-msaa", COLOR_FORMAT, sample_count, wgpu::TextureUsages::RENDER_ATTACHMENT));
-    let depth = tex("ifc-depth", DEPTH_FORMAT, sample_count, wgpu::TextureUsages::RENDER_ATTACHMENT);
-    Targets { size, msaa, resolve, depth }
+    let resolve = resolve_tex.create_view(&Default::default());
+    let msaa = (sample_count > 1)
+        .then(|| tex("ifc-msaa", COLOR_FORMAT, sample_count, wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default()));
+    let depth = tex("ifc-depth", DEPTH_FORMAT, sample_count, wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default());
+    Targets { size, msaa, resolve_tex, resolve, depth }
 }
 
 fn create_state_texture(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
