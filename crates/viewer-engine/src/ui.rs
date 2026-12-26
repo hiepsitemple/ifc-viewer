@@ -161,7 +161,9 @@ pub fn status_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
 }
 
 pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
-    egui::Panel::left("left-panel").default_size(360.0).min_size(280.0).resizable(true).frame(crate::theme::side_frame()).show(root, |ui| {
+    egui::Panel::left("left-panel").default_size(340.0).min_size(260.0).max_size(440.0).resizable(true).frame(crate::theme::side_frame()).show(root, |ui| {
+        // Tên file dài: cắt bớt (…) thay vì đẩy bảng rộng ra.
+        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut app.left_tab, LeftTab::Tree, crate::icons::rich(tr("🌳 Cấu trúc")));
             ui.selectable_value(&mut app.left_tab, LeftTab::Filters, crate::icons::rich(tr("⏷ Bộ lọc")));

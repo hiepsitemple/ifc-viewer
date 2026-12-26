@@ -442,7 +442,6 @@ pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<Stri
             cmds.push(Cmd::NewFolder(None));
         }
     });
-    ui.weak(tr("👁 bật/tắt hoặc nạp file · Ctrl + bấm: chọn nhiều · kéo file / thư mục thả vào vùng của thư mục khác để xếp lại."));
     if let Some(a) = dir.active_folder {
         ui.horizontal(|ui| {
             ui.label(RichText::new(trf!("➜ File mới sẽ vào: 📁 {}", dir.folder_name(Some(a)))).color(Color32::from_rgb(30, 100, 200)));

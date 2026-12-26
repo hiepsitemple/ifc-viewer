@@ -282,6 +282,8 @@ impl Sum {
 
 pub struct Row {
     pub class: MatClass,
+    /// Mác vật liệu ghi trong file (S235JR, C25/30…); trống thì hiện tên nhóm vật liệu.
+    pub material: String,
     pub group: String,
     pub sum: Sum,
     pub elements: Vec<ElementIndex>,
@@ -301,20 +303,49 @@ pub fn compute(scene: &Scene, elements: &[ElementIndex], group: &GroupBy) -> Rep
     let vols = mesh_volumes(geo, &elements);
     let items: Vec<ElemQty> = elements.iter().map(|&e| element_quantity(m, &geo.element_bounds, vols.get(&e).copied(), e)).collect();
     let key = group.key();
-    let mut groups: BTreeMap<(MatClass, String), (Sum, Vec<ElementIndex>)> = BTreeMap::new();
+    let mut groups: BTreeMap<(MatClass, String, String), (Sum, Vec<ElementIndex>)> = BTreeMap::new();
     let mut by_class: BTreeMap<MatClass, Sum> = BTreeMap::new();
     let mut total = Sum::default();
     for q in &items {
         let g = value_of(m, q.element, &key).unwrap_or_else(|| tr("(không có)").into());
-        let entry = groups.entry((q.class, g)).or_default();
+        let entry = groups.entry((q.class, material_grade(m, q.element), g)).or_default();
         entry.0.add(q);
         entry.1.push(q.element);
         by_class.entry(q.class).or_default().add(q);
         total.add(q);
     }
-    let mut rows: Vec<Row> = groups.into_iter().map(|((class, group), (sum, elements))| Row { class, group, sum, elements }).collect();
-    rows.sort_by(|a, b| a.class.cmp(&b.class).then(b.sum.weight.total_cmp(&a.sum.weight)).then(b.sum.volume.total_cmp(&a.sum.volume)));
+    let mut rows: Vec<Row> =
+        groups.into_iter().map(|((class, material, group), (sum, elements))| Row { class, material, group, sum, elements }).collect();
+    rows.sort_by(|a, b| {
+        a.class.cmp(&b.class).then(a.material.cmp(&b.material)).then(b.sum.weight.total_cmp(&a.sum.weight)).then(b.sum.volume.total_cmp(&a.sum.volume))
+    });
     Report { items, rows, by_class, total }
+}
+
+/// Mác vật liệu ghi trong file. Tekla ghi "STEEL/S355JR": bỏ phần nhóm trước "/" khi nó chỉ
+/// là tên loại vật liệu (STEEL, ACIER, CONCRETE…).
+pub fn material_grade(m: &IfcModel, e: ElementIndex) -> String {
+    let raw = value_of(m, e, &Key::Prop(MATERIAL_PSET.into(), "Vật liệu".into())).unwrap_or_default();
+    raw.split(", ")
+        .map(|part| {
+            let part = part.trim();
+            match part.split_once('/') {
+                Some((head, tail)) if !tail.trim().is_empty() && head.chars().all(|c| c.is_alphabetic() || c == ' ') && classify_text(head).is_some() => {
+                    tail.trim().to_owned()
+                }
+                _ => part.to_owned(),
+            }
+        })
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+impl Row {
+    /// Chữ hiện ở cột Vật liệu: mác trong file, không có thì tên nhóm (Thép, Bê tông…).
+    pub fn material_label(&self) -> String {
+        if self.material.is_empty() { self.class.label().to_owned() } else { self.material.clone() }
+    }
 }
 
 fn est(src: Source) -> &'static str {
@@ -330,7 +361,7 @@ pub fn report_sheets(scene: &Scene, r: &Report, group: &GroupBy) -> Vec<Sheet> {
         .iter()
         .map(|row| {
             vec![
-                Cell::Text(row.class.label().into()),
+                Cell::Text(row.material_label()),
                 Cell::Text(row.group.clone()),
                 Cell::Number(row.sum.count as f64),
                 n(row.sum.length),
@@ -367,7 +398,10 @@ pub fn report_sheets(scene: &Scene, r: &Report, group: &GroupBy) -> Vec<Sheet> {
                 Cell::Text(el.global_id.clone()),
                 Cell::Text(el.ifc_type.clone()),
                 Cell::Text(el.name.clone().unwrap_or_default()),
-                Cell::Text(q.class.label().into()),
+                Cell::Text({
+                    let g = material_grade(m, q.element);
+                    if g.is_empty() { q.class.label().into() } else { g }
+                }),
                 Cell::Text(value_of(m, q.element, &key).unwrap_or_default()),
                 num(q.length),
                 num(q.volume),
@@ -502,7 +536,7 @@ pub fn quantity_window(app: &mut ViewerApp, ctx: &egui::Context) {
                 }
                 ui.end_row();
                 for row in &r.rows {
-                    ui.label(row.class.label());
+                    ui.label(row.material_label()).on_hover_text(row.class.label());
                     let g: String = if row.group.chars().count() > 40 { row.group.chars().take(40).collect::<String>() + "…" } else { row.group.clone() };
                     if ui.link(g).on_hover_text(tr("Bấm để chọn và phóng tới các cấu kiện này")).clicked() {
                         focus = Some(row.elements.clone());
@@ -581,6 +615,7 @@ mod tests {
     #[test]
     fn classify_names() {
         assert_eq!(classify_text("S355JR"), Some(MatClass::Steel));
+        assert_eq!(classify_text("STEEL"), Some(MatClass::Steel));
         assert_eq!(classify_text("Béton C25/30"), Some(MatClass::Concrete));
         assert_eq!(classify_text("GL24h"), Some(MatClass::Timber));
         assert_eq!(classify_text("Tường gạch"), None);

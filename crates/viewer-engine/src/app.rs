@@ -30,6 +30,14 @@ const TYPE_ALPHA_KEY: &str = "ifc-viewer/type-transparency";
 const TYPE_COLORS_KEY: &str = "ifc-viewer/type-colors";
 const NOTES_KEY: &str = "ifc-viewer/notes";
 const PREFS_KEY: &str = "ifc-viewer/prefs";
+const SESSIONS_KEY: &str = "ifc-viewer/project-sessions";
+
+/// Phiên xem gần nhất của một dự án: file đã nạp (khoá NAS) và góc camera.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct ProjectSession {
+    pub files: Vec<String>,
+    pub camera: Option<crate::views::CameraState>,
+}
 
 /// Trạng thái font tiếng Nhật.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -205,6 +213,10 @@ pub struct ViewerApp {
     /// Màu tuỳ chỉnh theo loại IFC (lưu lại giữa các lần mở).
     pub(crate) type_colors: std::collections::BTreeMap<String, [u8; 3]>,
     pending_fit: bool,
+    /// Phiên xem đã nhớ theo dự án (khoá: máy chủ | người dùng | id dự án).
+    sessions: std::collections::BTreeMap<String, ProjectSession>,
+    /// Đang mở lại phiên trước: chờ danh sách file, rồi chờ nạp xong để đặt camera.
+    restoring: Option<(ProjectSession, bool)>,
     pub(crate) last_viewport: Rect,
     /// Hộp thoại xuất Excel.
     pub(crate) export: ExportDialog,
@@ -352,6 +364,8 @@ impl ViewerApp {
             dir_actions: Vec::new(),
             type_colors,
             pending_fit: false,
+            sessions: cc.storage.and_then(|s| eframe::get_value(s, SESSIONS_KEY)).unwrap_or_default(),
+            restoring: None,
             last_viewport: Rect::NOTHING,
             export: ExportDialog::new(export_choice),
             views,
@@ -754,6 +768,7 @@ impl ViewerApp {
                                 if accounts { p == Some(project) } else { p.is_none() }
                             });
                             self.server.files = list.files;
+                            self.start_restore();
                             if self.server.status.starts_with(tr("Lỗi liệt kê file: {e}").split('{').next().unwrap_or("-")) {
                                 self.server.status.clear();
                             }
@@ -1241,6 +1256,7 @@ impl ViewerApp {
             self.pending_fit = false;
             self.fit_view();
         }
+        self.finish_restore();
 
         // Thao tác trên dải view từ khung hình trước (cần GPU để vẽ ảnh thu nhỏ).
         if let Some(action) = self.view_action.take() {
@@ -2308,6 +2324,8 @@ impl eframe::App for ViewerApp {
         eframe::set_value(storage, TYPE_COLORS_KEY, &self.type_colors);
         eframe::set_value(storage, NOTES_KEY, self.shared.local_notes(&self.notes));
         eframe::set_value(storage, PREFS_KEY, &self.prefs);
+        self.remember_session();
+        eframe::set_value(storage, SESSIONS_KEY, &self.sessions);
     }
 }
 
@@ -2427,5 +2445,78 @@ mod box_tests {
         // Khung nằm hẳn bên trong một tam giác lớn.
         let big = [Pos2::new(0.0, 0.0), Pos2::new(200.0, 0.0), Pos2::new(0.0, 200.0)];
         assert!(triangle_hits_rect(big, Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(20.0, 20.0))));
+    }
+}
+
+impl ViewerApp {
+    fn session_key(&self) -> Option<String> {
+        let s = &self.server.settings;
+        if !s.accounts || s.project == 0 {
+            return None;
+        }
+        let user = self.server.me.as_ref().map(|m| m.user.username.as_str()).unwrap_or("");
+        Some(format!("{}|{}|{}", s.base_url, user, s.project))
+    }
+
+    /// Ghi nhớ file đang nạp và góc camera của dự án đang xem (chỉ khi đang trong dự án).
+    pub(crate) fn remember_session(&mut self) {
+        if !self.server.in_project || self.restoring.is_some() {
+            return;
+        }
+        let Some(key) = self.session_key() else { return };
+        let files: Vec<String> = self.dir.loaded().filter_map(|f| f.remote.clone()).collect();
+        if files.is_empty() {
+            self.sessions.remove(&key);
+            return;
+        }
+        let camera = self.scene.as_ref().map(|_| crate::views::CameraState::of(&self.camera));
+        self.sessions.insert(key, ProjectSession { files, camera });
+    }
+
+    /// Mở dự án: chuẩn bị nạp lại phiên trước (chờ danh sách file của dự án).
+    pub(crate) fn prepare_restore(&mut self, switching: bool) {
+        self.restoring = None;
+        if !switching && self.dir.loaded().next().is_some() {
+            // Quay lại đúng dự án đang có mô hình: giữ nguyên.
+            return;
+        }
+        if let Some(s) = self.session_key().and_then(|k| self.sessions.get(&k).cloned()) {
+            self.restoring = Some((s, false));
+        }
+    }
+
+    /// Danh sách file đã về: nạp các file của phiên trước còn trên NAS.
+    fn start_restore(&mut self) {
+        let Some((session, started)) = &mut self.restoring else { return };
+        if *started {
+            return;
+        }
+        *started = true;
+        let ids: Vec<u64> = session
+            .files
+            .iter()
+            .filter_map(|k| self.dir.files.iter().find(|f| f.remote.as_deref() == Some(k.as_str()) && f.part.is_none()).map(|f| f.id))
+            .collect();
+        if ids.is_empty() {
+            self.restoring = None;
+            return;
+        }
+        session.files.retain(|k| self.dir.files.iter().any(|f| f.remote.as_deref() == Some(k.as_str())));
+        for id in ids {
+            self.dir_actions.push(crate::directory::DirAction::Reload(id));
+        }
+    }
+
+    /// Các file của phiên trước đã nạp xong: đặt lại góc camera đã nhớ.
+    fn finish_restore(&mut self) {
+        let Some((session, true)) = &self.restoring else { return };
+        if self.loading.is_some() || !self.load_queue.is_empty() || self.pending_fit || self.server.busy || !self.dir_actions.is_empty() {
+            return;
+        }
+        // Mọi file đã nạp xong (file nào lỗi thì bỏ qua): đặt camera nếu đã có mô hình.
+        if let (Some(c), true) = (&session.camera, self.scene.is_some()) {
+            c.apply(&mut self.camera);
+        }
+        self.restoring = None;
     }
 }

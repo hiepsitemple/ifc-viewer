@@ -352,19 +352,22 @@ fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) 
 impl ViewerApp {
     /// Mở dự án từ trang danh sách: vào viewer, tab Dự án hiện file của dự án.
     pub(crate) fn open_project(&mut self, id: i64) {
-        if id != self.server.settings.project && !self.dir.files.is_empty() {
+        let switching = id != self.server.settings.project;
+        if switching && !self.dir.files.is_empty() {
             // Dự án khác: bỏ mô hình đang xem của dự án cũ.
             let all = self.dir.files.iter().map(|f| f.id).collect();
             self.dir_actions.push(crate::directory::DirAction::Delete(all));
         }
         self.select_project(id);
         self.server.in_project = true;
+        self.prepare_restore(switching);
         self.show_left = true;
         self.left_tab = LeftTab::Server;
     }
 
     /// Về trang danh sách dự án.
     pub(crate) fn back_to_projects(&mut self) {
+        self.remember_session();
         self.server.in_project = false;
         self.io.fetch_projects(&self.server.settings);
     }
