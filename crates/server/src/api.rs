@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
-use api_types::{ApiError, FileEntry, FileList, ServerInfo, UploadResult};
+use api_types::{ApiError, FileEntry, FileList, ServerInfo, UploadResult, VersionList};
 use axum::body::Body;
 use axum::extract::{Path as UrlPath, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -284,6 +284,17 @@ pub async fn put_in(cfg: &App, root: &Path, rel: String, overwrite: bool, body: 
         let _ = tokio::fs::remove_file(&tmp).await;
         return Err(e);
     }
+    if existed {
+        // Giữ bản đang có làm bản cũ (lịch sử phiên bản) trước khi thay.
+        let (r, t) = (root.to_path_buf(), target.clone());
+        let kept = tokio::task::spawn_blocking(move || crate::versions::archive(&r, &t))
+            .await
+            .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "lỗi lưu bản cũ"))?;
+        if let Err(e) = kept {
+            let _ = tokio::fs::remove_file(&tmp).await;
+            return Err(e.into());
+        }
+    }
     tokio::fs::rename(&tmp, &target).await.inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })?;
@@ -319,6 +330,83 @@ async fn write_stream(tmp: &Path, body: Body, limit: u64) -> Result<(), AppError
     writer.flush().await?;
     writer.into_inner().sync_all().await?;
     Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Lịch sử phiên bản
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct PathQuery {
+    pub path: String,
+}
+
+/// Các bản cũ của file `rel` trong `root`.
+pub async fn versions_in(root: std::path::PathBuf, rel: String) -> Result<Json<VersionList>, AppError> {
+    let versions = tokio::task::spawn_blocking(move || crate::versions::list(&root, &rel))
+        .await
+        .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "lỗi đọc lịch sử"))??;
+    Ok(Json(VersionList { versions }))
+}
+
+/// Gửi nội dung bản cũ `id` của file `rel`.
+pub async fn serve_version_in(root: &Path, rel: &str, id: &str, req: Request) -> Result<Response, AppError> {
+    let path = crate::versions::path_of(root, rel, id)?;
+    let res = ServeFile::new_with_mime(path, &"application/x-step".parse().unwrap())
+        .oneshot(req)
+        .await
+        .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "lỗi đọc file"))?;
+    Ok(res.map(Body::new))
+}
+
+/// Khôi phục bản cũ `id` thành file hiện tại (bản đang dùng được giữ lại làm bản cũ).
+pub async fn restore_version_in(app: &App, root: &Path, rel: String, id: String) -> Result<Json<UploadResult>, AppError> {
+    if !app.upload_enabled {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "server không bật upload"));
+    }
+    let r = root.to_path_buf();
+    let (rel2, id2) = (rel.clone(), id.clone());
+    let target = tokio::task::spawn_blocking(move || crate::versions::restore(&r, &rel2, &id2))
+        .await
+        .map_err(|_| AppError::new(StatusCode::INTERNAL_SERVER_ERROR, "lỗi khôi phục"))?
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => AppError::from(PathError::NotFound),
+            std::io::ErrorKind::InvalidInput => AppError::from(PathError::Invalid),
+            _ => AppError::from(e),
+        })?;
+    let meta = tokio::fs::metadata(&target).await?;
+    app.gz.schedule(target.clone());
+    let root = tokio::fs::canonicalize(root).await?;
+    let rel = paths::to_relative(&root, &target).unwrap_or(rel);
+    tracing::info!(path = %rel, version = %id, "khôi phục bản cũ");
+    Ok(Json(UploadResult { file: file_entry(rel, &meta) }))
+}
+
+pub async fn list_versions(State(cfg): State<AppState>, Query(q): Query<PathQuery>) -> Result<Json<VersionList>, AppError> {
+    no_accounts(&cfg)?;
+    check_common_path(&q.path)?;
+    versions_in(cfg.data_dir.clone(), q.path).await
+}
+
+pub async fn get_version(
+    State(cfg): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<PathQuery>,
+    req: Request,
+) -> Result<Response, AppError> {
+    no_accounts(&cfg)?;
+    check_common_path(&q.path)?;
+    serve_version_in(&cfg.data_dir, &q.path, &id, req).await
+}
+
+pub async fn restore_version(
+    State(cfg): State<AppState>,
+    UrlPath(id): UrlPath<String>,
+    Query(q): Query<PathQuery>,
+) -> Result<Json<UploadResult>, AppError> {
+    no_accounts(&cfg)?;
+    check_common_path(&q.path)?;
+    restore_version_in(&cfg, &cfg.data_dir, q.path, id).await
 }
 
 /// Xoá file `rel` trong `root`.

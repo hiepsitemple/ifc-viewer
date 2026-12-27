@@ -674,3 +674,31 @@ Xuất các ghi chú ra file .bcf (BCF 2.1) để mở trong phần mềm khác	
 📤 Xuất BCF	📤 Export BCF	📤 Exporter BCF	📤 Exportar BCF	📤 BCF 書き出し	📤 Экспорт BCF
 📥 Nhập BCF…	📥 Import BCF…	📥 Importer BCF…	📥 Importar BCF…	📥 BCF 読み込み…	📥 Импорт BCF…
 không có topic nào (không phải file BCF?)	no topics found (not a BCF file?)	aucun topic trouvé (pas un fichier BCF ?)	no se encontraron topics (¿no es un archivo BCF?)	トピックがありません（BCF ファイルではない？）	темы не найдены (это не файл BCF?)
+(không có giá trị)	(no value)	(sans valeur)	(sin valor)	（値なし）	(нет значения)
+Bỏ các màu đã đổi tay	Discard colours changed by hand	Abandonner les couleurs modifiées à la main	Descartar los colores cambiados a mano	手動で変更した色を破棄	Сбросить цвета, изменённые вручную
+Dải màu (số)	Colour ramp (numbers)	Dégradé (nombres)	Degradado (números)	カラーランプ（数値）	Цветовая шкала (числа)
+Màu tự động	Automatic colours	Couleurs automatiques	Colores automáticos	自動配色	Автоматические цвета
+Mỗi giá trị của thuộc tính (Phase, Profile, Vật liệu, Tầng…) một màu, kèm bảng chú thích trong khung nhìn. Thuộc tính dạng số tô theo dải màu.	One colour per property value (Phase, Profile, Material, Storey…), with a legend in the view. Numeric properties use a colour ramp.	Une couleur par valeur de propriété (Phase, Profil, Matériau, Niveau…), avec une légende dans la vue. Les propriétés numériques utilisent un dégradé.	Un color por valor de propiedad (Fase, Perfil, Material, Planta…), con leyenda en la vista. Las propiedades numéricas usan un degradado.	プロパティ値（フェーズ、断面、材料、階…）ごとに色分けし、ビューに凡例を表示します。数値プロパティはカラーランプで表示します。	Каждому значению свойства (фаза, профиль, материал, этаж…) свой цвет, с легендой в окне вида. Числовые свойства окрашиваются цветовой шкалой.
+Thuộc tính:	Property:	Propriété :	Propiedad:	プロパティ：	Свойство:
+Tô cả phần tử không có giá trị	Also colour elements with no value	Colorer aussi les éléments sans valeur	Colorear también los elementos sin valor	値のない要素も着色	Окрашивать и элементы без значения
+Ẩn chú thích	Hide legend	Masquer la légende	Ocultar leyenda	凡例を隠す	Скрыть легенду
+… và {} giá trị khác	… and {} more values	… et {} autres valeurs	… y {} valores más	…ほか {} 件の値	… и ещё {} значений
+🎨 Tô màu theo thuộc tính	🎨 Colour by property	🎨 Colorer par propriété	🎨 Colorear por propiedad	🎨 プロパティで色分け	🎨 Раскрасить по свойству
+🗑 Bỏ tô màu	🗑 Remove colours	🗑 Retirer les couleurs	🗑 Quitar colores	🗑 色分けを解除	🗑 Убрать раскраску
+Bị thay lúc	Replaced on	Remplacée le	Reemplazada el	置き換え日時	Заменена
+Chưa có bản cũ nào.	No previous versions yet.	Aucune version précédente.	Aún no hay versiones anteriores.	以前のバージョンはまだありません。	Предыдущих версий пока нет.
+Khi import đè file cùng tên, server giữ lại bản cũ (tối đa 10 bản mỗi file).	When a file is imported over one with the same name, the server keeps the old version (up to 10 per file).	Quand un fichier est importé par-dessus un fichier du même nom, le serveur garde l'ancienne version (10 au maximum par fichier).	Al importar un archivo sobre otro con el mismo nombre, el servidor conserva la versión anterior (hasta 10 por archivo).	同名ファイルを上書きインポートすると、サーバーは旧バージョンを保持します（1ファイルにつき最大10件）。	При импорте файла поверх файла с тем же именем сервер сохраняет старую версию (до 10 на файл).
+Khôi phục bản này?	Restore this version?	Restaurer cette version ?	¿Restaurar esta versión?	このバージョンを復元しますか？	Восстановить эту версию?
+Khôi phục lỗi: {e}	Restore failed: {e}	Échec de la restauration : {e}	Error al restaurar: {e}	復元に失敗しました: {e}	Ошибка восстановления: {e}
+Nạp bản cũ vào mô hình và so sánh với bản hiện tại	Load the old version into the model and compare it with the current one	Charger l'ancienne version dans la maquette et la comparer à la version actuelle	Cargar la versión anterior en el modelo y compararla con la actual	旧バージョンをモデルに読み込み、現在のバージョンと比較	Загрузить старую версию в модель и сравнить с текущей
+Đã khôi phục bản cũ: {}	Previous version restored: {}	Ancienne version restaurée : {}	Versión anterior restaurada: {}	旧バージョンを復元しました: {}	Старая версия восстановлена: {}
+Đặt bản này làm bản hiện tại; bản hiện tại được giữ lại trong lịch sử	Make this the current version; the current version is kept in the history	Faire de cette version la version actuelle ; la version actuelle est conservée dans l'historique	Convertir esta en la versión actual; la actual se conserva en el historial	このバージョンを現在のバージョンにします。現在のバージョンは履歴に残ります	Сделать эту версию текущей; текущая версия сохранится в истории
+↺ Khôi phục	↺ Restore	↺ Restaurer	↺ Restaurar	↺ 復元	↺ Восстановить
+⚖ So sánh	⚖ Compare	⚖ Comparer	⚖ Comparar	⚖ 比較	⚖ Сравнить
+🕘 Lịch sử phiên bản	🕘 Version history	🕘 Historique des versions	🕘 Historial de versiones	🕘 バージョン履歴	🕘 История версий
+🕘 Lịch sử phiên bản…	🕘 Version history…	🕘 Historique des versions…	🕘 Historial de versiones…	🕘 バージョン履歴…	🕘 История версий…
+lỗi đọc lịch sử	could not read the history	impossible de lire l'historique	no se pudo leer el historial	履歴を読み込めません	не удалось прочитать историю
+lỗi khôi phục	restore failed	échec de la restauration	error al restaurar	復元エラー	ошибка восстановления
+lỗi lưu bản cũ	could not keep the old version	impossible de conserver l'ancienne version	no se pudo conservar la versión anterior	旧バージョンを保存できません	не удалось сохранить старую версию
+Đang tải bản cũ để so sánh…	Loading the old version to compare…	Chargement de l'ancienne version pour comparer…	Cargando la versión anterior para comparar…	比較のため旧バージョンを読み込んでいます…	Загрузка старой версии для сравнения…
+{} giá trị · {} cấu kiện	{} values · {} elements	{} valeurs · {} éléments	{} valores · {} elementos	{} 件の値 · {} 要素	{} значений · {} элементов

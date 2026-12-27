@@ -93,6 +93,8 @@ pub enum FilterAction {
     Color(Vec<ElementIndex>, [u8; 3]),
     /// Tô mỗi nhóm một màu.
     ColorGroups(Vec<(Vec<ElementIndex>, [u8; 3])>),
+    /// Bỏ mọi màu đã tô rồi tô mỗi nhóm một màu (tô theo thuộc tính).
+    Recolor(Vec<(Vec<ElementIndex>, [u8; 3])>),
     /// Chọn các phần tử (như Ctrl + bấm).
     Select(Vec<ElementIndex>),
     /// Bỏ mọi màu đã tô cho từng cấu kiện.

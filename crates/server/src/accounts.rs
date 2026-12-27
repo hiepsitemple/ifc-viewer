@@ -376,6 +376,38 @@ pub async fn delete_project_file(
     api::delete_in(&app, &dir, &rel).await
 }
 
+pub async fn project_versions(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+    Query(q): Query<api::PathQuery>,
+) -> Result<Json<api_types::VersionList>, AppError> {
+    let dir = project_dir(&app, &u.info, id, Role::Viewer)?;
+    api::versions_in(dir, q.path).await
+}
+
+pub async fn get_project_version(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((id, ver)): UrlPath<(i64, String)>,
+    Query(q): Query<api::PathQuery>,
+    req: Request,
+) -> Result<Response, AppError> {
+    let dir = project_dir(&app, &u.info, id, Role::Viewer)?;
+    api::serve_version_in(&dir, &q.path, &ver, req).await
+}
+
+pub async fn restore_project_version(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((id, ver)): UrlPath<(i64, String)>,
+    Query(q): Query<api::PathQuery>,
+) -> Result<Json<api_types::UploadResult>, AppError> {
+    let dir = project_dir(&app, &u.info, id, Role::Editor)?;
+    tracing::info!(user = %u.info.username, project = id, file = %q.path, version = %ver, "khôi phục bản cũ");
+    api::restore_version_in(&app, &dir, q.path, ver).await
+}
+
 // ---------------------------------------------------------------------------
 // Thành viên dự án (Quản lý dự án)
 // ---------------------------------------------------------------------------

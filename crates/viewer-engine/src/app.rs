@@ -254,6 +254,10 @@ pub struct ViewerApp {
     pub(crate) shared: crate::shared::SharedSync,
     /// So sánh hai phiên bản đang mở.
     pub(crate) compare: Option<crate::compare::Compare>,
+    /// Cửa sổ lịch sử phiên bản đang mở.
+    pub(crate) history: Option<crate::history::History>,
+    /// Đang tải bản cũ để so sánh: (tên bản cũ trong Directory, file hiện tại).
+    pub(crate) pending_compare: Option<(String, u64)>,
     pub(crate) account: crate::account::AccountState,
     pub(crate) quantity: crate::quantity::QuantityState,
     pub(crate) clash: crate::clash::ClashState,
@@ -274,6 +278,7 @@ pub struct ViewerApp {
     /// Bộ lọc theo thuộc tính.
     pub(crate) prop_filter: crate::filter::PropFilter,
     pub(crate) list_filter: crate::elemlist::ListFilter,
+    pub(crate) color_by: crate::colorby::ColorBy,
     /// X-ray: mọi phần tử trong suốt (trừ phần tử đang chọn); độ đục khi trong suốt.
     pub(crate) view_anim: Option<ViewAnim>,
 }
@@ -387,6 +392,8 @@ impl ViewerApp {
             note_drag: None,
             shared: Default::default(),
             compare: None,
+            history: None,
+            pending_compare: None,
             account: Default::default(),
             quantity: Default::default(),
             clash: Default::default(),
@@ -400,6 +407,7 @@ impl ViewerApp {
             type_transparency,
             prop_filter: Default::default(),
             list_filter: Default::default(),
+            color_by: Default::default(),
             view_anim: None,
         };
 
@@ -801,6 +809,36 @@ impl ViewerApp {
                         Err(e) => self.notify(trf!("Upload lỗi: {e}"; e = e), true),
                     }
                 }
+                IoEvent::Versions { key, result } => {
+                    if let Some(h) = self.history.as_mut().filter(|h| h.key == key) {
+                        h.list = Some(result.map(|l| l.versions));
+                    }
+                }
+                IoEvent::VersionRestored { key, result } => match result {
+                    Ok(u) => {
+                        self.notify(trf!("Đã khôi phục bản cũ: {}", u.file.name), false);
+                        // Nạp lại file (nếu đang nạp) để thấy bản vừa khôi phục; tải lại lịch sử.
+                        if let Some(f) = self.dir.files.iter().find(|f| f.remote.as_deref() == Some(key.as_str())) {
+                            if f.part.is_some() {
+                                self.dir_actions.push(crate::directory::DirAction::Unload(f.id));
+                                self.dir_actions.push(crate::directory::DirAction::Reload(f.id));
+                            }
+                        }
+                        let (settings, path) = self.server.settings.for_remote(&key);
+                        self.io.fetch_versions(&settings, path);
+                        self.io.fetch_list(&self.server.settings);
+                        if let Some(h) = self.history.as_mut().filter(|h| h.key == key) {
+                            h.busy = false;
+                            h.list = None;
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(h) = self.history.as_mut() {
+                            h.busy = false;
+                        }
+                        self.notify(trf!("Khôi phục lỗi: {e}"; e = e), true);
+                    }
+                },
                 IoEvent::SharedItems(p, r) => self.on_shared_items(p, r),
                 IoEvent::SharedCreated { project, local, result } => self.on_shared_created(project, local, result),
                 IoEvent::SharedUpdated(p, r) => self.on_shared_updated(p, r),
@@ -813,6 +851,7 @@ impl ViewerApp {
                 }
                 IoEvent::Error(e) => {
                     self.server.busy = false;
+                    self.pending_compare = None;
                     self.notify(e, true);
                 }
             }
@@ -963,6 +1002,22 @@ impl ViewerApp {
                     }
                 }
                 DirAction::Compare(old, new) => self.start_compare(old, new),
+                DirAction::History(id) => {
+                    if let Some(f) = self.dir.file(id) {
+                        if let Some(key) = f.remote.clone() {
+                            let (settings, path) = self.server.settings.for_remote(&key);
+                            self.io.fetch_versions(&settings, path);
+                            self.history = Some(crate::history::History {
+                                key,
+                                file_id: id,
+                                name: f.display().to_owned(),
+                                list: None,
+                                confirm: None,
+                                busy: false,
+                            });
+                        }
+                    }
+                }
                 DirAction::DeleteRemote(id) => {
                     if let Some(key) = self.dir.file(id).and_then(|f| f.remote.clone()) {
                         let path = crate::io::split_remote(&key).1.to_owned();
@@ -1257,6 +1312,7 @@ impl ViewerApp {
             self.fit_view();
         }
         self.finish_restore();
+        self.finish_version_compare();
 
         // Thao tác trên dải view từ khung hình trước (cần GPU để vẽ ảnh thu nhỏ).
         if let Some(action) = self.view_action.take() {
@@ -1613,6 +1669,14 @@ impl ViewerApp {
                 }
             } else {
                 painter.rect_stroke(r, 0.0, egui::Stroke::new(1.5, line), egui::StrokeKind::Inside);
+            }
+        }
+        if let Some(scene) = &self.scene {
+            self.color_by.sync(&scene.model, !scene.element_colors.is_empty());
+        }
+        if let Some(legend) = &self.color_by.legend {
+            if crate::colorby::draw_legend(ui, rect, legend) {
+                self.color_by.legend = None;
             }
         }
         crate::viewcube::draw(&painter, &self.camera.view(), cube_rect, cube_dir, dark);
@@ -2280,6 +2344,7 @@ impl eframe::App for ViewerApp {
         crate::members::members_window(self, ctx);
         crate::members::teams_window(self, ctx);
         crate::compare::compare_window(self, ctx);
+        crate::history::history_window(self, ctx);
         crate::quantity::quantity_window(self, ctx);
         crate::clash::clash_window(self, ctx);
         crate::account::account_window(self, ctx);
@@ -2429,24 +2494,6 @@ pub(crate) fn decode_png(bytes: &[u8]) -> Result<egui::ColorImage, String> {
     })
 }
 
-#[cfg(test)]
-mod box_tests {
-    use super::triangle_hits_rect;
-    use egui::{Pos2, Rect};
-
-    #[test]
-    fn a_long_diagonal_only_hits_boxes_it_actually_crosses() {
-        // Thanh xiên mảnh từ (0,0) tới (100,100): hộp bao phủ cả khung (60..80, 10..30)
-        // nhưng hình thật không đi qua đó.
-        let t = [Pos2::new(0.0, 0.0), Pos2::new(100.0, 100.0), Pos2::new(101.0, 100.0)];
-        assert!(!triangle_hits_rect(t, Rect::from_min_max(Pos2::new(60.0, 10.0), Pos2::new(80.0, 30.0))));
-        // Khung cắt ngang qua thân thanh (không chứa đỉnh nào).
-        assert!(triangle_hits_rect(t, Rect::from_min_max(Pos2::new(40.0, 45.0), Pos2::new(60.0, 55.0))));
-        // Khung nằm hẳn bên trong một tam giác lớn.
-        let big = [Pos2::new(0.0, 0.0), Pos2::new(200.0, 0.0), Pos2::new(0.0, 200.0)];
-        assert!(triangle_hits_rect(big, Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(20.0, 20.0))));
-    }
-}
 
 impl ViewerApp {
     fn session_key(&self) -> Option<String> {
@@ -2507,6 +2554,49 @@ impl ViewerApp {
         }
     }
 
+    /// Được ghi file trên NAS (import, xoá, khôi phục bản cũ).
+    pub(crate) fn can_write_remote(&self) -> bool {
+        let upload = self.server.info.as_ref().is_none_or(|i| i.upload_enabled);
+        upload && self.server.can_edit()
+    }
+
+    /// So sánh bản cũ `v` của file đang mở lịch sử với bản hiện tại: tải bản cũ vào cảnh
+    /// (như một file trong máy), nạp bản hiện tại nếu chưa nạp, rồi mở So sánh khi cả hai sẵn sàng.
+    pub(crate) fn compare_version(&mut self, v: api_types::FileVersion) {
+        let Some(h) = &self.history else { return };
+        let Some(f) = self.dir.file(h.file_id) else { return };
+        let name = crate::history::version_name(&f.name, &v);
+        let (cur, folder, loaded) = (f.id, f.folder, f.part.is_some());
+        if !loaded {
+            self.dir_actions.push(crate::directory::DirAction::Reload(cur));
+        }
+        if let Some(old) = self.dir.files.iter().find(|o| o.name == name && o.remote.is_none()) {
+            // Bản cũ đã có trong danh sách: chỉ cần nạp lại nếu đã unload.
+            if old.part.is_none() {
+                self.dir_actions.push(crate::directory::DirAction::Reload(old.id));
+            }
+        } else {
+            let (settings, path) = self.server.settings.for_remote(&h.key);
+            self.io.download_version(&settings, path, &v.id, name.clone(), folder);
+        }
+        self.notify(tr("Đang tải bản cũ để so sánh…"), false);
+        self.pending_compare = Some((name, cur));
+    }
+
+    fn finish_version_compare(&mut self) {
+        let Some((name, cur)) = &self.pending_compare else { return };
+        if self.loading.is_some() || !self.load_queue.is_empty() || !self.dir_actions.is_empty() {
+            return;
+        }
+        let old = self.dir.files.iter().find(|f| &f.name == name && f.remote.is_none() && f.part.is_some()).map(|f| f.id);
+        let cur_ready = self.dir.file(*cur).is_some_and(|f| f.part.is_some());
+        if let (Some(old), true) = (old, cur_ready) {
+            let cur = *cur;
+            self.pending_compare = None;
+            self.start_compare(old, cur);
+        }
+    }
+
     /// Các file của phiên trước đã nạp xong: đặt lại góc camera đã nhớ.
     fn finish_restore(&mut self) {
         let Some((session, true)) = &self.restoring else { return };
@@ -2518,5 +2608,24 @@ impl ViewerApp {
             c.apply(&mut self.camera);
         }
         self.restoring = None;
+    }
+}
+
+#[cfg(test)]
+mod box_tests {
+    use super::triangle_hits_rect;
+    use egui::{Pos2, Rect};
+
+    #[test]
+    fn a_long_diagonal_only_hits_boxes_it_actually_crosses() {
+        // Thanh xiên mảnh từ (0,0) tới (100,100): hộp bao phủ cả khung (60..80, 10..30)
+        // nhưng hình thật không đi qua đó.
+        let t = [Pos2::new(0.0, 0.0), Pos2::new(100.0, 100.0), Pos2::new(101.0, 100.0)];
+        assert!(!triangle_hits_rect(t, Rect::from_min_max(Pos2::new(60.0, 10.0), Pos2::new(80.0, 30.0))));
+        // Khung cắt ngang qua thân thanh (không chứa đỉnh nào).
+        assert!(triangle_hits_rect(t, Rect::from_min_max(Pos2::new(40.0, 45.0), Pos2::new(60.0, 55.0))));
+        // Khung nằm hẳn bên trong một tam giác lớn.
+        let big = [Pos2::new(0.0, 0.0), Pos2::new(200.0, 0.0), Pos2::new(0.0, 200.0)];
+        assert!(triangle_hits_rect(big, Rect::from_min_max(Pos2::new(10.0, 10.0), Pos2::new(20.0, 20.0))));
     }
 }

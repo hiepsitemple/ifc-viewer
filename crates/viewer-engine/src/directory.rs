@@ -150,6 +150,8 @@ pub enum DirAction {
     Select(Vec<u64>),
     /// So sánh hai phiên bản: (bản cũ, bản mới).
     Compare(u64, u64),
+    /// Mở lịch sử phiên bản của file NAS.
+    History(u64),
 }
 
 impl Directory {
@@ -726,6 +728,10 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, can_delete_remot
         ui.close();
     }
     color_menu(ui, Item::File(f.id), f.color, f.transparency, cmds);
+    if f.remote.is_some() && ui.button(crate::icons::rich(tr("🕘 Lịch sử phiên bản…"))).clicked() {
+        cmds.push(Cmd::Action(DirAction::History(f.id)));
+        ui.close();
+    }
     if !dir.folders.is_empty() {
         ui.menu_button(crate::icons::rich(tr("📁 Chuyển vào thư mục")), |ui| {
             for fo in &dir.folders {

@@ -49,6 +49,10 @@ pub enum IoEvent {
     SharedCreated { project: i64, local: u64, result: Result<api_types::SharedItem, String> },
     SharedUpdated(i64, Result<api_types::SharedItem, String>),
     SharedLayout(i64, Result<api_types::ProjectLayout, String>),
+    /// Bản cũ của file NAS `key`.
+    Versions { key: String, result: Result<api_types::VersionList, String> },
+    /// Đã khôi phục bản cũ của file NAS `key`.
+    VersionRestored { key: String, result: Result<UploadResult, String> },
     /// Ảnh đại diện của dự án `id` (PNG), phiên bản `updated`.
     ProjectImage { id: i64, updated: i64, result: Result<Vec<u8>, String> },
     Error(String),
@@ -261,6 +265,11 @@ impl ServerSettings {
         if self.accounts { format!("{}/{}/files", api_types::API_PROJECTS, self.project) } else { api_types::API_FILES.to_owned() }
     }
 
+    /// Đường dẫn API lịch sử phiên bản: theo dự án khi bật tài khoản.
+    pub fn versions_path(&self) -> String {
+        if self.accounts { format!("{}/{}/versions", api_types::API_PROJECTS, self.project) } else { api_types::API_VERSIONS.to_owned() }
+    }
+
     pub fn file_path(&self, rel: &str) -> String {
         format!("{}/{}", self.files_path(), api_types::encode_path(rel))
     }
@@ -332,6 +341,37 @@ impl Io {
             }
             Ok(r) => io.send(IoEvent::Error(trf!("Tải file lỗi: HTTP {} {}", r.status, r.status_text))),
             Err(e) => io.send(IoEvent::Error(trf!("Tải file lỗi: {e}"; e = e))),
+        });
+    }
+
+    /// Danh sách bản cũ của file `path`.
+    pub fn fetch_versions(&self, s: &ServerSettings, path: &str) {
+        let io = self.clone();
+        let key = remote_key(s, path);
+        let url = format!("{}?path={}", s.versions_path(), api_types::encode_path(path));
+        ehttp::fetch(s.request("GET", &url, Vec::new()), move |r| {
+            io.send(IoEvent::Versions { key, result: parse_json(r) });
+        });
+    }
+
+    /// Tải bản cũ `id` của file `path` và thêm vào cảnh dưới tên `name` (file trong máy).
+    pub fn download_version(&self, s: &ServerSettings, path: &str, id: &str, name: String, folder: Option<u64>) {
+        let io = self.clone();
+        let url = format!("{}/{}?path={}", s.versions_path(), api_types::encode_path(id), api_types::encode_path(path));
+        ehttp::fetch(s.request("GET", &url, Vec::new()), move |r| match r {
+            Ok(r) if r.ok => io.send(IoEvent::FileOpened { name, bytes: r.bytes, remote: None, add: true, folder }),
+            Ok(r) => io.send(IoEvent::Error(trf!("Tải file lỗi: HTTP {} {}", r.status, r.status_text))),
+            Err(e) => io.send(IoEvent::Error(trf!("Tải file lỗi: {e}"; e = e))),
+        });
+    }
+
+    /// Khôi phục bản cũ `id` thành file hiện tại.
+    pub fn restore_version(&self, s: &ServerSettings, path: &str, id: &str) {
+        let io = self.clone();
+        let key = remote_key(s, path);
+        let url = format!("{}/{}/restore?path={}", s.versions_path(), api_types::encode_path(id), api_types::encode_path(path));
+        ehttp::fetch(s.request("POST", &url, Vec::new()), move |r| {
+            io.send(IoEvent::VersionRestored { key, result: parse_json(r) });
         });
     }
 

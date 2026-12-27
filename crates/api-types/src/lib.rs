@@ -49,6 +49,28 @@ pub struct FileList {
     pub files: Vec<FileEntry>,
 }
 
+/// Một bản cũ của file, giữ lại khi file bị import đè hoặc khôi phục.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileVersion {
+    /// Mã bản (chỉ gồm chữ số và `-`).
+    pub id: String,
+    /// Kích thước (byte).
+    pub size: u64,
+    /// Lúc bản này bị thay, giây kể từ Unix epoch.
+    pub saved: u64,
+}
+
+/// Kết quả `GET …/versions?path=…` (mới nhất trước).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct VersionList {
+    pub versions: Vec<FileVersion>,
+}
+
+/// Bản cũ của file: `GET /api/versions?path=a/b.ifc` → [`VersionList`];
+/// `GET /api/versions/{id}?path=…` → nội dung; `POST /api/versions/{id}/restore?path=…`.
+/// Khi bật tài khoản: `/api/projects/{id}/versions…` (cùng dạng).
+pub const API_VERSIONS: &str = "/api/versions";
+
 /// Kết quả `PUT /api/files/{path}`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UploadResult {

@@ -191,7 +191,7 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
                     let more = if rest > 0 { trf!(" (còn {rest} file chờ)"; rest = rest) } else { String::new() };
                     trf!("Đang nạp {}: {}{more}", j.name, j.text; more = more)
                 });
-                let can_delete = app.server.settings.accounts && app.server.can_edit();
+                let can_delete = app.server.settings.accounts && app.can_write_remote();
                 let actions = crate::directory::directory_ui(ui, &mut app.dir, loading, can_delete);
                 app.dir_actions.extend(actions);
             }
@@ -405,6 +405,14 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
             filter_action = app.prop_filter.ui(ui, &scene.model);
         });
         ui.add_space(6.0);
+        egui::CollapsingHeader::new(RichText::new(tr("🎨 Tô màu theo thuộc tính")).heading()).default_open(false).show(ui, |ui| {
+            ui.weak(tr("Mỗi giá trị của thuộc tính (Phase, Profile, Vật liệu, Tầng…) một màu, kèm bảng chú thích trong khung nhìn. Thuộc tính dạng số tô theo dải màu."));
+            let keys = app.prop_filter.keys(&scene.model).to_vec();
+            if let Some(a) = app.color_by.ui(ui, &scene.model, &keys) {
+                filter_action = Some(a);
+            }
+        });
+        ui.add_space(6.0);
         egui::CollapsingHeader::new(RichText::new(tr("📋 Lọc theo danh sách")).heading()).default_open(false).show(ui, |ui| {
             ui.weak(tr("Dán hoặc mở file Excel/CSV danh sách cấu kiện (Tag, Tên, GlobalId, Profile…), rồi lọc và tô màu theo danh sách. Có cột nhóm thì mỗi nhóm một màu."));
             let keys = app.prop_filter.keys(&scene.model).to_vec();
@@ -516,6 +524,14 @@ fn filters_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
             FilterAction::Color(list, c) => {
                 for e in list {
                     scene.element_colors.insert(e, c);
+                }
+            }
+            FilterAction::Recolor(groups) => {
+                scene.element_colors.clear();
+                for (list, c) in groups {
+                    for e in list {
+                        scene.element_colors.insert(e, c);
+                    }
                 }
             }
             FilterAction::ColorGroups(groups) => {

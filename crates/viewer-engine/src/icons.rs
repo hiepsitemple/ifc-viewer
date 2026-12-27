@@ -79,6 +79,7 @@ const MAP: &[(&str, &str, Color32)] = &[
     ("🧊", ph::CUBE, BLUE),
     ("🧩", ph::PACKAGE, PURPLE),
     ("▦", ph::GRID_FOUR, SLATE),
+    ("🕘", ph::CLOCK_COUNTER_CLOCKWISE, INDIGO),
 ];
 
 fn lookup(ch: char) -> Option<(&'static str, Color32)> {

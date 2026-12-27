@@ -10,6 +10,7 @@ mod config;
 mod db;
 mod gz;
 mod paths;
+mod versions;
 
 use std::sync::Arc;
 
@@ -120,6 +121,9 @@ pub fn build_router(cfg: Arc<App>) -> Router {
     let api = Router::new()
         .route(API_INFO, get(api::info))
         .route(API_FILES, get(api::list_files))
+        .route(api_types::API_VERSIONS, get(api::list_versions))
+        .route(&format!("{}/{{id}}", api_types::API_VERSIONS), get(api::get_version))
+        .route(&format!("{}/{{id}}/restore", api_types::API_VERSIONS), post(api::restore_version))
         .route(
             &format!("{API_FILES}/{{*path}}"),
             get(api::get_file)
@@ -148,6 +152,9 @@ pub fn build_router(cfg: Arc<App>) -> Router {
         )
         .route(&format!("{API_PROJECTS}/{{id}}/items/{{item}}/reply"), post(accounts::reply_shared_item))
         .route(&format!("{API_PROJECTS}/{{id}}/layout"), get(accounts::get_layout).put(accounts::put_layout))
+        .route(&format!("{API_PROJECTS}/{{id}}/versions"), get(accounts::project_versions))
+        .route(&format!("{API_PROJECTS}/{{id}}/versions/{{ver}}"), get(accounts::get_project_version))
+        .route(&format!("{API_PROJECTS}/{{id}}/versions/{{ver}}/restore"), post(accounts::restore_project_version))
         .route(
             &format!("{API_PROJECTS}/{{id}}/image"),
             get(accounts::get_project_image).put(accounts::put_project_image).delete(accounts::delete_project_image),
