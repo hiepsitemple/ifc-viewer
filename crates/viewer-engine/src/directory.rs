@@ -24,6 +24,9 @@ pub struct ModelFile {
     pub remote: Option<String>,
     /// Nội dung file (chỉ giữ với file mở từ máy: để tải lại sau khi unload).
     pub bytes: Option<Arc<Vec<u8>>>,
+    /// Mã bản chép trong kho dữ liệu của máy (bản desktop): file mở từ ổ đĩa được chép vào kho
+    /// nên vẫn mở lại được khi file gốc bị xoá / dời đi.
+    pub stored: Option<String>,
     /// Vị trí của file trong mô hình chung; `None` khi chưa nạp / đã unload.
     pub part: Option<Part>,
     pub visible: bool,
@@ -52,6 +55,7 @@ impl ModelFile {
             size,
             remote: Some(key),
             bytes: None,
+            stored: None,
             part: None,
             visible: true,
             folder: None,
@@ -142,6 +146,8 @@ pub enum DirAction {
     Reload(u64),
     /// Xoá file khỏi danh sách (và khỏi cảnh).
     Delete(Vec<u64>),
+    /// Người dùng xoá file khỏi danh sách: như `Delete` và bỏ luôn bản chép trong máy.
+    Discard(Vec<u64>),
     /// Xoá file khỏi dự án trên NAS (hỏi lại trước).
     DeleteRemote(u64),
     /// Phóng camera tới file.
@@ -758,7 +764,7 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, can_delete_remot
             ui.close();
         }
     } else if ui.button(red(tr("🗑 Xoá file khỏi danh sách"))).clicked() {
-        cmds.push(Cmd::Action(DirAction::Delete(vec![f.id])));
+        cmds.push(Cmd::Action(DirAction::Discard(vec![f.id])));
         ui.close();
     }
 }
@@ -986,7 +992,7 @@ fn apply(dir: &mut Directory, cmds: Vec<Cmd>) -> Vec<DirAction> {
                     dir.active_folder = None;
                 }
                 if !local.is_empty() {
-                    out.push(DirAction::Delete(local));
+                    out.push(DirAction::Discard(local));
                 }
                 out.push(DirAction::VisibilityChanged);
                 out.push(DirAction::ColorsChanged);

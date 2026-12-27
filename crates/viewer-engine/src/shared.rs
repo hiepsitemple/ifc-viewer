@@ -105,7 +105,8 @@ impl ViewerApp {
         if want != self.shared.project {
             self.switch_shared(want);
         }
-        if want == 0 {
+        // Offline: không gọi server (tránh báo lỗi liên tục); kết nối lại thì tải như thường.
+        if want == 0 || self.server.offline {
             return;
         }
         let now = ctx.input(|i| i.time);

@@ -22,6 +22,7 @@ pub mod directory;
 pub mod elemlist;
 pub mod export;
 pub mod filter;
+pub mod store;
 pub mod colorby;
 pub mod measure;
 pub mod notes;

@@ -37,6 +37,19 @@ Việc parse và dựng hình chạy ở **máy người xem**, nên NAS chỉ p
 | So sánh phiên bản | Nạp cả hai file, chuột phải lên bản cũ trong Directory → ⚖ So sánh → chọn bản mới. Ghép cấu kiện theo GlobalId: xanh lá = thêm, đỏ = bị xoá, vàng cam = đã sửa (loại, tên, Tag, Type, tầng, Pset/Quantity, vị trí / kích thước lệch > 2 mm), xám mờ = không đổi. Cửa sổ kết quả liệt kê từng cấu kiện kèm thay đổi, bấm để phóng tới |
 | Lịch sử phiên bản | Import đè file cùng tên: server giữ bản cũ trong thư mục ẩn `.versions` của dự án (tối đa 10 bản mỗi file). Chuột phải lên file trong Directory → 🕘 Lịch sử phiên bản: ⚖ So sánh bản cũ với bản hiện tại, hoặc ↺ Khôi phục (người có quyền Sửa; bản đang dùng được giữ lại trong lịch sử) |
 
+## Bản desktop Windows và chế độ offline
+
+Tải `ifc-viewer-windows-x64.zip` ở trang [Releases](https://github.com/hiepsitemple/ifc-viewer/releases) (bản `desktop-latest` luôn là bản build mới nhất), giải nén rồi chạy `ifc-viewer.exe`, không cần cài.
+
+Bản desktop có kho dữ liệu riêng trong máy (`%LOCALAPPDATA%\IFC Viewer\data`, đổi được bằng biến `IFC_VIEWER_DATA`):
+
+- **File mở từ ổ đĩa** được chép vào kho. Xoá hay dời file gốc thì mô hình vẫn còn trong tab Directory và tự mở lại ở lần chạy sau. Xoá file khỏi Directory thì bản chép trong kho cũng bị xoá.
+- **File của dự án trên NAS** được giữ một bản trong máy mỗi khi mở. Lần sau, nếu file trên NAS chưa đổi (cùng kích thước và ngày sửa) thì mở thẳng bản trong máy, không tải lại.
+- **Ghim offline**: tab Dự án → 💾 Bản trong máy → *Luôn giữ bản mới nhất của mọi file trong máy*: tải về mọi file của dự án và cập nhật khi NAS có bản mới.
+- **Không có mạng**: app nhớ lần đăng nhập gần nhất, vẫn vào được danh sách dự án (dự án có bản trong máy có dấu ổ đĩa xanh) và mở các file đã có trong máy. Import lúc offline được giữ trong máy và tự tải lên NAS khi kết nối lại (nếu trên NAS chưa có file cùng tên).
+- Đăng xuất thì app quên tài khoản nên không mở offline được nữa. Bị gỡ khỏi dự án, hoặc người khác đăng nhập trên cùng máy, thì bản trong máy của các dự án đó bị xoá ở lần kết nối tiếp theo. Nên bật BitLocker nếu laptop chứa mô hình nhạy cảm.
+- Chưa làm: ghi chú và view dùng chung của dự án chưa xem / sửa được khi offline.
+
 ## Cấu trúc
 
 ```

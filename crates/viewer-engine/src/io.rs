@@ -24,6 +24,8 @@ pub enum IoEvent {
     FileOpened { name: String, bytes: Vec<u8>, remote: Option<String>, add: bool, folder: Option<u64> },
     /// File chọn để upload.
     UploadPicked { name: String, bytes: Vec<u8> },
+    /// Đã tải file NAS `key` về để giữ trong máy (dự án ghim offline), không mở.
+    Cached { key: String, result: Result<Vec<u8>, String> },
     ServerInfo(Result<ServerInfo, String>),
     FileList(Result<FileList, String>),
     Uploaded(Result<UploadResult, String>),
@@ -341,6 +343,20 @@ impl Io {
             }
             Ok(r) => io.send(IoEvent::Error(trf!("Tải file lỗi: HTTP {} {}", r.status, r.status_text))),
             Err(e) => io.send(IoEvent::Error(trf!("Tải file lỗi: {e}"; e = e))),
+        });
+    }
+
+    /// Tải file `path` về chỉ để giữ trong máy (không mở).
+    pub fn fetch_to_store(&self, s: &ServerSettings, path: &str) {
+        let io = self.clone();
+        let key = remote_key(s, path);
+        ehttp::fetch(s.request("GET", &s.file_path(path), Vec::new()), move |r| {
+            let result = match r {
+                Ok(r) if r.ok => Ok(r.bytes),
+                Ok(r) => Err(format!("HTTP {} {}", r.status, r.status_text)),
+                Err(e) => Err(e),
+            };
+            io.send(IoEvent::Cached { key, result });
         });
     }
 

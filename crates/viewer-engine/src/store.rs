@@ -1,0 +1,519 @@
+//! Kho dữ liệu trong máy của bản desktop (dùng offline).
+//!
+//! - File IFC mở từ ổ đĩa được **chép** vào kho (`local/`), không dựa vào đường dẫn gốc: người dùng
+//!   có xoá hay dời file gốc thì mô hình vẫn còn.
+//! - File của dự án trên NAS được giữ một bản trong kho (`servers/<server>/<dự án>/files/…`) mỗi khi
+//!   tải về, kèm kích thước và ngày sửa trên NAS để biết bản trong máy còn mới không. Không có mạng
+//!   thì mở bản trong kho.
+//! - File import lúc không có mạng nằm trong kho với dấu "chờ tải lên"; có mạng lại thì gửi lên NAS.
+//! - Tài khoản và danh sách dự án lần đăng nhập gần nhất được nhớ để mở dự án khi offline.
+//!
+//! Thư mục kho: Windows `%LOCALAPPDATA%\IFC Viewer\data`, macOS `~/Library/Application Support/IFC
+//! Viewer/data`, Linux `$XDG_DATA_HOME/ifc-viewer/data`; biến môi trường `IFC_VIEWER_DATA` thay được.
+//! Bản web không có kho (mọi hàm trả về rỗng).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// Một file NAS có bản trong máy.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RemoteEntry {
+    /// Đường dẫn trong dự án (`a/b.ifc`).
+    pub path: String,
+    pub name: String,
+    /// Kích thước bản trong máy.
+    pub size: u64,
+    /// Kích thước và ngày sửa của bản trên NAS lúc tải về (để biết còn mới không).
+    #[serde(default)]
+    pub server_size: Option<u64>,
+    #[serde(default)]
+    pub server_modified: Option<u64>,
+    /// Import lúc không có mạng: chưa có trên NAS, cần tải lên.
+    #[serde(default)]
+    pub pending_upload: bool,
+}
+
+impl RemoteEntry {
+    /// Bản trong máy trùng với bản đang có trên NAS (theo kích thước + ngày sửa).
+    pub fn matches(&self, f: &api_types::FileEntry) -> bool {
+        !self.pending_upload && self.server_size == Some(f.size) && self.server_modified == f.modified
+    }
+}
+
+/// Một file mở từ ổ đĩa, đã chép vào kho.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocalEntry {
+    pub id: String,
+    pub name: String,
+    pub size: u64,
+}
+
+/// Lần đăng nhập gần nhất trên một server (để mở dự án khi offline).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Account {
+    pub me: api_types::Me,
+    pub projects: Vec<api_types::ProjectInfo>,
+    /// Dự án luôn giữ bản mới nhất của mọi file trong máy.
+    #[serde(default)]
+    pub pinned: BTreeSet<i64>,
+}
+
+#[derive(Clone, Default)]
+pub struct Store {
+    root: Option<PathBuf>,
+}
+
+/// Thư mục dữ liệu mặc định của hệ điều hành.
+#[cfg(not(target_arch = "wasm32"))]
+fn default_root() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("IFC_VIEWER_DATA").filter(|p| !p.is_empty()) {
+        return Some(PathBuf::from(p));
+    }
+    let base = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("IFC Viewer"))
+    } else if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| PathBuf::from(h).join("Library/Application Support/IFC Viewer"))
+    } else {
+        std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .map(|p| p.join("ifc-viewer"))
+    };
+    base.map(|b| b.join("data"))
+}
+
+/// Tên thư mục an toàn cho địa chỉ server (`http://nas:8080` → `http_nas_8080`).
+pub fn slug(s: &str) -> String {
+    let mut out: String = s
+        .trim()
+        .trim_end_matches('/')
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' })
+        .collect();
+    while out.contains("__") {
+        out = out.replace("__", "_");
+    }
+    let out = out.trim_matches(|c| c == '_' || c == '.').chars().take(80).collect::<String>();
+    if out.is_empty() { "server".into() } else { out }
+}
+
+/// Đường dẫn tương đối hợp lệ để ghi vào kho (không thoát ra ngoài, không file ẩn).
+fn safe_rel(rel: &str) -> Option<PathBuf> {
+    let mut p = PathBuf::new();
+    for part in rel.split('/') {
+        if part.is_empty() || part == "." || part == ".." || part.starts_with('.') || part.contains(['\\', ':', '\0']) {
+            return None;
+        }
+        p.push(part);
+    }
+    (!p.as_os_str().is_empty()).then_some(p)
+}
+
+/// Mã của file trong kho, theo nội dung (cùng file mở hai lần chỉ chép một lần).
+pub fn content_id(bytes: &[u8]) -> String {
+    use std::hash::Hasher;
+    let mut h = rustc_hash::FxHasher::default();
+    h.write(bytes);
+    format!("{:016x}{:08x}", h.finish(), bytes.len() as u32)
+}
+
+/// Ghi file "nguyên khối": ghi ra file tạm rồi đổi tên.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension(format!("part{}", std::process::id()));
+    std::fs::write(&tmp, bytes)?;
+    std::fs::rename(&tmp, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
+}
+
+fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+fn write_json<T: Serialize>(path: &Path, v: &T) {
+    if let Ok(b) = serde_json::to_vec_pretty(v) {
+        if let Err(e) = write_atomic(path, &b) {
+            log::warn!("không ghi được {}: {e}", path.display());
+        }
+    }
+}
+
+impl Store {
+    /// Kho mặc định (bản desktop). Bản web: kho rỗng.
+    pub fn open() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let root = default_root();
+            if let Some(r) = &root {
+                if let Err(e) = std::fs::create_dir_all(r) {
+                    log::warn!("không tạo được thư mục dữ liệu {}: {e}", r.display());
+                    return Self { root: None };
+                }
+            }
+            Self { root }
+        }
+        #[cfg(target_arch = "wasm32")]
+        Self { root: None }
+    }
+
+    /// Kho ở thư mục `root` (dùng cho test).
+    pub fn at(root: PathBuf) -> Self {
+        let _ = std::fs::create_dir_all(&root);
+        Self { root: Some(root) }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.root.is_some()
+    }
+
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
+    // -----------------------------------------------------------------------
+    // File mở từ ổ đĩa
+    // -----------------------------------------------------------------------
+
+    fn local_dir(&self) -> Option<PathBuf> {
+        Some(self.root.as_ref()?.join("local"))
+    }
+
+    fn local_index(&self) -> BTreeMap<String, LocalEntry> {
+        self.local_dir().map(|d| read_json(&d.join("index.json"))).unwrap_or_default()
+    }
+
+    /// Chép file vào kho. Trả về mã file trong kho.
+    pub fn put_local(&self, name: &str, bytes: &[u8]) -> Option<String> {
+        let dir = self.local_dir()?;
+        let id = content_id(bytes);
+        let path = dir.join(format!("{id}.ifc"));
+        if !path.is_file() || std::fs::metadata(&path).map(|m| m.len()).ok() != Some(bytes.len() as u64) {
+            if let Err(e) = write_atomic(&path, bytes) {
+                log::warn!("không chép được {name} vào kho: {e}");
+                return None;
+            }
+        }
+        let mut idx = self.local_index();
+        idx.insert(id.clone(), LocalEntry { id: id.clone(), name: name.to_owned(), size: bytes.len() as u64 });
+        write_json(&dir.join("index.json"), &idx);
+        Some(id)
+    }
+
+    pub fn read_local(&self, id: &str) -> Option<Vec<u8>> {
+        if !id.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        std::fs::read(self.local_dir()?.join(format!("{id}.ifc"))).ok()
+    }
+
+    pub fn local_entry(&self, id: &str) -> Option<LocalEntry> {
+        self.local_index().get(id).cloned()
+    }
+
+    /// Xoá file khỏi kho.
+    pub fn remove_local(&self, id: &str) {
+        let Some(dir) = self.local_dir() else { return };
+        if !id.chars().all(|c| c.is_ascii_hexdigit()) {
+            return;
+        }
+        let _ = std::fs::remove_file(dir.join(format!("{id}.ifc")));
+        let mut idx = self.local_index();
+        if idx.remove(id).is_some() {
+            write_json(&dir.join("index.json"), &idx);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // File của dự án trên NAS
+    // -----------------------------------------------------------------------
+
+    fn server_dir(&self, base_url: &str) -> Option<PathBuf> {
+        Some(self.root.as_ref()?.join("servers").join(slug(base_url)))
+    }
+
+    /// Thư mục của dự án (`None` = chế độ không tài khoản).
+    fn project_dir(&self, base_url: &str, project: Option<i64>) -> Option<PathBuf> {
+        let d = self.server_dir(base_url)?;
+        Some(match project {
+            Some(p) => d.join(format!("p{p}")),
+            None => d.join("common"),
+        })
+    }
+
+    fn remote_index(&self, base_url: &str, project: Option<i64>) -> BTreeMap<String, RemoteEntry> {
+        self.project_dir(base_url, project).map(|d| read_json(&d.join("index.json"))).unwrap_or_default()
+    }
+
+    fn save_remote_index(&self, base_url: &str, project: Option<i64>, idx: &BTreeMap<String, RemoteEntry>) {
+        if let Some(d) = self.project_dir(base_url, project) {
+            write_json(&d.join("index.json"), idx);
+        }
+    }
+
+    /// Giữ một bản của file NAS trong máy. `server`: (kích thước, ngày sửa) trên NAS nếu biết;
+    /// `pending`: import lúc offline, chưa có trên NAS.
+    pub fn put_remote(&self, base_url: &str, project: Option<i64>, path: &str, bytes: &[u8], server: Option<(u64, Option<u64>)>, pending: bool) -> bool {
+        let (Some(dir), Some(rel)) = (self.project_dir(base_url, project), safe_rel(path)) else { return false };
+        if let Err(e) = write_atomic(&dir.join("files").join(rel), bytes) {
+            log::warn!("không lưu được {path} vào kho: {e}");
+            return false;
+        }
+        let mut idx = self.remote_index(base_url, project);
+        let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+        idx.insert(
+            path.to_owned(),
+            RemoteEntry {
+                path: path.to_owned(),
+                name,
+                size: bytes.len() as u64,
+                server_size: server.map(|s| s.0),
+                server_modified: server.and_then(|s| s.1),
+                pending_upload: pending,
+            },
+        );
+        self.save_remote_index(base_url, project, &idx);
+        true
+    }
+
+    /// Đã tải lên NAS xong: bỏ dấu chờ, ghi kích thước / ngày sửa trên NAS.
+    pub fn mark_uploaded(&self, base_url: &str, project: Option<i64>, f: &api_types::FileEntry) {
+        let mut idx = self.remote_index(base_url, project);
+        if let Some(e) = idx.get_mut(&f.path) {
+            e.pending_upload = false;
+            e.server_size = Some(f.size);
+            e.server_modified = f.modified;
+            self.save_remote_index(base_url, project, &idx);
+        }
+    }
+
+    pub fn remote_entry(&self, base_url: &str, project: Option<i64>, path: &str) -> Option<RemoteEntry> {
+        self.remote_index(base_url, project).get(path).cloned()
+    }
+
+    pub fn read_remote(&self, base_url: &str, project: Option<i64>, path: &str) -> Option<Vec<u8>> {
+        let (dir, rel) = (self.project_dir(base_url, project)?, safe_rel(path)?);
+        self.remote_index(base_url, project).get(path)?;
+        std::fs::read(dir.join("files").join(rel)).ok()
+    }
+
+    /// Mọi file của dự án có bản trong máy.
+    pub fn remote_entries(&self, base_url: &str, project: Option<i64>) -> Vec<RemoteEntry> {
+        let dir = self.project_dir(base_url, project);
+        self.remote_index(base_url, project)
+            .into_values()
+            .filter(|e| {
+                // Bỏ mục mà file đã mất (bị xoá tay trong thư mục kho).
+                dir.as_ref().zip(safe_rel(&e.path)).is_some_and(|(d, r)| d.join("files").join(r).is_file())
+            })
+            .collect()
+    }
+
+    /// Bỏ bản trong máy của các file không còn trên NAS (không đụng file chờ tải lên).
+    pub fn prune_remote(&self, base_url: &str, project: Option<i64>, listed: &[api_types::FileEntry]) {
+        let Some(dir) = self.project_dir(base_url, project) else { return };
+        let mut idx = self.remote_index(base_url, project);
+        let before = idx.len();
+        idx.retain(|path, e| {
+            let keep = e.pending_upload || listed.iter().any(|f| &f.path == path);
+            if !keep {
+                if let Some(r) = safe_rel(path) {
+                    let _ = std::fs::remove_file(dir.join("files").join(r));
+                }
+            }
+            keep
+        });
+        if idx.len() != before {
+            self.save_remote_index(base_url, project, &idx);
+        }
+    }
+
+    /// Xoá toàn bộ bản trong máy của một dự án.
+    pub fn remove_project(&self, base_url: &str, project: Option<i64>) {
+        if let Some(d) = self.project_dir(base_url, project) {
+            let _ = std::fs::remove_dir_all(d);
+        }
+    }
+
+    /// Dung lượng bản trong máy của một dự án: (số file, byte).
+    pub fn project_usage(&self, base_url: &str, project: Option<i64>) -> (usize, u64) {
+        let list = self.remote_entries(base_url, project);
+        (list.len(), list.iter().map(|e| e.size).sum())
+    }
+
+    /// Các dự án (của server) đang có bản trong máy.
+    pub fn stored_projects(&self, base_url: &str) -> Vec<i64> {
+        let Some(d) = self.server_dir(base_url) else { return Vec::new() };
+        let Ok(rd) = std::fs::read_dir(d) else { return Vec::new() };
+        rd.flatten()
+            .filter_map(|e| e.file_name().to_str()?.strip_prefix('p')?.parse().ok())
+            .filter(|&p| !self.remote_entries(base_url, Some(p)).is_empty())
+            .collect()
+    }
+
+    /// File chờ tải lên của mọi dự án trên server: (dự án, mục).
+    pub fn pending_uploads(&self, base_url: &str) -> Vec<(Option<i64>, RemoteEntry)> {
+        let mut out: Vec<(Option<i64>, RemoteEntry)> =
+            self.remote_entries(base_url, None).into_iter().filter(|e| e.pending_upload).map(|e| (None, e)).collect();
+        for p in self.stored_projects(base_url) {
+            out.extend(self.remote_entries(base_url, Some(p)).into_iter().filter(|e| e.pending_upload).map(|e| (Some(p), e)));
+        }
+        out
+    }
+
+    // -----------------------------------------------------------------------
+    // Tài khoản (để dùng offline)
+    // -----------------------------------------------------------------------
+
+    pub fn account(&self, base_url: &str) -> Option<Account> {
+        let p = self.server_dir(base_url)?.join("account.json");
+        serde_json::from_slice(&std::fs::read(p).ok()?).ok()
+    }
+
+    /// Nhớ người đăng nhập và danh sách dự án (giữ danh sách dự án ghim). Dự án không còn trong
+    /// danh sách (bị xoá hoặc mất quyền) thì xoá luôn bản trong máy.
+    pub fn save_account(&self, base_url: &str, me: &api_types::Me, projects: &[api_types::ProjectInfo]) {
+        let Some(d) = self.server_dir(base_url) else { return };
+        let old = self.account(base_url);
+        // Người khác đăng nhập trên cùng máy: không dùng chung bản offline của người trước.
+        let same_user = old.as_ref().is_some_and(|a| a.me.user.id == me.user.id);
+        if !same_user {
+            for p in self.stored_projects(base_url) {
+                self.remove_project(base_url, Some(p));
+            }
+        } else {
+            for p in self.stored_projects(base_url) {
+                if !projects.iter().any(|x| x.id == p) {
+                    self.remove_project(base_url, Some(p));
+                }
+            }
+        }
+        let pinned = old.filter(|_| same_user).map(|a| a.pinned).unwrap_or_default().into_iter().filter(|p| projects.iter().any(|x| x.id == *p)).collect();
+        write_json(&d.join("account.json"), &Account { me: me.clone(), projects: projects.to_vec(), pinned });
+    }
+
+    /// Đăng xuất: quên tài khoản (bản trong máy không mở được khi offline nữa).
+    pub fn forget_account(&self, base_url: &str) {
+        if let Some(d) = self.server_dir(base_url) {
+            let _ = std::fs::remove_file(d.join("account.json"));
+        }
+    }
+
+    pub fn pinned(&self, base_url: &str, project: i64) -> bool {
+        self.account(base_url).is_some_and(|a| a.pinned.contains(&project))
+    }
+
+    pub fn set_pinned(&self, base_url: &str, project: i64, on: bool) {
+        let (Some(d), Some(mut a)) = (self.server_dir(base_url), self.account(base_url)) else { return };
+        if on {
+            a.pinned.insert(project);
+        } else {
+            a.pinned.remove(&project);
+        }
+        write_json(&d.join("account.json"), &a);
+    }
+}
+
+/// Lỗi mạng (không tới được server), khác với lỗi server trả về ("HTTP 401…").
+pub fn is_network_error(e: &str) -> bool {
+    !e.starts_with("HTTP ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> Store {
+        let d = std::env::temp_dir().join(format!("ifc-store-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        Store::at(d)
+    }
+
+    fn me(id: i64) -> api_types::Me {
+        serde_json::from_value(serde_json::json!({
+            "user": {"id": id, "username": "an", "display_name": "An", "is_admin": false},
+            "teams": []
+        }))
+        .unwrap_or_else(|e| panic!("Me không đọc được từ JSON mẫu: {e}"))
+    }
+
+    fn project(id: i64) -> api_types::ProjectInfo {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "name": format!("P{id}"), "kind": "personal", "owner": "An", "role": "manager"
+        }))
+        .unwrap_or_else(|e| panic!("ProjectInfo không đọc được từ JSON mẫu: {e}"))
+    }
+
+    #[test]
+    fn local_copy_survives_and_dedupes() {
+        let s = tmp("local");
+        let id = s.put_local("a.ifc", b"ISO-10303-21;abc").unwrap();
+        let id2 = s.put_local("a (copy).ifc", b"ISO-10303-21;abc").unwrap();
+        assert_eq!(id, id2, "cùng nội dung → cùng mã");
+        assert_eq!(s.read_local(&id).unwrap(), b"ISO-10303-21;abc");
+        assert_eq!(s.local_entry(&id).unwrap().size, 16);
+        s.remove_local(&id);
+        assert!(s.read_local(&id).is_none());
+        assert!(s.read_local("../x").is_none());
+    }
+
+    #[test]
+    fn remote_cache_match_and_prune() {
+        let s = tmp("remote");
+        let base = "http://nas:8080";
+        let f = api_types::FileEntry { path: "STR/lot1.ifc".into(), name: "lot1.ifc".into(), size: 3, modified: Some(100) };
+        assert!(s.put_remote(base, Some(3), &f.path, b"abc", Some((3, Some(100))), false));
+        assert!(!s.put_remote(base, Some(3), "../evil.ifc", b"x", None, false));
+        let e = s.remote_entry(base, Some(3), &f.path).unwrap();
+        assert!(e.matches(&f));
+        let newer = api_types::FileEntry { modified: Some(200), ..f.clone() };
+        assert!(!e.matches(&newer));
+        assert_eq!(s.read_remote(base, Some(3), &f.path).unwrap(), b"abc");
+        assert_eq!(s.stored_projects(base), vec![3]);
+
+        // File import lúc offline: giữ lại khi dọn, có trong danh sách chờ tải lên.
+        s.put_remote(base, Some(3), "new.ifc", b"zz", None, true);
+        s.prune_remote(base, Some(3), &[]);
+        assert!(s.read_remote(base, Some(3), &f.path).is_none());
+        let pending = s.pending_uploads(base);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].1.path, "new.ifc");
+        s.mark_uploaded(base, Some(3), &api_types::FileEntry { path: "new.ifc".into(), name: "new.ifc".into(), size: 2, modified: Some(5) });
+        assert!(s.pending_uploads(base).is_empty());
+    }
+
+    #[test]
+    fn account_switch_and_removed_projects_clear_offline_copies() {
+        let s = tmp("account");
+        let base = "http://nas:8080";
+        s.save_account(base, &me(1), &[project(3), project(4)]);
+        s.put_remote(base, Some(3), "a.ifc", b"a", None, false);
+        s.put_remote(base, Some(4), "b.ifc", b"b", None, false);
+        s.set_pinned(base, 4, true);
+        assert!(s.pinned(base, 4));
+        // Mất quyền vào dự án 3: bản trong máy của dự án 3 bị xoá.
+        s.save_account(base, &me(1), &[project(4)]);
+        assert_eq!(s.stored_projects(base), vec![4]);
+        assert!(s.pinned(base, 4));
+        // Người khác đăng nhập: xoá hết bản offline của người trước.
+        s.save_account(base, &me(2), &[project(4)]);
+        assert!(s.stored_projects(base).is_empty());
+        assert!(!s.pinned(base, 4));
+        s.forget_account(base);
+        assert!(s.account(base).is_none());
+    }
+
+    #[test]
+    fn slugs_are_safe() {
+        assert_eq!(slug("http://NAS:8080/"), "http_nas_8080");
+        assert_eq!(slug("https://ifc.example.com"), "https_ifc.example.com");
+        assert_eq!(slug(""), "server");
+        assert!(is_network_error("error sending request"));
+        assert!(!is_network_error("HTTP 401: chưa đăng nhập"));
+    }
+}

@@ -26,6 +26,28 @@ const EXPORT_KEY: &str = "ifc-viewer/export";
 /// Thư mục Directory của bản cũ (trước khi có cây thư mục theo dự án).
 const FOLDERS_KEY: &str = "ifc-viewer/folders";
 const LAYOUTS_KEY: &str = "ifc-viewer/layouts";
+/// File mở từ ổ đĩa đã chép vào kho trong máy (bản desktop): mở lại ở lần chạy sau.
+const LOCAL_FILES_KEY: &str = "ifc-viewer/local-files";
+
+/// Một file trong máy (đã chép vào kho) đang có trong tab Directory.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct LocalFileState {
+    stored: String,
+    name: String,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    folder: Option<u64>,
+    #[serde(default)]
+    color: Option<[u8; 3]>,
+    #[serde(default)]
+    transparency: Option<u8>,
+    #[serde(default)]
+    visible: bool,
+    /// Đang nạp trong cảnh lúc đóng app (mở lại thì nạp luôn).
+    #[serde(default)]
+    loaded: bool,
+}
 const TYPE_ALPHA_KEY: &str = "ifc-viewer/type-transparency";
 const TYPE_COLORS_KEY: &str = "ifc-viewer/type-colors";
 const NOTES_KEY: &str = "ifc-viewer/notes";
@@ -152,6 +174,8 @@ pub struct ServerState {
     pub in_project: bool,
     pub project_filter: String,
     pub show_new_project: bool,
+    /// Không tới được server: dùng tài khoản, danh sách dự án và file đã lưu trong máy.
+    pub offline: bool,
 }
 
 /// Thao tác xoá đang chờ xác nhận.
@@ -208,6 +232,12 @@ pub struct ViewerApp {
     pub(crate) load_queue: std::collections::VecDeque<PendingLoad>,
     /// File đang nạp.
     loading_meta: Option<PendingLoad>,
+    /// Kho dữ liệu trong máy (bản desktop; bản web: rỗng).
+    pub(crate) store: crate::store::Store,
+    egui_ctx: egui::Context,
+    /// File NAS chờ tải về kho (dự án ghim offline), tải lần lượt từng file.
+    cache_queue: std::collections::VecDeque<String>,
+    cache_busy: bool,
     /// Thao tác từ tab Directory, thực hiện ở đầu khung hình sau (cần GPU).
     pub(crate) dir_actions: Vec<DirAction>,
     /// Màu tuỳ chỉnh theo loại IFC (lưu lại giữa các lần mở).
@@ -366,6 +396,10 @@ impl ViewerApp {
             dir: Directory::with_folders(folders),
             load_queue: Default::default(),
             loading_meta: None,
+            store: crate::store::Store::open(),
+            egui_ctx: cc.egui_ctx.clone(),
+            cache_queue: Default::default(),
+            cache_busy: false,
             dir_actions: Vec::new(),
             type_colors,
             pending_fit: false,
@@ -426,6 +460,15 @@ impl ViewerApp {
             app.connect_server();
         }
         #[cfg(not(target_arch = "wasm32"))]
+        {
+            let local: Vec<LocalFileState> = cc.storage.and_then(|s| eframe::get_value(s, LOCAL_FILES_KEY)).unwrap_or_default();
+            app.restore_local_files(local);
+            // Lần trước đã đăng nhập: tự kết nối (không tới được server thì vào chế độ offline).
+            if app.store.account(&app.server.settings.base_url).is_some() {
+                app.connect_server();
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = std::env::args().nth(1) {
             match std::fs::read(&path) {
                 Ok(bytes) => {
@@ -467,6 +510,10 @@ impl ViewerApp {
 
     /// Tải lại danh sách file của dự án đang chọn.
     pub(crate) fn refresh_files(&mut self) {
+        if self.server.offline {
+            self.files_from_store();
+            return;
+        }
         self.server.busy = true;
         self.server.files.clear();
         self.io.fetch_list(&self.server.settings);
@@ -515,8 +562,8 @@ impl ViewerApp {
 
     fn open_pending(&mut self) {
         if let Some(file) = self.server.pending_open.take() {
-            self.server.busy = true;
-            self.io.download(&self.server.settings, &file, false, None);
+            let key = crate::io::remote_key(&self.server.settings, &file);
+            self.open_remote(&key, false, None);
         }
     }
 
@@ -571,13 +618,28 @@ impl ViewerApp {
             match ev {
                 IoEvent::FileOpened { name, bytes, remote, add, folder } => {
                     self.server.busy = false;
-                    if remote.is_some() {
+                    if let Some(key) = &remote {
                         self.server.status.clear();
+                        self.keep_remote_copy(key, &bytes);
                     }
                     self.open_bytes(name, bytes, remote, add, folder, ctx);
                 }
                 IoEvent::UploadPicked { name, bytes } => {
                     let path = join_remote(&self.server.upload_dir, &name);
+                    if self.server.offline {
+                        // Không có mạng: giữ trong kho, tải lên NAS khi kết nối lại.
+                        let s = &self.server.settings;
+                        let project = s.accounts.then_some(s.project);
+                        if self.store.put_remote(&s.base_url, project, &path, &bytes, None, true) {
+                            let remote = crate::io::remote_key(s, &path);
+                            self.notify(trf!("Không có mạng: {path} được giữ trong máy và sẽ tải lên NAS khi kết nối lại"; path = path), false);
+                            self.open_bytes(name, bytes, Some(remote), true, self.dir.active_folder, ctx);
+                            self.files_from_store();
+                        } else {
+                            self.notify(tr("Không lưu được file vào thư mục dữ liệu trong máy"), true);
+                        }
+                        continue;
+                    }
                     // Import: vừa tải lên NAS vừa mở luôn trong khung xem.
                     let remote = crate::io::remote_key(&self.server.settings, &path);
                     self.open_bytes(name, bytes.clone(), Some(remote), true, self.dir.active_folder, ctx);
@@ -586,6 +648,7 @@ impl ViewerApp {
                 IoEvent::ServerInfo(r) => match r {
                     Ok(info) => {
                         self.server.info_checked = true;
+                        self.server.offline = false;
                         self.server.status = trf!("Đã kết nối {} v{}", info.name, info.version);
                         self.server.settings.accounts = info.accounts;
                         let accounts = info.accounts;
@@ -604,6 +667,7 @@ impl ViewerApp {
                         self.server.busy = false;
                         self.server.info = None;
                         self.server.status = trf!("Không kết nối được: {e}"; e = e);
+                        self.go_offline();
                     }
                 },
                 IoEvent::LoggedIn(r) => {
@@ -666,6 +730,10 @@ impl ViewerApp {
                 IoEvent::Projects(r) => match r {
                     Ok(list) => {
                         self.server.projects = list.projects;
+                        if let Some(me) = &self.server.me {
+                            // Nhớ để mở được khi offline; dự án đã mất quyền thì xoá bản trong máy.
+                            self.store.save_account(&self.server.settings.base_url, me, &self.server.projects);
+                        }
                         // Tải lại thành viên dự án (người đăng nhập hoặc quyền có thể đã đổi).
                         self.server.members.loaded_for = 0;
                         // Dự án đã chọn không còn (bị xoá / mất quyền): về "Chung".
@@ -698,6 +766,7 @@ impl ViewerApp {
                     self.server.busy = false;
                     match (what, result) {
                         (Action::Logout, _) => {
+                            self.store.forget_account(&self.server.settings.base_url);
                             self.logged_out();
                             self.notify(tr("Đã đăng xuất"), false);
                         }
@@ -776,12 +845,16 @@ impl ViewerApp {
                                 if accounts { p == Some(project) } else { p.is_none() }
                             });
                             self.server.files = list.files;
+                            self.sync_store();
                             self.start_restore();
                             if self.server.status.starts_with(tr("Lỗi liệt kê file: {e}").split('{').next().unwrap_or("-")) {
                                 self.server.status.clear();
                             }
                         }
                         Err(e) => {
+                            if crate::store::is_network_error(&e) && self.go_offline() {
+                                continue;
+                            }
                             if e.starts_with("HTTP 401") && self.server.settings.accounts {
                                 self.logged_out();
                             }
@@ -800,6 +873,10 @@ impl ViewerApp {
                     match r {
                         Ok(u) => {
                             self.notify(trf!("Đã tải lên NAS: {}", u.file.path), false);
+                            {
+                                let s = &self.server.settings;
+                                self.store.mark_uploaded(&s.base_url, s.accounts.then_some(s.project), &u.file);
+                            }
                             if let Some(f) = self.dir.files.iter_mut().find(|f| f.name == u.file.name && f.remote.is_none()) {
                                 f.remote = Some(crate::io::remote_key(&self.server.settings, &u.file.path));
                                 f.bytes = None;
@@ -808,6 +885,19 @@ impl ViewerApp {
                         }
                         Err(e) => self.notify(trf!("Upload lỗi: {e}"; e = e), true),
                     }
+                }
+                IoEvent::Cached { key, result } => {
+                    self.cache_busy = false;
+                    match result {
+                        Ok(bytes) => self.keep_remote_copy(&key, &bytes),
+                        Err(e) => {
+                            if crate::store::is_network_error(&e) {
+                                self.cache_queue.clear();
+                            }
+                            log::warn!("không tải được {key} về máy: {e}");
+                        }
+                    }
+                    self.pump_cache();
                 }
                 IoEvent::Versions { key, result } => {
                     if let Some(h) = self.history.as_mut().filter(|h| h.key == key) {
@@ -892,12 +982,15 @@ impl ViewerApp {
                 } else {
                     let id = self.dir.new_id();
                     let folder = meta.as_ref().and_then(|m| m.folder).filter(|fo| self.dir.folders.iter().any(|x| x.id == *fo));
+                    // File trong máy: chép vào kho (không phụ thuộc file gốc), khỏi giữ trong RAM.
+                    let stored = if remote.is_none() { self.store.put_local(&l.name, &l.bytes) } else { None };
                     self.dir.files.push(ModelFile {
                         id,
                         name: l.name.clone(),
                         label: None,
                         size: l.bytes.len(),
-                        bytes: if remote.is_none() { Some(l.bytes.clone()) } else { None },
+                        bytes: if remote.is_none() && stored.is_none() { Some(l.bytes.clone()) } else { None },
+                        stored,
                         remote,
                         part: Some(part),
                         visible: true,
@@ -1051,11 +1144,25 @@ impl ViewerApp {
                     if let Some(bytes) = &f.bytes {
                         let bytes = bytes.to_vec();
                         self.open_bytes(name, bytes, None, true, folder, ctx);
+                    } else if let Some(id) = f.stored.clone() {
+                        match self.store.read_local(&id) {
+                            Some(bytes) => self.open_bytes(name, bytes, None, true, folder, ctx),
+                            None => self.notify(trf!("Không còn bản trong máy của {name}"; name = name), true),
+                        }
                     } else if let Some(remote) = f.remote.clone() {
-                        self.server.busy = true;
-                        let (settings, path) = self.server.settings.for_remote(&remote);
-                        self.io.download(&settings, path, true, folder);
+                        self.open_remote(&remote, true, folder);
                     }
+                }
+                DirAction::Discard(ids) => {
+                    // Người dùng xoá file khỏi danh sách: bỏ luôn bản đã chép vào kho trong máy.
+                    for id in &ids {
+                        if let Some(s) = self.dir.file(*id).and_then(|f| f.stored.clone()) {
+                            if !self.dir.files.iter().any(|f| f.id != *id && f.stored.as_deref() == Some(s.as_str())) {
+                                self.store.remove_local(&s);
+                            }
+                        }
+                    }
+                    self.dir_actions.push(DirAction::Delete(ids));
                 }
                 DirAction::Delete(ids) => {
                     for id in ids {
@@ -2385,6 +2492,24 @@ impl eframe::App for ViewerApp {
             self.layouts.insert(self.layout_key.clone(), l);
         }
         eframe::set_value(storage, LAYOUTS_KEY, &self.layouts);
+        let local: Vec<LocalFileState> = self
+            .dir
+            .files
+            .iter()
+            .filter_map(|f| {
+                Some(LocalFileState {
+                    stored: f.stored.clone()?,
+                    name: f.name.clone(),
+                    label: f.label.clone(),
+                    folder: f.folder,
+                    color: f.color,
+                    transparency: f.transparency,
+                    visible: f.visible,
+                    loaded: f.part.is_some(),
+                })
+            })
+            .collect();
+        eframe::set_value(storage, LOCAL_FILES_KEY, &local);
         eframe::set_value(storage, TYPE_ALPHA_KEY, &self.type_transparency);
         eframe::set_value(storage, TYPE_COLORS_KEY, &self.type_colors);
         eframe::set_value(storage, NOTES_KEY, self.shared.local_notes(&self.notes));
@@ -2552,6 +2677,197 @@ impl ViewerApp {
         for id in ids {
             self.dir_actions.push(crate::directory::DirAction::Reload(id));
         }
+    }
+
+    // -------------------------------------------------------------------
+    // Kho dữ liệu trong máy và chế độ offline (bản desktop)
+    // -------------------------------------------------------------------
+
+    /// Đưa các file trong máy (đã chép vào kho) của lần chạy trước vào tab Directory.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    fn restore_local_files(&mut self, list: Vec<LocalFileState>) {
+        for s in list {
+            let Some(entry) = self.store.local_entry(&s.stored) else { continue };
+            let id = self.dir.new_id();
+            let mut f = ModelFile::remote_unloaded(id, String::new(), s.name, entry.size as usize);
+            f.remote = None;
+            f.stored = Some(s.stored);
+            f.label = s.label;
+            f.folder = s.folder.filter(|fo| self.dir.folders.iter().any(|x| x.id == *fo));
+            f.color = s.color;
+            f.transparency = s.transparency;
+            f.visible = s.visible;
+            self.dir.files.push(f);
+            if s.loaded {
+                self.dir_actions.push(DirAction::Reload(id));
+            }
+        }
+    }
+
+    /// Mở file NAS `key`: dùng bản trong máy nếu còn mới (hoặc khi offline), ngược lại tải về.
+    pub(crate) fn open_remote(&mut self, key: &str, add: bool, folder: Option<u64>) {
+        let (settings, path) = self.server.settings.for_remote(key);
+        let project = settings.accounts.then_some(settings.project);
+        if let Some(entry) = self.store.remote_entry(&settings.base_url, project, path) {
+            let same_project = !settings.accounts || settings.project == self.server.settings.project;
+            let listed = self.server.files.iter().find(|f| f.path == path).filter(|_| same_project);
+            let fresh = self.server.offline || entry.pending_upload || listed.is_some_and(|f| entry.matches(f));
+            if fresh {
+                if let Some(bytes) = self.store.read_remote(&settings.base_url, project, path) {
+                    let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+                    let ctx = self.egui_ctx.clone();
+                    self.open_bytes(name, bytes, Some(key.to_owned()), add, folder, &ctx);
+                    return;
+                }
+            }
+        }
+        if self.server.offline {
+            self.notify(trf!("Chưa có bản trong máy của {path}: cần kết nối NAS để tải về"; path = path), true);
+            return;
+        }
+        self.server.busy = true;
+        self.io.download(&settings, path, add, folder);
+    }
+
+    /// Vừa tải file NAS `key` về: giữ một bản trong kho (kèm kích thước / ngày sửa trên NAS).
+    fn keep_remote_copy(&mut self, key: &str, bytes: &[u8]) {
+        if !self.store.enabled() || self.server.offline {
+            return;
+        }
+        let (settings, path) = self.server.settings.for_remote(key);
+        let project = settings.accounts.then_some(settings.project);
+        let same_project = !settings.accounts || settings.project == self.server.settings.project;
+        let server = self.server.files.iter().find(|f| f.path == path).filter(|_| same_project).map(|f| (f.size, f.modified));
+        if let Some(e) = self.store.remote_entry(&settings.base_url, project, path) {
+            if e.pending_upload {
+                return;
+            }
+        }
+        self.store.put_remote(&settings.base_url, project, path, bytes, server, false);
+    }
+
+    /// Không tới được server: dùng tài khoản và file đã lưu trong máy (nếu có). Trả về true khi
+    /// đã vào chế độ offline.
+    pub(crate) fn go_offline(&mut self) -> bool {
+        let base = self.server.settings.base_url.clone();
+        let Some(acc) = self.store.account(&base) else { return false };
+        let first = !self.server.offline;
+        self.server.offline = true;
+        self.server.busy = false;
+        self.server.info_checked = true;
+        self.server.me_checked = true;
+        self.server.settings.accounts = true;
+        self.server.me = Some(acc.me);
+        self.server.projects = acc.projects;
+        self.cache_queue.clear();
+        self.cache_busy = false;
+        if first {
+            self.notify(tr("Không kết nối được NAS: đang dùng bản trong máy (offline)"), true);
+        }
+        if self.server.in_project {
+            self.files_from_store();
+        }
+        true
+    }
+
+    /// Danh sách file của dự án lấy từ kho (khi offline).
+    fn files_from_store(&mut self) {
+        let s = &self.server.settings;
+        let project = s.accounts.then_some(s.project);
+        let entries = self.store.remote_entries(&s.base_url, project);
+        self.server.files = entries
+            .iter()
+            .map(|e| api_types::FileEntry {
+                path: e.path.clone(),
+                name: e.name.clone(),
+                size: e.server_size.unwrap_or(e.size),
+                modified: e.server_modified,
+            })
+            .collect();
+        let listed: Vec<(String, String, usize)> =
+            self.server.files.iter().map(|f| (crate::io::remote_key(s, &f.path), f.name.clone(), f.size as usize)).collect();
+        let (accounts, project) = (s.accounts, s.project);
+        self.dir.sync_remote(&listed, |k| {
+            let p = crate::io::split_remote(k).0;
+            if accounts { p == Some(project) } else { p.is_none() }
+        });
+        self.server.busy = false;
+        self.start_restore();
+    }
+
+    /// Có danh sách file mới từ NAS: dọn bản trong máy của file đã bị xoá, gửi file import lúc
+    /// offline, và tải về các file đã đổi nếu dự án được ghim offline.
+    fn sync_store(&mut self) {
+        if !self.store.enabled() {
+            return;
+        }
+        let s = self.server.settings.clone();
+        let project = s.accounts.then_some(s.project);
+        // File chờ tải lên trùng tên với file đã có trên NAS (người khác vừa thêm): giữ bản trong
+        // máy, báo người dùng thay vì ghi đè.
+        for e in self.store.remote_entries(&s.base_url, project).into_iter().filter(|e| e.pending_upload) {
+            if self.server.files.iter().any(|f| f.path == e.path) {
+                self.notify(trf!("{path} đã có trên NAS: bản import lúc offline chưa được tải lên (vẫn giữ trong máy)"; path = e.path), true);
+                continue;
+            }
+            if !self.can_write_remote() {
+                continue;
+            }
+            if let Some(bytes) = self.store.read_remote(&s.base_url, project, &e.path) {
+                self.notify(trf!("Đang tải lên NAS file import lúc offline: {path}"; path = e.path), false);
+                self.server.busy = true;
+                self.io.upload(&s, &e.path, bytes, false);
+            }
+        }
+        let listed = self.server.files.clone();
+        self.store.prune_remote(&s.base_url, project, &listed);
+        if s.accounts && self.store.pinned(&s.base_url, s.project) {
+            for f in &listed {
+                let fresh = self.store.remote_entry(&s.base_url, project, &f.path).is_some_and(|e| e.matches(f));
+                let key = crate::io::remote_key(&s, &f.path);
+                if !fresh && !self.cache_queue.contains(&key) {
+                    self.cache_queue.push_back(key);
+                }
+            }
+            self.pump_cache();
+        }
+    }
+
+    /// Tải file kế tiếp của dự án ghim về kho.
+    fn pump_cache(&mut self) {
+        if self.cache_busy || self.server.offline {
+            return;
+        }
+        if let Some(key) = self.cache_queue.pop_front() {
+            self.cache_busy = true;
+            let (settings, path) = self.server.settings.for_remote(&key);
+            self.io.fetch_to_store(&settings, path);
+        }
+    }
+
+    /// Ghim / bỏ ghim dự án đang mở: giữ bản mới nhất của mọi file trong máy.
+    pub(crate) fn set_pinned(&mut self, on: bool) {
+        let s = self.server.settings.clone();
+        self.store.set_pinned(&s.base_url, s.project, on);
+        if on {
+            self.sync_store();
+        } else {
+            self.cache_queue.clear();
+        }
+    }
+
+    /// Xoá bản trong máy của dự án đang mở.
+    pub(crate) fn clear_project_store(&mut self) {
+        let s = self.server.settings.clone();
+        let pending = self.store.remote_entries(&s.base_url, Some(s.project)).iter().filter(|e| e.pending_upload).count();
+        if pending > 0 {
+            self.notify(trf!("Còn {n} file import lúc offline chưa tải lên NAS: chưa xoá"; n = pending), true);
+            return;
+        }
+        self.store.set_pinned(&s.base_url, s.project, false);
+        self.store.remove_project(&s.base_url, Some(s.project));
+        self.cache_queue.clear();
+        self.notify(tr("Đã xoá bản trong máy của dự án"), false);
     }
 
     /// Được ghi file trên NAS (import, xoá, khôi phục bản cũ).

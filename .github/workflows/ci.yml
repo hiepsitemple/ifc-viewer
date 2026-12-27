@@ -59,3 +59,40 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  windows:
+    name: Bản desktop Windows (ifc-viewer.exe)
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    permissions:
+      contents: write   # đăng file exe lên GitHub Releases
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p viewer-app --release --locked
+      - name: Đóng gói
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/ifc-viewer.exe dist/ifc-viewer.exe
+          Compress-Archive -Path dist/ifc-viewer.exe, LICENSE-MIT, LICENSE-APACHE, README.md -DestinationPath dist/ifc-viewer-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ifc-viewer-windows-x64
+          path: dist/ifc-viewer-windows-x64.zip
+      # Nhánh main: cập nhật bản "desktop-latest" (bản thử mới nhất); tag v*: đăng bản chính thức.
+      - name: Đăng lên GitHub Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if ("${{ github.ref_type }}" -eq "tag") { $tag = "${{ github.ref_name }}"; $pre = @() } else { $tag = "desktop-latest"; $pre = @("--prerelease") }
+          $notes = "Bản desktop Windows (x64) build từ commit ${{ github.sha }}. Giải nén rồi chạy ifc-viewer.exe, không cần cài đặt."
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title "IFC Viewer desktop ($tag)" --notes $notes --target ${{ github.sha }} @pre
+          } else {
+            gh release edit $tag --notes $notes
+          }
+          gh release upload $tag dist/ifc-viewer-windows-x64.zip --clobber

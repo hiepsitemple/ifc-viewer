@@ -222,6 +222,10 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                     new_project_form(app, ui, &me);
                 });
             }
+            if app.server.offline {
+                ui.add_space(8.0);
+                offline_banner(app, ui);
+            }
             ui.add_space(10.0);
             if let Some((msg, err)) = app.messages.last() {
                 let c = if *err { ui.visuals().error_fg_color } else { ui.visuals().weak_text_color() };
@@ -254,7 +258,16 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                             },
                             None => None,
                         };
-                        if project_card(ui, p, image.as_ref()).clicked() {
+                        let stored = app.store.project_usage(&app.server.settings.base_url, Some(p.id)).0;
+                        let r = project_card(ui, p, image.as_ref());
+                        if stored > 0 {
+                            // Dấu "có bản trong máy" ở góc thẻ (mở được khi offline).
+                            let pos = r.rect.right_top() + Vec2::new(-14.0, 14.0);
+                            ui.painter().circle_filled(pos, 11.0, Color32::from_rgb(40, 150, 90));
+                            ui.painter().text(pos, egui::Align2::CENTER_CENTER, "\u{E29E}", egui::FontId::proportional(13.0), Color32::WHITE);
+                        }
+                        let r = if stored > 0 { r.on_hover_text(trf!("{n} file có bản trong máy (mở được khi offline)"; n = stored)) } else { r };
+                        if r.clicked() {
                             open = Some(p.id);
                         }
                     }
@@ -265,6 +278,26 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
             }
         });
     });
+}
+
+/// Dải báo đang offline, có nút thử kết nối lại.
+pub(crate) fn offline_banner(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    egui::Frame::new()
+        .fill(Color32::from_rgb(255, 243, 205))
+        .stroke(Stroke::new(1.0, Color32::from_rgb(230, 190, 90)))
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(12, 8))
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(Color32::from_rgb(120, 80, 0), tr("⚠ Offline: không kết nối được NAS. Chỉ mở được file đã có bản trong máy."));
+                if ui.button(tr("Thử kết nối lại")).clicked() {
+                    app.connect_server();
+                }
+                if app.server.busy {
+                    ui.spinner();
+                }
+            });
+        });
 }
 
 fn project_card(ui: &mut egui::Ui, p: &ProjectInfo, image: Option<&egui::TextureHandle>) -> egui::Response {
@@ -353,10 +386,12 @@ impl ViewerApp {
     /// Mở dự án từ trang danh sách: vào viewer, tab Dự án hiện file của dự án.
     pub(crate) fn open_project(&mut self, id: i64) {
         let switching = id != self.server.settings.project;
-        if switching && !self.dir.files.is_empty() {
-            // Dự án khác: bỏ mô hình đang xem của dự án cũ.
-            let all = self.dir.files.iter().map(|f| f.id).collect();
-            self.dir_actions.push(crate::directory::DirAction::Delete(all));
+        if switching {
+            // Dự án khác: bỏ mô hình NAS của dự án cũ (file trong máy của người dùng thì giữ).
+            let old: Vec<u64> = self.dir.files.iter().filter(|f| f.remote.is_some()).map(|f| f.id).collect();
+            if !old.is_empty() {
+                self.dir_actions.push(crate::directory::DirAction::Delete(old));
+            }
         }
         self.select_project(id);
         self.server.in_project = true;

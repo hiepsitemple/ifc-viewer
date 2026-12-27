@@ -635,6 +635,9 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
             }
         });
     });
+    if app.server.offline {
+        crate::start::offline_banner(app, ui);
+    }
     ui.horizontal(|ui| {
         if ui.button(crate::icons::rich(tr("🔄 Kết nối / làm mới"))).clicked() {
             app.connect_server();
@@ -653,8 +656,11 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         }
     }
 
-    let upload_enabled = app.server.info.as_ref().is_some_and(|i| i.upload_enabled) && app.server.can_edit();
-    if app.server.info.is_some() {
+    let upload_enabled = (app.server.offline || app.server.info.as_ref().is_some_and(|i| i.upload_enabled)) && app.server.can_edit();
+    if accounts && app.store.enabled() && app.server.in_project {
+        offline_store_ui(app, ui);
+    }
+    if app.server.info.is_some() || app.server.offline {
         ui.add_space(4.0);
         let text = if accounts { tr("📥 Import file IFC vào dự án…") } else { tr("📥 Import file IFC lên NAS…") };
         let b = egui::Button::new(egui::RichText::new(text).size(15.0)).min_size(egui::vec2(ui.available_width(), 30.0));
@@ -684,6 +690,29 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         });
     }
     confirm_delete_ui(app, ui);
+}
+
+/// Bản trong máy của dự án đang mở (bản desktop): ghim offline, dung lượng, xoá.
+fn offline_store_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    let base = app.server.settings.base_url.clone();
+    let project = app.server.settings.project;
+    let (n, bytes) = app.store.project_usage(&base, Some(project));
+    let mut pinned = app.store.pinned(&base, project);
+    ui.add_space(4.0);
+    egui::CollapsingHeader::new(tr("💾 Bản trong máy (offline)")).default_open(app.server.offline || pinned).show(ui, |ui| {
+        let r = ui.checkbox(&mut pinned, tr("Luôn giữ bản mới nhất của mọi file trong máy"));
+        if r.on_hover_text(tr("Tải về máy mọi file của dự án và cập nhật mỗi khi có bản mới trên NAS, để mở được khi không có mạng")).changed() {
+            app.set_pinned(pinned);
+        }
+        ui.weak(trf!("{n} file, {mb} MB trong máy"; n = n, mb = format!("{:.1}", bytes as f64 / 1e6)));
+        ui.weak(tr("File đã mở một lần cũng được giữ lại trong máy."));
+        if n > 0 && ui.add_enabled(!app.server.offline, egui::Button::new(crate::icons::rich(tr("🗑 Xoá bản trong máy")))).clicked() {
+            app.clear_project_store();
+        }
+        if let Some(root) = app.store.root() {
+            ui.weak(trf!("Thư mục dữ liệu: {p}"; p = root.display()));
+        }
+    });
 }
 
 /// Chọn dự án, thành viên dự án. Trả về false khi chưa đăng nhập (không hiện danh sách file).
@@ -814,7 +843,7 @@ pub(crate) fn confirm_delete_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     ConfirmDelete::File(p, id) => {
                         app.io.delete_file(&app.server.settings, p);
                         if let Some(id) = id {
-                            app.dir_actions.push(crate::directory::DirAction::Delete(vec![*id]));
+                            app.dir_actions.push(crate::directory::DirAction::Discard(vec![*id]));
                         }
                     }
                     ConfirmDelete::Project(id, _) => app.io.delete_project(&app.server.settings, *id),
