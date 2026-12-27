@@ -31,6 +31,7 @@ pub enum IoEvent {
     Uploaded(Result<UploadResult, String>),
     /// Đăng nhập xong (hoặc lỗi).
     LoggedIn(Result<LoginResponse, String>),
+    Upgrade(Result<api_types::UpgradeLink, String>),
     /// Kết quả `GET /api/auth/me`: Err(401) = chưa đăng nhập.
     Me(Result<Me, String>),
     /// Kết quả tự đổi tên hiển thị.
@@ -221,13 +222,19 @@ impl Default for ServerSettings {
     }
 }
 
-/// Web: cùng origin với trang (app được server phục vụ). Native: localhost.
+/// Web: cùng origin với trang (app được server phục vụ). Bản desktop: server của nhà cung cấp dịch
+/// vụ, đặt lúc build (`IFC_VIEWER_SERVER=https://… cargo build`); biến môi trường cùng tên lúc chạy
+/// ghi đè (để thử nghiệm).
 pub fn default_base_url() -> String {
     #[cfg(target_arch = "wasm32")]
     if let Some(origin) = web_sys::window().and_then(|w| w.location().origin().ok()) {
         return origin;
     }
-    "http://localhost:8080".into()
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(v) = std::env::var("IFC_VIEWER_SERVER").ok().filter(|v| !v.trim().is_empty()) {
+        return v.trim().to_owned();
+    }
+    option_env!("IFC_VIEWER_SERVER").map(str::trim).filter(|v| !v.is_empty()).unwrap_or("http://localhost:8080").into()
 }
 
 /// Khoá ghi nhớ file trên server: `"<dự án>:<đường dẫn>"` khi bật tài khoản (đường dẫn file không
@@ -458,9 +465,20 @@ impl Io {
         ehttp::fetch(s.request("GET", api_types::API_PROJECTS, Vec::new()), move |r| io.send(IoEvent::Projects(parse_json(r))));
     }
 
-    pub fn create_project(&self, s: &ServerSettings, name: &str, team_id: Option<i64>) {
+    pub fn signup(&self, s: &ServerSettings, body: &api_types::SignupRequest) {
         let io = self.clone();
-        let body = api_types::NewProject { name: name.trim().to_owned(), team_id };
+        ehttp::fetch(s.json(ehttp::Method::POST, api_types::API_SIGNUP, body), move |r| io.send(IoEvent::LoggedIn(parse_json(r))));
+    }
+
+    /// Link thanh toán để nâng cấp Premium.
+    pub fn upgrade(&self, s: &ServerSettings) {
+        let io = self.clone();
+        ehttp::fetch(s.request("POST", api_types::API_UPGRADE, Vec::new()), move |r| io.send(IoEvent::Upgrade(parse_json(r))));
+    }
+
+    pub fn create_project(&self, s: &ServerSettings, name: &str, team_id: Option<i64>, local_projects: u32) {
+        let io = self.clone();
+        let body = api_types::NewProject { name: name.trim().to_owned(), team_id, local_projects };
         ehttp::fetch(s.json(ehttp::Method::POST, api_types::API_PROJECTS, &body), move |r| {
             io.send(IoEvent::ProjectCreated(parse_json(r)))
         });

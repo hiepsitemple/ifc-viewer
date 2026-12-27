@@ -14,6 +14,8 @@ fn main() -> eframe::Result {
             .with_min_inner_size([640.0, 400.0])
             .with_drag_and_drop(true),
         renderer: eframe::Renderer::Wgpu,
+        // Thư mục lưu cài đặt khác (chạy thử không đụng cài đặt thật): `IFC_VIEWER_CONFIG`.
+        persistence_path: std::env::var_os("IFC_VIEWER_CONFIG").filter(|p| !p.is_empty()).map(|p| std::path::PathBuf::from(p).join("app.ron")),
         ..Default::default()
     };
     eframe::run_native(APP_TITLE, options, Box::new(|cc| Ok(Box::new(ViewerApp::new(cc)))))

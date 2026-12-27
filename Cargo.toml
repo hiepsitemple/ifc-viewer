@@ -28,6 +28,8 @@ zip           = { version = "9", default-features = false, features = ["deflate-
 rusqlite      = { version = "0.44", features = ["bundled"] }
 argon2        = { version = "0.6" }
 getrandom     = { version = "0.4" }
+hmac          = { version = "0.13" }
+sha2          = { version = "0.11", default-features = false }
 # Nội bộ
 api-types     = { path = "crates/api-types" }
 ifc-core      = { path = "crates/ifc-core", default-features = false }

@@ -93,7 +93,8 @@ CREATE TABLE IF NOT EXISTS project_images (
 
 /// Phiên bản dữ liệu (PRAGMA user_version).
 /// 1: dự án nhóm không còn mở cho cả nhóm; chỉ thành viên dự án mới thấy.
-const DB_VERSION: i64 = 1;
+/// 2: gói Premium, email, khách hàng Stripe; người tạo dự án (tính hạn mức gói miễn phí).
+const DB_VERSION: i64 = 2;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -185,10 +186,11 @@ fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserInfo> {
         display_name: r.get(2)?,
         is_admin: r.get::<_, i64>(3)? != 0,
         disabled: r.get::<_, i64>(4)? != 0,
+        premium: r.get::<_, i64>(5)? != 0,
     })
 }
 
-const USER_COLS: &str = "id, username, display_name, is_admin, disabled";
+const USER_COLS: &str = "id, username, display_name, is_admin, disabled, premium";
 
 impl Db {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
@@ -216,6 +218,23 @@ impl Db {
                 "INSERT OR IGNORE INTO project_members (project_id, user_id, role)
                  SELECT p.id, m.user_id, m.role FROM projects p JOIN team_members m ON m.team_id = p.owner_team",
                 [],
+            )?;
+        }
+        let has = |table: &str, col: &str| -> rusqlite::Result<bool> {
+            conn.query_row(&format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"), [col], |r| r.get::<_, i64>(0)).map(|n| n > 0)
+        };
+        if !has("users", "premium")? {
+            conn.execute_batch(
+                "ALTER TABLE users ADD COLUMN premium INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE users ADD COLUMN email TEXT;
+                 ALTER TABLE users ADD COLUMN stripe_customer TEXT;",
+            )?;
+        }
+        if !has("projects", "created_by")? {
+            conn.execute_batch(
+                "ALTER TABLE projects ADD COLUMN created_by INTEGER REFERENCES users(id) ON DELETE SET NULL;
+                 UPDATE projects SET created_by = COALESCE(owner_user,
+                    (SELECT MIN(user_id) FROM project_members m WHERE m.project_id = projects.id AND m.role = 'manager'));",
             )?;
         }
         conn.pragma_update(None, "user_version", DB_VERSION)?;
@@ -246,7 +265,39 @@ impl Db {
             params![username, display, password_hash, is_admin as i64, now()],
         )?;
         let id = conn.last_insert_rowid();
-        Ok(UserInfo { id, username: username.to_owned(), display_name: display.to_owned(), is_admin, disabled: false })
+        Ok(UserInfo { id, username: username.to_owned(), display_name: display.to_owned(), is_admin, disabled: false, premium: false })
+    }
+
+    pub fn set_email(&self, id: i64, email: Option<&str>) -> DbResult<()> {
+        self.conn().execute("UPDATE users SET email = ?1 WHERE id = ?2", params![email, id])?;
+        Ok(())
+    }
+
+    pub fn email(&self, id: i64) -> DbResult<Option<String>> {
+        Ok(self.conn().query_row("SELECT email FROM users WHERE id = ?1", [id], |r| r.get(0)).optional()?.flatten())
+    }
+
+    /// Bật / tắt Premium; ghi kèm mã khách hàng Stripe khi có.
+    pub fn set_premium(&self, id: i64, premium: bool, stripe_customer: Option<&str>) -> DbResult<()> {
+        let conn = self.conn();
+        let n = conn.execute("UPDATE users SET premium = ?1 WHERE id = ?2", params![premium as i64, id])?;
+        if n == 0 {
+            return Err(DbError::NotFound);
+        }
+        if let Some(c) = stripe_customer {
+            conn.execute("UPDATE users SET stripe_customer = ?1 WHERE id = ?2", params![c, id])?;
+        }
+        Ok(())
+    }
+
+    /// Tài khoản gắn với mã khách hàng Stripe.
+    pub fn user_by_customer(&self, customer: &str) -> DbResult<Option<i64>> {
+        Ok(self.conn().query_row("SELECT id FROM users WHERE stripe_customer = ?1", [customer], |r| r.get(0)).optional()?)
+    }
+
+    /// Số dự án (còn tồn tại) do người này tạo.
+    pub fn projects_created_by(&self, user: i64) -> DbResult<u32> {
+        Ok(self.conn().query_row("SELECT COUNT(*) FROM projects WHERE created_by = ?1", [user], |r| r.get::<_, i64>(0))? as u32)
     }
 
     /// (thông tin, mã băm mật khẩu) theo tên đăng nhập.
@@ -254,7 +305,7 @@ impl Db {
         Ok(self
             .conn()
             .query_row(&format!("SELECT {USER_COLS}, password_hash FROM users WHERE username = ?1"), [username], |r| {
-                Ok((user_from_row(r)?, r.get::<_, String>(5)?))
+                Ok((user_from_row(r)?, r.get::<_, String>(6)?))
             })
             .optional()?)
     }
@@ -287,6 +338,17 @@ impl Db {
 
     /// Sửa tài khoản. Không cho bỏ quyền / khoá admin cuối cùng còn hoạt động.
     pub fn update_user(&self, id: i64, display_name: Option<&str>, is_admin: Option<bool>, disabled: Option<bool>) -> DbResult<UserInfo> {
+        self.update_user_full(id, display_name, is_admin, disabled, None)
+    }
+
+    pub fn update_user_full(
+        &self,
+        id: i64,
+        display_name: Option<&str>,
+        is_admin: Option<bool>,
+        disabled: Option<bool>,
+        premium: Option<bool>,
+    ) -> DbResult<UserInfo> {
         let before = self.user(id)?;
         let losing_admin = before.is_admin && !before.disabled && (is_admin == Some(false) || disabled == Some(true));
         if losing_admin {
@@ -302,6 +364,9 @@ impl Db {
         }
         if let Some(a) = is_admin {
             conn.execute("UPDATE users SET is_admin = ?1 WHERE id = ?2", params![a as i64, id])?;
+        }
+        if let Some(p) = premium {
+            conn.execute("UPDATE users SET premium = ?1 WHERE id = ?2", params![p as i64, id])?;
         }
         if let Some(d) = disabled {
             conn.execute("UPDATE users SET disabled = ?1 WHERE id = ?2", params![d as i64, id])?;
@@ -334,7 +399,7 @@ impl Db {
         Ok(self
             .conn()
             .query_row(
-                "SELECT u.id, u.username, u.display_name, u.is_admin, u.disabled FROM sessions s
+                "SELECT u.id, u.username, u.display_name, u.is_admin, u.disabled, u.premium FROM sessions s
                  JOIN users u ON u.id = s.user_id WHERE s.token = ?1 AND s.expires >= ?2 AND u.disabled = 0",
                 params![token, now()],
                 user_from_row,
@@ -450,6 +515,10 @@ impl Db {
     // ---- Dự án ----
 
     pub fn create_project(&self, name: &str, owner_user: Option<i64>, owner_team: Option<i64>) -> DbResult<ProjectRow> {
+        self.create_project_by(name, owner_user, owner_team, owner_user)
+    }
+
+    pub fn create_project_by(&self, name: &str, owner_user: Option<i64>, owner_team: Option<i64>, created_by: Option<i64>) -> DbResult<ProjectRow> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 80 {
             return invalid("tên dự án 1–80 ký tự");
@@ -458,8 +527,8 @@ impl Db {
         // Thư mục tạm duy nhất, đổi sang "<id> - <tên>" khi đã có id.
         let tmp = format!(".new-{}", random_token(8));
         conn.execute(
-            "INSERT INTO projects (name, folder, owner_user, owner_team, created) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![name, tmp, owner_user, owner_team, now()],
+            "INSERT INTO projects (name, folder, owner_user, owner_team, created, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![name, tmp, owner_user, owner_team, now(), created_by],
         )?;
         let id = conn.last_insert_rowid();
         let folder = folder_name(id, name);

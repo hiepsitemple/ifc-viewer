@@ -23,6 +23,14 @@ pub struct Config {
     /// `IFC_ADMIN_PASSWORD`. Không đặt và chưa có cơ sở dữ liệu = chạy như cũ (không tài khoản).
     pub admin_user: Option<String>,
     pub admin_password: Option<String>,
+    /// Ai cũng tự tạo được tài khoản miễn phí. Env: `IFC_ALLOW_SIGNUP` (mặc định `false`).
+    pub signup: bool,
+    /// Số dự án tối đa của tài khoản miễn phí. Env: `IFC_FREE_PROJECTS` (mặc định `5`).
+    pub free_projects: u32,
+    /// Stripe Payment Link để nâng cấp Premium. Env: `IFC_STRIPE_PAYMENT_LINK`.
+    pub stripe_payment_link: Option<String>,
+    /// Khoá ký webhook của Stripe (`whsec_…`). Env: `IFC_STRIPE_WEBHOOK_SECRET`.
+    pub stripe_webhook_secret: Option<String>,
 }
 
 impl Config {
@@ -46,6 +54,10 @@ impl Config {
             workers,
             admin_user: get("IFC_ADMIN_USER"),
             admin_password: get("IFC_ADMIN_PASSWORD"),
+            signup: get("IFC_ALLOW_SIGNUP").map(|v| parse_bool(&v)).unwrap_or(false),
+            free_projects: get("IFC_FREE_PROJECTS").map(|v| v.parse()).transpose()?.unwrap_or(5),
+            stripe_payment_link: get("IFC_STRIPE_PAYMENT_LINK"),
+            stripe_webhook_secret: get("IFC_STRIPE_WEBHOOK_SECRET"),
         })
     }
 }

@@ -180,6 +180,15 @@ impl Outbox {
     }
 }
 
+/// Dự án chỉ có trong máy (bản desktop), thuộc về một tài khoản.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LocalProject {
+    pub id: i64,
+    pub name: String,
+    #[serde(default)]
+    pub created: i64,
+}
+
 #[derive(Clone, Default)]
 pub struct Store {
     root: Option<PathBuf>,
@@ -346,6 +355,86 @@ impl Store {
         let mut idx = self.local_index();
         if idx.remove(id).is_some() {
             write_json(&dir.join("index.json"), &idx);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Dự án trong máy (của một tài khoản; không lên server)
+    // -----------------------------------------------------------------------
+
+    fn user_dir(&self, base_url: &str, user: i64) -> Option<PathBuf> {
+        Some(self.server_dir(base_url)?.join(format!("u{user}")))
+    }
+
+    pub fn local_projects(&self, base_url: &str, user: i64) -> Vec<LocalProject> {
+        self.user_dir(base_url, user).map(|d| read_json(&d.join("local-projects.json"))).unwrap_or_default()
+    }
+
+    pub fn create_local_project(&self, base_url: &str, user: i64, name: &str, now: i64) -> Option<LocalProject> {
+        let d = self.user_dir(base_url, user)?;
+        let mut list = self.local_projects(base_url, user);
+        let id = list.iter().map(|p| p.id).max().unwrap_or(0) + 1;
+        let p = LocalProject { id, name: name.trim().to_owned(), created: now };
+        list.push(p.clone());
+        write_json(&d.join("local-projects.json"), &list);
+        Some(p)
+    }
+
+    pub fn rename_local_project(&self, base_url: &str, user: i64, id: i64, name: &str) {
+        let Some(d) = self.user_dir(base_url, user) else { return };
+        let mut list = self.local_projects(base_url, user);
+        if let Some(p) = list.iter_mut().find(|p| p.id == id) {
+            p.name = name.trim().to_owned();
+            write_json(&d.join("local-projects.json"), &list);
+        }
+    }
+
+    /// Xoá dự án trong máy cùng các file chỉ nó dùng.
+    pub fn delete_local_project(&self, base_url: &str, user: i64, id: i64) {
+        let Some(d) = self.user_dir(base_url, user) else { return };
+        let mut list = self.local_projects(base_url, user);
+        list.retain(|p| p.id != id);
+        write_json(&d.join("local-projects.json"), &list);
+        let _ = std::fs::remove_file(d.join(format!("lp{id}.json")));
+        self.gc_local();
+    }
+
+    /// Trạng thái file của dự án trong máy (do viewer định nghĩa).
+    pub fn local_project_files<T: serde::de::DeserializeOwned + Default>(&self, base_url: &str, user: i64, id: i64) -> T {
+        self.user_dir(base_url, user).map(|d| read_json(&d.join(format!("lp{id}.json")))).unwrap_or_default()
+    }
+
+    pub fn save_local_project_files<T: Serialize>(&self, base_url: &str, user: i64, id: i64, files: &T) {
+        if let Some(d) = self.user_dir(base_url, user) {
+            write_json(&d.join(format!("lp{id}.json")), files);
+        }
+    }
+
+    /// Bỏ khỏi kho các file không còn dự án trong máy nào dùng.
+    pub fn gc_local(&self) {
+        let Some(root) = self.root.as_ref() else { return };
+        let mut used = std::collections::HashSet::new();
+        let servers = std::fs::read_dir(root.join("servers")).into_iter().flatten().flatten();
+        for s in servers {
+            for u in std::fs::read_dir(s.path()).into_iter().flatten().flatten() {
+                if !u.file_name().to_str().is_some_and(|n| n.starts_with('u')) {
+                    continue;
+                }
+                for f in std::fs::read_dir(u.path()).into_iter().flatten().flatten() {
+                    if !f.file_name().to_str().is_some_and(|n| n.starts_with("lp") && n.ends_with(".json")) {
+                        continue;
+                    }
+                    let v: serde_json::Value = read_json(&f.path());
+                    for e in v.as_array().into_iter().flatten() {
+                        if let Some(id) = e["stored"].as_str() {
+                            used.insert(id.to_owned());
+                        }
+                    }
+                }
+            }
+        }
+        for id in self.local_index().into_keys().filter(|id| !used.contains(id)).collect::<Vec<_>>() {
+            self.remove_local(&id);
         }
     }
 
@@ -595,6 +684,27 @@ mod tests {
             "id": id, "name": format!("P{id}"), "kind": "personal", "owner": "An", "role": "manager"
         }))
         .unwrap_or_else(|e| panic!("ProjectInfo không đọc được từ JSON mẫu: {e}"))
+    }
+
+    #[test]
+    fn local_projects_and_gc() {
+        let s = tmp("lp");
+        let base = "http://nas:8080";
+        let a = s.create_local_project(base, 1, "Nhà A", 10).unwrap();
+        let b = s.create_local_project(base, 1, "Nhà B", 11).unwrap();
+        assert_eq!((a.id, b.id), (1, 2));
+        assert!(s.local_projects(base, 2).is_empty());
+        let f1 = s.put_local("a.ifc", b"ISO-10303-21;1").unwrap();
+        let f2 = s.put_local("b.ifc", b"ISO-10303-21;2").unwrap();
+        s.save_local_project_files(base, 1, a.id, &serde_json::json!([{"stored": f1}]));
+        s.save_local_project_files(base, 1, b.id, &serde_json::json!([{"stored": f1}, {"stored": f2}]));
+        s.delete_local_project(base, 1, b.id);
+        assert_eq!(s.local_projects(base, 1), vec![a.clone()]);
+        assert!(s.read_local(&f1).is_some(), "vẫn được dự án A dùng");
+        assert!(s.read_local(&f2).is_none(), "không còn dự án nào dùng");
+        s.rename_local_project(base, 1, a.id, "Nhà A2");
+        assert_eq!(s.local_projects(base, 1)[0].name, "Nhà A2");
+        let _ = std::fs::remove_dir_all(s.root().unwrap());
     }
 
     #[test]

@@ -62,7 +62,13 @@ fn users_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 name = name.strikethrough().weak();
             }
             ui.label(name);
-            ui.label(if u.is_admin { "Admin" } else { tr("Thành viên") });
+            ui.horizontal(|ui| {
+                ui.label(if u.is_admin { "Admin" } else { tr("Thành viên") });
+                let mut premium = u.premium;
+                if ui.checkbox(&mut premium, "Premium").on_hover_text(tr("Không giới hạn số dự án")).changed() {
+                    update = Some((u.id, UpdateUser { premium: Some(premium), ..Default::default() }));
+                }
+            });
             if Some(u.id) != me {
                 let (label, hint) = if u.disabled { (tr("🔓 Mở khoá"), tr("Cho đăng nhập lại")) } else { (tr("🔒 Khoá"), tr("Chặn đăng nhập và huỷ mọi phiên")) };
                 if ui.small_button(label).on_hover_text(hint).clicked() {

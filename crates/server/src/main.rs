@@ -133,6 +133,9 @@ pub fn build_router(cfg: Arc<App>) -> Router {
         )
         // Tài khoản (trả 404 khi server không bật tài khoản)
         .route(API_LOGIN, post(accounts::login))
+        .route(API_SIGNUP, post(accounts::signup))
+        .route(API_UPGRADE, post(accounts::upgrade))
+        .route(API_STRIPE_WEBHOOK, post(accounts::stripe_webhook))
         .route(API_LOGOUT, post(accounts::logout))
         .route(API_ME, get(accounts::get_me).patch(accounts::update_me))
         .route(API_LOGOUT_OTHERS, post(accounts::logout_others))
@@ -241,7 +244,11 @@ mod tests {
     }
 
     fn app(dir: &std::path::Path) -> Router {
-        let cfg = Config {
+        app_with(dir, |_| {})
+    }
+
+    fn app_with(dir: &std::path::Path, f: impl FnOnce(&mut Config)) -> Router {
+        let mut cfg = Config {
             data_dir: dir.to_path_buf(),
             web_dir: dir.join("web"),
             addr: "127.0.0.1:0".parse().unwrap(),
@@ -251,7 +258,12 @@ mod tests {
             workers: 1,
             admin_user: Some("admin".into()),
             admin_password: Some("mat-khau-admin".into()),
+            signup: false,
+            free_projects: 5,
+            stripe_payment_link: None,
+            stripe_webhook_secret: None,
         };
+        f(&mut cfg);
         let db = accounts::open_accounts(&cfg).unwrap();
         let gz = gz::GzCache::new(&cfg.data_dir);
         build_router(Arc::new(App { cfg, db, limiter: Default::default(), gz }))
@@ -276,6 +288,85 @@ mod tests {
         let (code, v) = call(app, Method::POST, "/api/auth/login", None, Some(serde_json::json!({"username": user, "password": pw}))).await;
         assert_eq!(code, StatusCode::OK, "{v}");
         v["token"].as_str().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn signup_free_limit_and_stripe_premium() {
+        use serde_json::json;
+        let dir = temp_dir();
+        // Mặc định không cho tự đăng ký.
+        let closed = app(&dir.join("a"));
+        let body = json!({"username":"khach","password":"mat-khau-1","email":"khach@example.com"});
+        assert_eq!(call(&closed, Method::POST, "/api/auth/signup", None, Some(body.clone())).await.0, StatusCode::FORBIDDEN);
+
+        let app = app_with(&dir.join("b"), |c| {
+            c.signup = true;
+            c.free_projects = 2;
+            c.stripe_payment_link = Some("https://buy.stripe.com/test_abc".into());
+            c.stripe_webhook_secret = Some("whsec_test".into());
+        });
+        let (_, info) = call(&app, Method::GET, "/api/info", None, None).await;
+        assert_eq!(info["signup"], true);
+        let (code, v) = call(&app, Method::POST, "/api/auth/signup", None, Some(body.clone())).await;
+        assert_eq!(code, StatusCode::CREATED, "{v}");
+        let token = v["token"].as_str().unwrap().to_owned();
+        let id = v["me"]["user"]["id"].as_i64().unwrap();
+        assert_eq!(v["me"]["plan"]["max_projects"], 2);
+        // Trùng tên: lỗi.
+        assert_eq!(call(&app, Method::POST, "/api/auth/signup", None, Some(body)).await.0, StatusCode::BAD_REQUEST);
+
+        // Gói miễn phí: dự án trong máy tính chung vào hạn mức.
+        let (code, _) = call(&app, Method::POST, "/api/projects", Some(&token), Some(json!({"name":"A","local_projects":1}))).await;
+        assert_eq!(code, StatusCode::CREATED);
+        let (code, _) = call(&app, Method::POST, "/api/projects", Some(&token), Some(json!({"name":"B","local_projects":1}))).await;
+        assert_eq!(code, StatusCode::PAYMENT_REQUIRED);
+        let (_, me) = call(&app, Method::GET, "/api/auth/me", Some(&token), None).await;
+        assert_eq!(me["plan"]["used_projects"], 1);
+
+        // Link thanh toán gắn id và email.
+        let (_, up) = call(&app, Method::POST, "/api/billing/upgrade", Some(&token), None).await;
+        assert_eq!(up["url"], format!("https://buy.stripe.com/test_abc?client_reference_id={id}&prefilled_email=khach%40example.com"));
+
+        // Webhook: sai chữ ký bị từ chối, đúng chữ ký thì bật Premium.
+        let ev = json!({"type":"checkout.session.completed","data":{"object":{"client_reference_id": id.to_string(),"customer":"cus_1","payment_status":"paid"}}}).to_string();
+        let t = db::now();
+        let sign = |secret: &str| {
+            use hmac::{Hmac, KeyInit, Mac};
+            let mut m = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+            m.update(format!("{t}.{ev}").as_bytes());
+            m.finalize().into_bytes().iter().map(|b| format!("{b:02x}")).collect::<String>()
+        };
+        let hook = |sig: String| {
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/billing/stripe-webhook")
+                .header("stripe-signature", format!("t={t},v1={sig}"))
+                .body(Body::from(ev.clone()))
+                .unwrap()
+        };
+        assert_eq!(app.clone().oneshot(hook(sign("whsec_khac"))).await.unwrap().status(), StatusCode::BAD_REQUEST);
+        assert_eq!(app.clone().oneshot(hook(sign("whsec_test"))).await.unwrap().status(), StatusCode::OK);
+        let (_, me) = call(&app, Method::GET, "/api/auth/me", Some(&token), None).await;
+        assert_eq!(me["plan"]["premium"], true);
+        assert!(me["plan"]["max_projects"].is_null());
+        let (code, _) = call(&app, Method::POST, "/api/projects", Some(&token), Some(json!({"name":"B","local_projects":4}))).await;
+        assert_eq!(code, StatusCode::CREATED);
+
+        // Huỷ gói: về miễn phí.
+        let ev2 = json!({"type":"customer.subscription.deleted","data":{"object":{"customer":"cus_1"}}}).to_string();
+        let mut m = <hmac::Hmac<sha2::Sha256> as hmac::KeyInit>::new_from_slice(b"whsec_test").unwrap();
+        hmac::Mac::update(&mut m, format!("{t}.{ev2}").as_bytes());
+        let sig: String = hmac::Mac::finalize(m).into_bytes().iter().map(|b| format!("{b:02x}")).collect();
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/billing/stripe-webhook")
+            .header("stripe-signature", format!("t={t},v1={sig}"))
+            .body(Body::from(ev2))
+            .unwrap();
+        assert_eq!(app.clone().oneshot(req).await.unwrap().status(), StatusCode::OK);
+        let (_, me) = call(&app, Method::GET, "/api/auth/me", Some(&token), None).await;
+        assert_eq!(me["plan"]["premium"], false);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

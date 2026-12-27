@@ -17,7 +17,7 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
     egui::Panel::top("top").frame(crate::theme::bar_frame(true)).show(root, |ui| {
         ui.horizontal(|ui| {
             ui.toggle_value(&mut app.show_left, "\u{E198}").on_hover_text(tr("Hiện/ẩn bảng trái"));
-            if app.server.settings.accounts && app.server.me.is_some() {
+            if app.server.settings.accounts && app.server.me.is_some() && (app.server.in_project || app.server.local_project.is_some()) {
                 let name = app.server.project_name();
                 if ui.button(format!("\u{E138} {name}")).on_hover_text(tr("Về danh sách dự án")).clicked() {
                     app.back_to_projects();
@@ -26,11 +26,6 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
             ui.separator();
             if ui.button(crate::icons::rich(tr("📂 Mở file"))).on_hover_text(tr("Mở file .ifc trên máy (hoặc kéo thả vào cửa sổ)")).clicked() {
                 app.io.pick_ifc(Pick::Open);
-            }
-            if ui.button(crate::icons::rich(tr("🗄 Dự án"))).on_hover_text(tr("Dự án và file trên NAS")).clicked() {
-                app.show_left = true;
-                app.left_tab = LeftTab::Server;
-                app.connect_server();
             }
             ui.separator();
             let has_scene = app.scene.is_some();
@@ -620,34 +615,34 @@ pub(crate) fn login_form(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
 
 fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let accounts = app.server.settings.accounts;
-    let logged_in = app.server.me.is_some();
-    egui::CollapsingHeader::new(tr("🔌 Kết nối")).default_open(!logged_in && !accounts).show(ui, |ui| {
-        egui::Grid::new("server-settings").num_columns(2).show(ui, |ui| {
-            ui.label(tr("Địa chỉ"));
-            ui.add(egui::TextEdit::singleline(&mut app.server.settings.base_url).desired_width(f32::INFINITY));
-            ui.end_row();
-            if !accounts {
-                ui.label("Token");
-                ui.add(egui::TextEdit::singleline(&mut app.server.settings.token).password(true).desired_width(f32::INFINITY));
-                ui.end_row();
-            }
+    // Server cũ không bật tài khoản mà có token: nhập token.
+    if !accounts && app.server.info.as_ref().is_some_and(|i| i.auth_required) {
+        ui.horizontal(|ui| {
+            ui.label("Token");
+            ui.add(egui::TextEdit::singleline(&mut app.server.settings.token).password(true).desired_width(f32::INFINITY));
         });
-    });
+    }
     if app.server.offline {
         crate::start::offline_banner(app, ui);
     }
-    ui.horizontal(|ui| {
-        if ui.button(crate::icons::rich(tr("🔄 Kết nối / làm mới"))).clicked() {
-            // Server có tài khoản: hiện lại trang đăng nhập.
-            app.server.login_dismissed = false;
-            app.connect_server();
+    if app.server.local_project.is_some() {
+        local_project_ui(app, ui);
+        return;
+    }
+    if accounts || app.server.info.is_none() {
+        if app.server.me.is_none() {
+            ui.horizontal(|ui| {
+                ui.weak(tr("Chưa đăng nhập."));
+                if ui.button(format!("\u{E428} {}", tr("Đăng nhập"))).on_hover_text(tr("Đăng nhập để lưu dự án")).clicked() {
+                    app.server.login_dismissed = false;
+                    if app.server.info.is_none() {
+                        app.connect_server();
+                    }
+                }
+            });
+            confirm_delete_ui(app, ui);
+            return;
         }
-        if app.server.busy {
-            ui.spinner();
-        }
-    });
-    if !app.server.status.is_empty() {
-        ui.weak(&app.server.status);
     }
 
     if accounts {
@@ -692,6 +687,33 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     confirm_delete_ui(app, ui);
 }
 
+/// Dự án trong máy đang mở (bản desktop): tên, thêm file.
+fn local_project_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    let Some(p) = app.server.local_project.clone() else { return };
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(format!("\u{E560} {}", p.name)).strong());
+    });
+    ui.weak(tr("Dự án chỉ có trong máy này: file được chép vào kho của app, không lên server."));
+    ui.add_space(6.0);
+    let b = egui::Button::new(crate::icons::rich(tr("📥 Thêm file IFC vào dự án…"))).min_size(egui::vec2(ui.available_width(), 30.0));
+    if ui.add(b).on_hover_text(tr("Chọn một hoặc nhiều file .ifc (hoặc kéo thả vào cửa sổ)")).clicked() {
+        app.io.pick_ifc(Pick::Add(None));
+    }
+    ui.add_space(4.0);
+    let n = app.dir.files.len();
+    ui.horizontal_wrapped(|ui| {
+        ui.weak(trf!("{n} file của dự án nằm trong tab"; n = n));
+        if ui.link("\u{E24A} Directory").clicked() {
+            app.left_tab = LeftTab::Directory;
+        }
+    });
+    if app.store.enabled() {
+        ui.add_space(6.0);
+        ui.weak(trf!("Thư mục dữ liệu: {}", app.store.root().map(|r| r.display().to_string()).unwrap_or_default()));
+    }
+    confirm_delete_ui(app, ui);
+}
+
 /// Bản trong máy của dự án đang mở (bản desktop): ghim offline, dung lượng, xoá.
 fn offline_store_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let base = app.server.settings.base_url.clone();
@@ -722,17 +744,10 @@ fn offline_store_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
 /// Chọn dự án, thành viên dự án. Trả về false khi chưa đăng nhập (không hiện danh sách file).
 fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     use api_types::{ProjectKind, Role};
-    ui.separator();
     // Đăng nhập, tài khoản, nhóm: ở trang danh sách dự án (nút trên cùng), không lặp lại ở đây.
-    let Some(me) = app.server.me.clone() else {
-        if app.server.me_checked {
-            ui.weak(tr("Chưa đăng nhập."));
-        }
-        return false;
-    };
+    let Some(me) = app.server.me.clone() else { return false };
 
     // Danh sách dự án, nhóm theo chủ sở hữu.
-    ui.separator();
     let current = app.server.settings.project;
     let mut groups: Vec<(String, Vec<&api_types::ProjectInfo>)> = Vec::new();
     for p in &app.server.projects {

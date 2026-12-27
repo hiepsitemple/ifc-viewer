@@ -107,6 +107,7 @@ pub async fn info(State(cfg): State<AppState>) -> Json<ServerInfo> {
         auth_required: cfg.auth_token.is_some() || cfg.db.is_some(),
         max_upload_bytes: cfg.max_upload_bytes,
         accounts: cfg.db.is_some(),
+        signup: cfg.db.is_some() && cfg.signup,
     })
 }
 

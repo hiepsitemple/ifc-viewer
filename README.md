@@ -41,6 +41,8 @@ Việc parse và dựng hình chạy ở **máy người xem**, nên NAS chỉ p
 
 Tải `ifc-viewer-windows-x64.zip` ở trang [Releases](https://github.com/hiepsitemple/ifc-viewer/releases) (bản `desktop-latest` luôn là bản build mới nhất), giải nén rồi chạy `ifc-viewer.exe`, không cần cài.
 
+Bản desktop mở ra trang đăng nhập; người dùng chọn đăng nhập (hoặc tạo tài khoản) hay *mở file IFC trên máy, không đăng nhập*. Địa chỉ server của dịch vụ được gắn lúc build: `IFC_VIEWER_SERVER=https://ten-mien-cua-ban cargo build --release -p viewer-app` (mặc định `http://localhost:8080`; đặt biến này lúc chạy để đổi tạm). Tài khoản có thể tạo dự án **chỉ trong máy** (không lên server, dùng offline).
+
 Bản desktop có kho dữ liệu riêng trong máy (`%LOCALAPPDATA%\IFC Viewer\data`, đổi được bằng biến `IFC_VIEWER_DATA`):
 
 - **File mở từ ổ đĩa** được chép vào kho. Xoá hay dời file gốc thì mô hình vẫn còn trong tab Directory và tự mở lại ở lần chạy sau. Xoá file khỏi Directory thì bản chép trong kho cũng bị xoá.
@@ -91,6 +93,10 @@ IFC_DATA_DIR=./data IFC_WEB_DIR=crates/viewer-app/dist cargo run -p server --rel
 | `IFC_BIND` / `IFC_PORT` | `0.0.0.0` / `8080` | Địa chỉ lắng nghe |
 | `IFC_AUTH_TOKEN` | *(trống)* | Đặt giá trị thì API yêu cầu `Authorization: Bearer …` hoặc `?token=` |
 | `IFC_ADMIN_USER` / `IFC_ADMIN_PASSWORD` | *(trống)* | Bật tài khoản; tạo admin này ở lần chạy đầu (mật khẩu ≥ 8 ký tự) |
+| `IFC_ALLOW_SIGNUP` | `false` | Cho người dùng tự tạo tài khoản miễn phí trên trang đăng nhập (tối đa 3 tài khoản / IP / giờ) |
+| `IFC_FREE_PROJECTS` | `5` | Số dự án tối đa của tài khoản miễn phí (tính cả dự án trên server lẫn dự án chỉ trong máy) |
+| `IFC_STRIPE_PAYMENT_LINK` | *(trống)* | Link thanh toán Stripe (Payment Link) cho nút *Nâng cấp Premium* |
+| `IFC_STRIPE_WEBHOOK_SECRET` | *(trống)* | Khoá ký webhook Stripe (`whsec_…`) để tự bật / tắt Premium |
 | `IFC_ENABLE_UPLOAD` | `true` | Cho phép tải file lên |
 | `IFC_MAX_UPLOAD_MB` | `2048` | Giới hạn kích thước file tải lên |
 | `IFC_WORKERS` | `2` | Số luồng tokio (DS218+ có 2 nhân) |
@@ -99,6 +105,16 @@ API: `GET /api/info`, `GET /api/files`, `GET /api/files/{path}` (hỗ trợ Rang
 Khi bật tài khoản thêm: `/api/auth/{login,logout,me,password}`, `/api/projects[/{id}[/files[/{path}]]]`, `/api/admin/{users,teams}` (xem `crates/api-types`).
 
 Nếu mở ra internet, nên đặt `IFC_AUTH_TOKEN` và dùng Reverse Proxy của DSM để có HTTPS.
+
+### Gói Free / Premium
+
+- **Không đăng nhập:** chỉ mở và xem file IFC trên máy; không lưu dự án, file hay ghi chú ở đâu cả.
+- **Tài khoản miễn phí** (tự tạo nếu bật `IFC_ALLOW_SIGNUP`, hoặc admin tạo): tối đa `IFC_FREE_PROJECTS` dự án, cộng cả dự án trên server và dự án *chỉ trong máy* của bản desktop. Dự án được người khác chia sẻ không tính.
+- **Premium** và admin: không giới hạn. Admin bật / tắt Premium trong *Quản trị hệ thống → Người dùng*.
+- **Thanh toán online qua Stripe:**
+  1. Tạo một *Payment Link* (gói tháng hoặc năm) trong Stripe, đặt vào `IFC_STRIPE_PAYMENT_LINK`. App mở link này kèm `client_reference_id` = mã người dùng.
+  2. Tạo webhook trỏ tới `https://<tên-miền>/api/billing/stripe-webhook` với hai sự kiện `checkout.session.completed` và `customer.subscription.deleted`, đặt khoá ký vào `IFC_STRIPE_WEBHOOK_SECRET`.
+  3. Thanh toán xong thì tài khoản thành Premium; huỷ gói thì về miễn phí. Server phải chạy HTTPS và Stripe phải gọi tới được.
 
 ## Docker / NAS
 

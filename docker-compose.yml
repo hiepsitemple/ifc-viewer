@@ -24,6 +24,11 @@ services:
       # sau đó có thể xoá mật khẩu khỏi file này (đổi mật khẩu trong viewer). Xem docs/tai-khoan.md
       IFC_ADMIN_USER: ""
       IFC_ADMIN_PASSWORD: ""
+      # Gói: tự tạo tài khoản miễn phí (giới hạn dự án), Premium qua Stripe. Xem README.
+      IFC_ALLOW_SIGNUP: "false"
+      IFC_FREE_PROJECTS: "5"
+      IFC_STRIPE_PAYMENT_LINK: ""
+      IFC_STRIPE_WEBHOOK_SECRET: ""
       IFC_ENABLE_UPLOAD: "true"
       IFC_MAX_UPLOAD_MB: "2048"
       IFC_WORKERS: "2"        # DS218+ có 2 nhân

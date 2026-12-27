@@ -28,6 +28,9 @@ pub struct ServerInfo {
     /// Server bật tài khoản: phải đăng nhập, file được quản lý theo dự án.
     #[serde(default)]
     pub accounts: bool,
+    /// Ai cũng tự tạo được tài khoản miễn phí ([`API_SIGNUP`]).
+    #[serde(default)]
+    pub signup: bool,
 }
 
 /// Một file `.ifc` trong thư mục dữ liệu của NAS.
@@ -168,6 +171,9 @@ pub struct UserInfo {
     pub is_admin: bool,
     #[serde(default)]
     pub disabled: bool,
+    /// Gói Premium: không giới hạn số dự án.
+    #[serde(default)]
+    pub premium: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -194,6 +200,43 @@ pub struct TeamInfo {
 pub struct Me {
     pub user: UserInfo,
     pub teams: Vec<TeamInfo>,
+    /// Gói đang dùng và hạn mức dự án.
+    #[serde(default)]
+    pub plan: PlanInfo,
+}
+
+/// Gói của tài khoản.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlanInfo {
+    pub premium: bool,
+    /// Số dự án tối đa người này được tạo (server + trong máy). None = không giới hạn.
+    pub max_projects: Option<u32>,
+    /// Số dự án người này đã tạo trên server.
+    pub used_projects: u32,
+    /// Server đã cấu hình thanh toán online để nâng cấp Premium.
+    pub upgrade_available: bool,
+}
+
+/// `POST` [`SignupRequest`] → [`LoginResponse`] (tự tạo tài khoản miễn phí).
+pub const API_SIGNUP: &str = "/api/auth/signup";
+/// `POST` → [`UpgradeLink`]: trang thanh toán để nâng cấp Premium.
+pub const API_UPGRADE: &str = "/api/billing/upgrade";
+/// `POST`: Stripe gọi khi thanh toán xong / huỷ gói (không cần đăng nhập, kiểm tra chữ ký).
+pub const API_STRIPE_WEBHOOK: &str = "/api/billing/stripe-webhook";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SignupRequest {
+    pub username: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub email: String,
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpgradeLink {
+    pub url: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -301,6 +344,9 @@ pub struct NewProject {
     /// Dự án của nhóm (người tạo phải là Quản lý của nhóm); None = dự án cá nhân.
     #[serde(default)]
     pub team_id: Option<i64>,
+    /// Số dự án người tạo đang có trong máy (bản desktop): tính chung vào hạn mức gói miễn phí.
+    #[serde(default)]
+    pub local_projects: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -323,6 +369,8 @@ pub struct UpdateUser {
     pub is_admin: Option<bool>,
     #[serde(default)]
     pub disabled: Option<bool>,
+    #[serde(default)]
+    pub premium: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

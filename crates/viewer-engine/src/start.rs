@@ -33,7 +33,7 @@ pub fn page(app: &ViewerApp) -> Page {
     if !s.me_checked {
         return Page::Splash;
     }
-    match (&s.me, s.in_project) {
+    match (&s.me, s.in_project || s.local_project.is_some()) {
         (None, _) if s.login_dismissed => Page::Viewer,
         (None, _) => Page::Login,
         (Some(_), false) => Page::Projects,
@@ -137,55 +137,116 @@ fn input_visuals(ui: &mut egui::Ui) {
 }
 
 fn login(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    let connected = app.server.info.is_some() || app.server.offline;
+    let signup = connected && app.server.info.as_ref().is_some_and(|i| i.signup);
+    if !signup {
+        app.server.signup_mode = false;
+    }
     ui.vertical_centered(|ui| {
         ui.add_space((ui.available_height() * 0.12).max(16.0));
         title_block(ui, 120.0);
         ui.add_space(20.0);
         card_frame(ui).show(ui, |ui| {
-            ui.set_width(320.0);
+            ui.set_width(340.0);
             input_visuals(ui);
             ui.vertical(|ui| {
-                ui.label(egui::RichText::new(tr("Đăng nhập")).size(18.0).strong());
+                let title = if app.server.signup_mode { tr("Tạo tài khoản miễn phí") } else { tr("Đăng nhập") };
+                ui.label(egui::RichText::new(title).size(18.0).strong());
                 ui.add_space(8.0);
-                let connected = app.server.info.is_some() || app.server.offline;
-                // Bản desktop: chọn server (NAS) để đăng nhập.
-                if cfg!(not(target_arch = "wasm32")) && !app.server.offline {
+                if !connected {
+                    // Không tới được server của dịch vụ.
+                    ui.colored_label(ui.visuals().error_fg_color, tr("Không kết nối được tới server. Kiểm tra mạng rồi thử lại."));
                     ui.horizontal(|ui| {
-                        ui.label(tr("Server"));
-                        let r = ui.add(
-                            egui::TextEdit::singleline(&mut app.server.settings.base_url)
-                                .hint_text("http://192.168.1.10:8080")
-                                .desired_width(220.0),
-                        );
-                        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        if ui.add_enabled(!app.server.busy, egui::Button::new(crate::icons::rich(tr("🔄 Thử lại")))).clicked() {
                             app.connect_server();
                         }
-                        if connected && ui.small_button("\u{E094}").on_hover_text(tr("Kết nối lại")).clicked() {
-                            app.connect_server();
+                        if app.server.busy {
+                            ui.spinner();
                         }
                     });
-                    ui.add_space(6.0);
-                }
-                if connected {
-                    crate::ui::login_form(app, ui);
+                } else if app.server.signup_mode {
+                    signup_form(app, ui);
                 } else {
-                    if !app.server.status.is_empty() {
-                        ui.colored_label(ui.visuals().error_fg_color, &app.server.status);
-                    }
-                    let ok = !app.server.settings.base_url.trim().is_empty();
-                    if ui.add_enabled(ok, egui::Button::new(tr("Kết nối"))).clicked() {
-                        app.connect_server();
-                    }
+                    crate::ui::login_form(app, ui);
                 }
             });
         });
         ui.add_space(12.0);
+        if signup {
+            if app.server.signup_mode {
+                if ui.link(tr("Đã có tài khoản? Đăng nhập")).clicked() {
+                    app.server.signup_mode = false;
+                    app.server.login_error.clear();
+                }
+            } else if ui.link(tr("Chưa có tài khoản? Tạo tài khoản miễn phí")).clicked() {
+                app.server.signup_mode = true;
+                app.server.login_error.clear();
+            }
+            ui.add_space(4.0);
+        }
         open_local_link(app, ui);
         ui.add_space(4.0);
-        ui.weak(tr("Chưa có tài khoản? Liên hệ quản trị viên NAS."));
+        ui.weak(tr("Không đăng nhập: chỉ xem file trên máy, không lưu dự án."));
+        if !signup && connected {
+            ui.weak(tr("Chưa có tài khoản? Liên hệ quản trị viên."));
+        }
         ui.add_space(12.0);
         crate::account::language_combo(app, ui);
     });
+}
+
+/// Khung tạo tài khoản miễn phí.
+fn signup_form(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    let s = &mut app.server;
+    let mut submit = false;
+    egui::Grid::new("signup").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+        ui.label(tr("Tên đăng nhập"));
+        ui.add(egui::TextEdit::singleline(&mut s.login_user).desired_width(190.0));
+        ui.end_row();
+        ui.label(tr("Tên hiển thị"));
+        ui.add(egui::TextEdit::singleline(&mut s.signup_name).hint_text(tr("(không bắt buộc)")).desired_width(190.0));
+        ui.end_row();
+        ui.label("Email");
+        ui.add(egui::TextEdit::singleline(&mut s.signup_email).hint_text(tr("(không bắt buộc)")).desired_width(190.0));
+        ui.end_row();
+        ui.label(tr("Mật khẩu"));
+        ui.add(egui::TextEdit::singleline(&mut s.login_password).password(true).desired_width(190.0));
+        ui.end_row();
+        ui.label(tr("Nhập lại"));
+        let r = ui.add(egui::TextEdit::singleline(&mut s.signup_password2).password(true).desired_width(190.0));
+        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            submit = true;
+        }
+        ui.end_row();
+    });
+    let mismatch = !s.signup_password2.is_empty() && s.signup_password2 != s.login_password;
+    if mismatch {
+        ui.colored_label(ui.visuals().error_fg_color, tr("Hai mật khẩu không khớp"));
+    } else if !s.login_error.is_empty() {
+        ui.colored_label(ui.visuals().error_fg_color, &s.login_error);
+    }
+    let ok = s.login_user.trim().chars().count() >= 2 && s.login_password.chars().count() >= 8 && s.signup_password2 == s.login_password;
+    ui.horizontal(|ui| {
+        if ui.add_enabled(ok && !s.busy, egui::Button::new(tr("Tạo tài khoản"))).on_disabled_hover_text(tr("Tên đăng nhập ≥ 2 ký tự, mật khẩu ≥ 8 ký tự")).clicked() {
+            submit = true;
+        }
+        if s.busy {
+            ui.spinner();
+        }
+    });
+    ui.weak(trf!("Gói miễn phí: tối đa {n} dự án (trên server và trong máy)."; n = 5));
+    if submit && ok {
+        s.busy = true;
+        s.login_error.clear();
+        let body = api_types::SignupRequest {
+            username: s.login_user.trim().to_owned(),
+            display_name: s.signup_name.trim().to_owned(),
+            email: s.signup_email.trim().to_owned(),
+            password: s.login_password.clone(),
+        };
+        s.signup_password2.clear();
+        app.io.signup(&app.server.settings, &body);
+    }
 }
 
 /// Nhóm dự án theo chủ sở hữu, giữ thứ tự: Của tôi, các nhóm, của người khác.
@@ -247,10 +308,12 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                         app.server.show_new_project = !app.server.show_new_project;
                     }
                     if ui.button("\u{E094}").on_hover_text(tr("Làm mới")).clicked() {
-                        app.io.fetch_projects(&app.server.settings);
+                        // Lấy lại cả gói (vừa thanh toán Premium xong).
+                        app.io.fetch_me(&app.server.settings);
                     }
                 });
             });
+            plan_bar(app, ui, &me);
             if app.server.show_new_project {
                 ui.add_space(8.0);
                 card_frame(ui).show(ui, |ui| {
@@ -314,8 +377,102 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
             if let Some(id) = open {
                 app.open_project(id);
             }
+            local_projects_ui(app, ui, &me);
         });
     });
+}
+
+/// Số dự án trong máy của người đang đăng nhập (bản desktop).
+pub(crate) fn local_count(app: &ViewerApp) -> u32 {
+    let Some(me) = &app.server.me else { return 0 };
+    app.store.local_projects(&app.server.settings.base_url, me.user.id).len() as u32
+}
+
+/// (đã dùng, tối đa) của gói; tối đa None = không giới hạn.
+fn usage(app: &ViewerApp, me: &api_types::Me) -> (u32, Option<u32>) {
+    (me.plan.used_projects + local_count(app), me.plan.max_projects)
+}
+
+/// Gói đang dùng, số dự án đã tạo, nút nâng cấp.
+fn plan_bar(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) {
+    let (used, max) = usage(app, me);
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        match max {
+            Some(max) => {
+                let full = used >= max;
+                let c = if full { Color32::from_rgb(200, 120, 0) } else { ui.visuals().weak_text_color() };
+                ui.colored_label(c, trf!("Gói miễn phí: {used} / {max} dự án (trên server và trong máy)"; used = used, max = max));
+                if me.plan.upgrade_available {
+                    let b = egui::Button::new(egui::RichText::new(format!("\u{E46A} {}", tr("Nâng cấp Premium"))).color(Color32::WHITE))
+                        .fill(Color32::from_rgb(214, 150, 20));
+                    if ui.add(b).on_hover_text(tr("Không giới hạn số dự án")).clicked() {
+                        app.io.upgrade(&app.server.settings);
+                    }
+                } else {
+                    ui.weak(tr("Muốn thêm dự án: liên hệ quản trị viên để nâng cấp Premium."));
+                }
+            }
+            None if me.plan.premium => {
+                ui.colored_label(Color32::from_rgb(214, 150, 20), format!("\u{E614} {}", tr("Premium: không giới hạn dự án")));
+            }
+            None => {}
+        }
+    });
+}
+
+/// Dự án chỉ lưu trong máy này (bản desktop).
+fn local_projects_ui(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) {
+    if !app.store.enabled() {
+        return;
+    }
+    let base = app.server.settings.base_url.clone();
+    let list = app.store.local_projects(&base, me.user.id);
+    if list.is_empty() {
+        return;
+    }
+    let filter = app.server.project_filter.to_lowercase();
+    ui.add_space(14.0);
+    ui.label(egui::RichText::new(format!("\u{E560} {}", tr("Trong máy này (offline)"))).size(15.0).strong());
+    ui.add_space(4.0);
+    let mut open = None;
+    let mut delete = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = Vec2::new(12.0, 12.0);
+        for p in list.iter().filter(|p| filter.is_empty() || p.name.to_lowercase().contains(&filter)) {
+            let info = ProjectInfo {
+                id: -p.id,
+                name: p.name.clone(),
+                kind: ProjectKind::Personal,
+                owner: me.user.display_name.clone(),
+                team_id: None,
+                role: Role::Manager,
+                image_updated: None,
+            };
+            let r = project_card(ui, &info, None);
+            let pos = r.rect.right_top() + Vec2::new(-14.0, 14.0);
+            ui.painter().circle_filled(pos, 11.0, Color32::from_rgb(90, 100, 120));
+            ui.painter().text(pos, egui::Align2::CENTER_CENTER, "\u{E560}", egui::FontId::proportional(13.0), Color32::WHITE);
+            if r.clicked() {
+                open = Some(p.clone());
+            }
+            r.context_menu(|ui| {
+                ui.weak(tr("Chỉ có trong máy này, không lên server."));
+                if ui.button(crate::icons::rich(tr("🗑 Xoá dự án và file trong máy"))).clicked() {
+                    delete = Some(p.id);
+                    ui.close();
+                }
+            });
+        }
+    });
+    ui.weak(tr("Chuột phải vào thẻ để xoá."));
+    if let Some(id) = delete {
+        app.store.delete_local_project(&base, me.user.id, id);
+        app.notify(tr("Đã xoá dự án trong máy"), false);
+    }
+    if let Some(p) = open {
+        app.open_local_project(p);
+    }
 }
 
 /// "Mở file IFC trên máy, không đăng nhập": vào khung xem và mở hộp chọn file.
@@ -392,6 +549,15 @@ fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) 
         me.teams.iter().filter(|t| t.my_role.is_some_and(|r| r >= Role::Editor)).map(|t| (t.id, t.name.clone())).collect()
     };
     let mut submit = false;
+    let (used, max) = usage(app, me);
+    let full = max.is_some_and(|m| used >= m);
+    let can_local = app.store.enabled();
+    if app.server.offline {
+        app.server.new_project_local = true;
+    }
+    if !can_local {
+        app.server.new_project_local = false;
+    }
     egui::Grid::new("start-new-project").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
         ui.label(tr("Tên dự án"));
         let r = ui.add(egui::TextEdit::singleline(&mut app.server.new_project).hint_text(tr("Ví dụ: Nhà phố Q7")).desired_width(300.0));
@@ -399,6 +565,19 @@ fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) 
             submit = true;
         }
         ui.end_row();
+        if can_local {
+            ui.label(tr("Lưu ở"));
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!app.server.offline, |ui| {
+                    ui.radio_value(&mut app.server.new_project_local, false, format!("\u{E1AA} {}", tr("Server (dùng chung, mọi máy)")));
+                });
+                ui.radio_value(&mut app.server.new_project_local, true, format!("\u{E560} {}", tr("Chỉ máy này (offline)")));
+            });
+            ui.end_row();
+        }
+        if app.server.new_project_local {
+            return;
+        }
         ui.label(tr("Thuộc"));
         let owner = app.server.new_project_team.and_then(|id| teams.iter().find(|t| t.0 == id)).map(|t| trf!("Nhóm {}", t.1));
         egui::ComboBox::from_id_salt("start-owner").width(300.0).selected_text(owner.unwrap_or(tr("Cá nhân (chỉ mình tôi)").into())).show_ui(ui, |ui| {
@@ -409,12 +588,15 @@ fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) 
         });
         ui.end_row();
     });
-    if teams.is_empty() {
+    if teams.is_empty() && !app.server.new_project_local {
         ui.weak(tr("Dự án của nhóm cần quyền Quản lý trong nhóm (quản trị viên cấp)."));
+    }
+    if full {
+        ui.colored_label(Color32::from_rgb(200, 120, 0), trf!("Đã dùng hết {max} dự án của gói miễn phí: nâng cấp Premium hoặc xoá bớt dự án."; max = max.unwrap_or(0)));
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {
-        let ok = !app.server.new_project.trim().is_empty();
+        let ok = !app.server.new_project.trim().is_empty() && !full;
         if ui.add_enabled(ok, egui::Button::new(tr("Tạo và mở dự án"))).clicked() {
             submit = true;
         }
@@ -422,9 +604,23 @@ fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) 
             app.server.show_new_project = false;
         }
     });
-    ui.weak(tr("Sau khi tạo, bấm 📥 Import file IFC trong tab Dự án để đưa mô hình lên NAS."));
-    if submit && !app.server.new_project.trim().is_empty() {
-        app.io.create_project(&app.server.settings, &app.server.new_project, app.server.new_project_team);
+    if app.server.new_project_local {
+        ui.weak(tr("Dự án chỉ nằm trong máy này: mở file IFC (hoặc kéo thả) để thêm vào dự án."));
+    } else {
+        ui.weak(tr("Sau khi tạo, bấm 📥 Import file IFC trong tab Dự án để đưa mô hình lên NAS."));
+    }
+    if submit && !full && !app.server.new_project.trim().is_empty() {
+        let name = app.server.new_project.trim().to_owned();
+        if app.server.new_project_local {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+            if let Some(p) = app.store.create_local_project(&app.server.settings.base_url, me.user.id, &name, now) {
+                app.server.new_project.clear();
+                app.notify(trf!("Đã tạo dự án {}", p.name), false);
+                app.open_local_project(p);
+            }
+        } else {
+            app.io.create_project(&app.server.settings, &name, app.server.new_project_team, local_count(app));
+        }
         app.server.show_new_project = false;
     }
 }
@@ -432,6 +628,9 @@ fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) 
 impl ViewerApp {
     /// Mở dự án từ trang danh sách: vào viewer, tab Dự án hiện file của dự án.
     pub(crate) fn open_project(&mut self, id: i64) {
+        if self.server.local_project.is_some() {
+            self.leave_scene();
+        }
         let switching = id != self.server.settings.project;
         if switching {
             // Dự án khác: bỏ mô hình NAS của dự án cũ (file trong máy của người dùng thì giữ).
@@ -449,6 +648,11 @@ impl ViewerApp {
 
     /// Về trang danh sách dự án.
     pub(crate) fn back_to_projects(&mut self) {
+        if self.server.local_project.is_some() {
+            self.leave_scene();
+            self.io.fetch_projects(&self.server.settings);
+            return;
+        }
         self.remember_session();
         self.server.in_project = false;
         self.io.fetch_projects(&self.server.settings);

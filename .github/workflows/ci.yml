@@ -70,7 +70,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: Swatinem/rust-cache@v2
+      # Địa chỉ server của dịch vụ gắn vào exe: biến repo IFC_VIEWER_SERVER (trống = localhost:8080).
       - run: cargo build -p viewer-app --release --locked
+        env:
+          IFC_VIEWER_SERVER: ${{ vars.IFC_VIEWER_SERVER }}
       - name: Đóng gói
         shell: pwsh
         run: |

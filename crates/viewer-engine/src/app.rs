@@ -176,6 +176,15 @@ pub struct ServerState {
     pub show_new_project: bool,
     /// Không tới được server: dùng tài khoản, danh sách dự án và file đã lưu trong máy.
     pub offline: bool,
+    /// Đang ở trang tạo tài khoản (thay vì đăng nhập).
+    pub signup_mode: bool,
+    pub signup_name: String,
+    pub signup_email: String,
+    pub signup_password2: String,
+    /// Dự án mới chỉ lưu trong máy (bản desktop).
+    pub new_project_local: bool,
+    /// Dự án trong máy đang mở (bản desktop).
+    pub local_project: Option<crate::store::LocalProject>,
 }
 
 /// Thao tác xoá đang chờ xác nhận.
@@ -196,6 +205,9 @@ impl ServerState {
     }
 
     pub fn project_name(&self) -> String {
+        if let Some(p) = &self.local_project {
+            return p.name.clone();
+        }
         self.projects.iter().find(|p| p.id == self.settings.project).map(|p| p.name.clone()).unwrap_or_default()
     }
 
@@ -461,13 +473,11 @@ impl ViewerApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let local: Vec<LocalFileState> = cc.storage.and_then(|s| eframe::get_value(s, LOCAL_FILES_KEY)).unwrap_or_default();
-            app.restore_local_files(local);
-            // Kết nối server đã dùng lần trước: hiện trang đăng nhập (hoặc vào thẳng danh sách dự án
-            // nếu phiên còn hạn; không tới được server thì vào chế độ offline nếu đã đăng nhập trước đó).
-            if !app.server.settings.base_url.trim().is_empty() {
-                app.connect_server();
-            }
+            // Server của nhà cung cấp dịch vụ (không cho đổi trong app).
+            app.server.settings.base_url = crate::io::default_base_url();
+            // Hiện trang đăng nhập (hoặc vào thẳng danh sách dự án nếu phiên còn hạn; không tới được
+            // server thì vào chế độ offline nếu đã đăng nhập trước đó).
+            app.connect_server();
         }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = std::env::args().nth(1) {
@@ -569,6 +579,10 @@ impl ViewerApp {
     }
 
     pub(crate) fn logged_out(&mut self) {
+        if self.server.local_project.is_some() {
+            self.save_local_project();
+            self.server.local_project = None;
+        }
         // Không để mô hình của người vừa đăng xuất lại cho người đăng nhập sau.
         if self.server.me.is_some() && !self.dir.files.is_empty() {
             let all = self.dir.files.iter().map(|f| f.id).collect();
@@ -671,6 +685,13 @@ impl ViewerApp {
                         self.go_offline();
                     }
                 },
+                IoEvent::Upgrade(r) => match r {
+                    Ok(link) => {
+                        self.egui_ctx.open_url(egui::OpenUrl::new_tab(link.url));
+                        self.notify(tr("Đã mở trang thanh toán trong trình duyệt. Thanh toán xong, bấm Làm mới."), false);
+                    }
+                    Err(e) => self.notify(trf!("Nâng cấp Premium: {e}"; e = e), true),
+                },
                 IoEvent::LoggedIn(r) => {
                     self.server.busy = false;
                     match r {
@@ -756,6 +777,9 @@ impl ViewerApp {
                     Ok(p) => {
                         self.notify(trf!("Đã tạo dự án {}", p.name), false);
                         self.server.new_project.clear();
+                        if let Some(me) = &mut self.server.me {
+                            me.plan.used_projects += 1;
+                        }
                         let id = p.id;
                         self.server.projects.push(p);
                         self.open_project(id);
@@ -984,7 +1008,8 @@ impl ViewerApp {
                     let id = self.dir.new_id();
                     let folder = meta.as_ref().and_then(|m| m.folder).filter(|fo| self.dir.folders.iter().any(|x| x.id == *fo));
                     // File trong máy: chép vào kho (không phụ thuộc file gốc), khỏi giữ trong RAM.
-                    let stored = if remote.is_none() { self.store.put_local(&l.name, &l.bytes) } else { None };
+                    // Chỉ lưu khi đang trong một dự án trong máy (không đăng nhập: không lưu gì).
+                    let stored = if remote.is_none() && self.server.local_project.is_some() { self.store.put_local(&l.name, &l.bytes) } else { None };
                     self.dir.files.push(ModelFile {
                         id,
                         name: l.name.clone(),
@@ -1155,14 +1180,7 @@ impl ViewerApp {
                     }
                 }
                 DirAction::Discard(ids) => {
-                    // Người dùng xoá file khỏi danh sách: bỏ luôn bản đã chép vào kho trong máy.
-                    for id in &ids {
-                        if let Some(s) = self.dir.file(*id).and_then(|f| f.stored.clone()) {
-                            if !self.dir.files.iter().any(|f| f.id != *id && f.stored.as_deref() == Some(s.as_str())) {
-                                self.store.remove_local(&s);
-                            }
-                        }
-                    }
+                    // Bản trong kho được dọn khi không còn dự án trong máy nào dùng (lúc rời dự án).
                     self.dir_actions.push(DirAction::Delete(ids));
                 }
                 DirAction::Delete(ids) => {
@@ -2493,30 +2511,15 @@ impl eframe::App for ViewerApp {
             self.layouts.insert(self.layout_key.clone(), l);
         }
         eframe::set_value(storage, LAYOUTS_KEY, &self.layouts);
-        let local: Vec<LocalFileState> = self
-            .dir
-            .files
-            .iter()
-            .filter_map(|f| {
-                Some(LocalFileState {
-                    stored: f.stored.clone()?,
-                    name: f.name.clone(),
-                    label: f.label.clone(),
-                    folder: f.folder,
-                    color: f.color,
-                    transparency: f.transparency,
-                    visible: f.visible,
-                    loaded: f.part.is_some(),
-                })
-            })
-            .collect();
-        eframe::set_value(storage, LOCAL_FILES_KEY, &local);
+        self.save_local_project();
+        self.remember_session();
         eframe::set_value(storage, TYPE_ALPHA_KEY, &self.type_transparency);
         eframe::set_value(storage, TYPE_COLORS_KEY, &self.type_colors);
         eframe::set_value(storage, NOTES_KEY, self.shared.local_notes(&self.notes));
         eframe::set_value(storage, PREFS_KEY, &self.prefs);
-        self.remember_session();
         eframe::set_value(storage, SESSIONS_KEY, &self.sessions);
+        // File mở ngoài dự án không được lưu (bản cũ lưu ở đây).
+        eframe::set_value(storage, LOCAL_FILES_KEY, &Vec::<LocalFileState>::new());
     }
 }
 
@@ -2683,6 +2686,62 @@ impl ViewerApp {
     // -------------------------------------------------------------------
     // Kho dữ liệu trong máy và chế độ offline (bản desktop)
     // -------------------------------------------------------------------
+
+    /// Trạng thái các file trong kho của cảnh đang xem.
+    fn local_files_state(&self) -> Vec<LocalFileState> {
+        self.dir
+            .files
+            .iter()
+            .filter_map(|f| {
+                Some(LocalFileState {
+                    stored: f.stored.clone()?,
+                    name: f.name.clone(),
+                    label: f.label.clone(),
+                    folder: f.folder,
+                    color: f.color,
+                    transparency: f.transparency,
+                    visible: f.visible,
+                    loaded: f.part.is_some(),
+                })
+            })
+            .collect()
+    }
+
+    /// Ghi danh sách file của dự án trong máy đang mở vào kho.
+    pub(crate) fn save_local_project(&mut self) {
+        let (Some(p), Some(uid)) = (self.server.local_project.clone(), self.server.me.as_ref().map(|m| m.user.id)) else { return };
+        let files = self.local_files_state();
+        self.store.save_local_project_files(&self.server.settings.base_url, uid, p.id, &files);
+        if !self.layout_key.is_empty() {
+            self.layouts.insert(self.layout_key.clone(), self.dir.layout());
+        }
+    }
+
+    /// Mở một dự án trong máy: cảnh chỉ gồm các file của nó.
+    pub(crate) fn open_local_project(&mut self, p: crate::store::LocalProject) {
+        let Some(uid) = self.server.me.as_ref().map(|m| m.user.id) else { return };
+        self.leave_scene();
+        self.server.in_project = false;
+        self.server.local_project = Some(p.clone());
+        self.switch_layout(format!("u{uid}-lp{}", p.id));
+        let files: Vec<LocalFileState> = self.store.local_project_files(&self.server.settings.base_url, uid, p.id);
+        self.restore_local_files(files);
+        self.show_left = true;
+        self.left_tab = LeftTab::Directory;
+    }
+
+    /// Bỏ mọi mô hình đang xem (trước khi mở dự án khác / về danh sách).
+    pub(crate) fn leave_scene(&mut self) {
+        if self.server.local_project.is_some() {
+            self.save_local_project();
+            self.store.gc_local();
+        }
+        self.server.local_project = None;
+        let all: Vec<u64> = self.dir.files.iter().map(|f| f.id).collect();
+        if !all.is_empty() {
+            self.dir_actions.push(DirAction::Delete(all));
+        }
+    }
 
     /// Đưa các file trong máy (đã chép vào kho) của lần chạy trước vào tab Directory.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
