@@ -60,6 +60,126 @@ pub struct Account {
     pub pinned: BTreeSet<i64>,
 }
 
+/// Ghi chú, view và cây thư mục dùng chung của dự án, bản server gần nhất (để xem khi offline).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct SharedCache {
+    #[serde(default)]
+    pub items: Vec<api_types::SharedItem>,
+    #[serde(default)]
+    pub layout: Option<api_types::ProjectLayout>,
+}
+
+/// Một thay đổi làm lúc offline, chờ gửi lên server.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "op", rename_all = "lowercase")]
+pub enum OutOp {
+    /// Mục mới. `fake`: id tạm (âm) dùng trong máy tới khi server cấp id thật.
+    Create { fake: i64, kind: String, scope: String, data: serde_json::Value },
+    Update { id: i64, data: serde_json::Value },
+    Delete { id: i64 },
+    Reply { id: i64, text: String },
+}
+
+/// Hàng chờ thay đổi lúc offline của một dự án.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Outbox {
+    #[serde(default)]
+    pub ops: Vec<OutOp>,
+    /// Cây thư mục Directory sửa lúc offline.
+    #[serde(default)]
+    pub layout: Option<serde_json::Value>,
+    #[serde(default)]
+    next_fake: i64,
+}
+
+impl Outbox {
+    pub fn is_empty(&self) -> bool {
+        self.ops.is_empty() && self.layout.is_none()
+    }
+
+    /// Thêm mục mới; trả về id tạm (âm).
+    pub fn create(&mut self, kind: &str, scope: &str, data: serde_json::Value) -> i64 {
+        self.next_fake = self.next_fake.min(0) - 1;
+        let fake = self.next_fake;
+        self.ops.push(OutOp::Create { fake, kind: kind.to_owned(), scope: scope.to_owned(), data });
+        fake
+    }
+
+    /// Sửa mục `id` (mục mới tạo lúc offline: sửa thẳng nội dung sẽ tạo).
+    pub fn update(&mut self, id: i64, new: serde_json::Value) {
+        for op in &mut self.ops {
+            if let OutOp::Create { fake, data, .. } = op {
+                if *fake == id {
+                    *data = new;
+                    return;
+                }
+            }
+        }
+        self.ops.retain(|op| !matches!(op, OutOp::Update { id: i, .. } if *i == id));
+        self.ops.push(OutOp::Update { id, data: new });
+    }
+
+    pub fn delete(&mut self, id: i64) {
+        let created_here = self.ops.iter().any(|op| matches!(op, OutOp::Create { fake, .. } if *fake == id));
+        self.ops.retain(|op| match op {
+            OutOp::Create { fake, .. } => *fake != id,
+            OutOp::Update { id: i, .. } | OutOp::Reply { id: i, .. } => *i != id,
+            OutOp::Delete { .. } => true,
+        });
+        if !created_here {
+            self.ops.push(OutOp::Delete { id });
+        }
+    }
+
+    /// Trả lời ghi chú đã có trên server. Ghi chú mới tạo lúc offline chưa trả lời được (false).
+    pub fn reply(&mut self, id: i64, text: &str) -> bool {
+        if id < 0 {
+            return false;
+        }
+        self.ops.push(OutOp::Reply { id, text: text.to_owned() });
+        true
+    }
+
+    /// Áp hàng chờ lên danh sách của server (để hiện đúng khi offline).
+    /// `me`: (id, tên hiển thị) của người đang đăng nhập; `now`: giờ unix.
+    pub fn apply(&self, items: &mut Vec<api_types::SharedItem>, me: (i64, &str), now: i64) {
+        for op in &self.ops {
+            match op {
+                OutOp::Create { fake, kind, scope, data } => items.push(api_types::SharedItem {
+                    id: *fake,
+                    kind: kind.clone(),
+                    scope: scope.clone(),
+                    data: data.clone(),
+                    author_id: me.0,
+                    author: me.1.to_owned(),
+                    created: now,
+                    updated: now,
+                }),
+                OutOp::Update { id, data } => {
+                    if let Some(it) = items.iter_mut().find(|it| it.id == *id) {
+                        // Câu trả lời do server giữ: không mất khi sửa nội dung.
+                        let replies = it.data.get("replies").cloned();
+                        it.data = data.clone();
+                        if let (Some(r), Some(o)) = (replies, it.data.as_object_mut()) {
+                            o.insert("replies".into(), r);
+                        }
+                        it.updated = now;
+                    }
+                }
+                OutOp::Delete { id } => items.retain(|it| it.id != *id),
+                OutOp::Reply { id, text } => {
+                    if let Some(o) = items.iter_mut().find(|it| it.id == *id).and_then(|it| it.data.as_object_mut()) {
+                        let list = o.entry("replies").or_insert_with(|| serde_json::Value::Array(Vec::new()));
+                        if let Some(a) = list.as_array_mut() {
+                            a.push(serde_json::json!({"author": me.1, "time": now, "text": text}));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Store {
     root: Option<PathBuf>,
@@ -333,6 +453,34 @@ impl Store {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Ghi chú / view / cây thư mục dùng chung
+    // -----------------------------------------------------------------------
+
+    pub fn shared_cache(&self, base_url: &str, project: i64) -> SharedCache {
+        self.project_dir(base_url, Some(project)).map(|d| read_json(&d.join("shared.json"))).unwrap_or_default()
+    }
+
+    pub fn save_shared_cache(&self, base_url: &str, project: i64, c: &SharedCache) {
+        if let Some(d) = self.project_dir(base_url, Some(project)) {
+            write_json(&d.join("shared.json"), c);
+        }
+    }
+
+    pub fn outbox(&self, base_url: &str, project: i64) -> Outbox {
+        self.project_dir(base_url, Some(project)).map(|d| read_json(&d.join("outbox.json"))).unwrap_or_default()
+    }
+
+    pub fn save_outbox(&self, base_url: &str, project: i64, o: &Outbox) {
+        let Some(d) = self.project_dir(base_url, Some(project)) else { return };
+        let p = d.join("outbox.json");
+        if o.is_empty() {
+            let _ = std::fs::remove_file(p);
+        } else {
+            write_json(&p, o);
+        }
+    }
+
     /// Xoá toàn bộ bản trong máy của một dự án.
     pub fn remove_project(&self, base_url: &str, project: Option<i64>) {
         if let Some(d) = self.project_dir(base_url, project) {
@@ -506,6 +654,62 @@ mod tests {
         assert!(!s.pinned(base, 4));
         s.forget_account(base);
         assert!(s.account(base).is_none());
+    }
+
+    fn item(id: i64, text: &str) -> api_types::SharedItem {
+        api_types::SharedItem {
+            id,
+            kind: "note".into(),
+            scope: "a.ifc".into(),
+            data: serde_json::json!({"text": text, "replies": [{"author": "B", "time": 1, "text": "ok"}]}),
+            author_id: 9,
+            author: "B".into(),
+            created: 1,
+            updated: 1,
+        }
+    }
+
+    #[test]
+    fn outbox_coalesces_and_applies() {
+        let mut o = Outbox::default();
+        let f = o.create("note", "a.ifc", serde_json::json!({"text": "mới"}));
+        assert_eq!(f, -1);
+        o.update(f, serde_json::json!({"text": "mới 2"}));
+        o.update(5, serde_json::json!({"text": "sửa 1"}));
+        o.update(5, serde_json::json!({"text": "sửa 2"}));
+        assert!(o.reply(5, "đồng ý"));
+        assert!(!o.reply(f, "x"));
+        o.delete(6);
+        assert_eq!(o.ops.len(), 4, "{:?}", o.ops);
+
+        let mut items = vec![item(5, "cũ"), item(6, "bị xoá")];
+        o.apply(&mut items, (1, "An"), 100);
+        assert_eq!(items.len(), 2);
+        let five = items.iter().find(|i| i.id == 5).unwrap();
+        assert_eq!(five.data["text"], "sửa 2");
+        assert_eq!(five.data["replies"].as_array().unwrap().len(), 2, "giữ câu trả lời cũ + thêm câu mới");
+        let new = items.iter().find(|i| i.id == f).unwrap();
+        assert_eq!((new.data["text"].as_str(), new.author.as_str()), (Some("mới 2"), "An"));
+
+        // Xoá mục tạo lúc offline: bỏ hẳn, không gửi lệnh xoá.
+        o.delete(f);
+        o.delete(5);
+        assert_eq!(o.ops, vec![OutOp::Delete { id: 6 }, OutOp::Delete { id: 5 }]);
+        assert_eq!(o.create("view", "a.ifc", serde_json::json!({})), -2, "id tạm không dùng lại");
+    }
+
+    #[test]
+    fn outbox_and_cache_persist() {
+        let s = tmp("outbox");
+        let base = "http://nas:8080";
+        let mut o = Outbox::default();
+        o.create("note", "a.ifc", serde_json::json!({"text": "x"}));
+        s.save_outbox(base, 3, &o);
+        assert_eq!(s.outbox(base, 3), o);
+        s.save_outbox(base, 3, &Outbox::default());
+        assert!(s.outbox(base, 3).is_empty());
+        s.save_shared_cache(base, 3, &SharedCache { items: vec![item(5, "a")], layout: None });
+        assert_eq!(s.shared_cache(base, 3).items.len(), 1);
     }
 
     #[test]

@@ -48,7 +48,7 @@ Bản desktop có kho dữ liệu riêng trong máy (`%LOCALAPPDATA%\IFC Viewer\
 - **Ghim offline**: tab Dự án → 💾 Bản trong máy → *Luôn giữ bản mới nhất của mọi file trong máy*: tải về mọi file của dự án và cập nhật khi NAS có bản mới.
 - **Không có mạng**: app nhớ lần đăng nhập gần nhất, vẫn vào được danh sách dự án (dự án có bản trong máy có dấu ổ đĩa xanh) và mở các file đã có trong máy. Import lúc offline được giữ trong máy và tự tải lên NAS khi kết nối lại (nếu trên NAS chưa có file cùng tên).
 - Đăng xuất thì app quên tài khoản nên không mở offline được nữa. Bị gỡ khỏi dự án, hoặc người khác đăng nhập trên cùng máy, thì bản trong máy của các dự án đó bị xoá ở lần kết nối tiếp theo. Nên bật BitLocker nếu laptop chứa mô hình nhạy cảm.
-- Chưa làm: ghi chú và view dùng chung của dự án chưa xem / sửa được khi offline.
+- **Ghi chú, view và cây thư mục dùng chung** của dự án cũng được giữ bản trong máy: offline vẫn xem được, thêm / sửa / xoá được. Các thay đổi lúc offline xếp hàng chờ và tự gửi lên NAS khi kết nối lại (tab Dự án hiện số thay đổi đang chờ). Chưa trả lời được ghi chú vừa tạo lúc offline cho tới khi nó được gửi lên NAS.
 
 ## Cấu trúc
 

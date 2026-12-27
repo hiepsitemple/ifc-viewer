@@ -250,6 +250,7 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                         let image = match p.image_updated {
                             Some(u) => match app.server.project_images.get(&p.id) {
                                 Some((v, t)) if *v == u => t.clone(),
+                                _ if app.server.offline => None,
                                 _ => {
                                     app.server.project_images.insert(p.id, (u, None));
                                     app.io.get_project_image(&app.server.settings, p.id, u);

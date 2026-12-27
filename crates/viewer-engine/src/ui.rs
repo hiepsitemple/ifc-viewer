@@ -706,6 +706,10 @@ fn offline_store_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         }
         ui.weak(trf!("{n} file, {mb} MB trong máy"; n = n, mb = format!("{:.1}", bytes as f64 / 1e6)));
         ui.weak(tr("File đã mở một lần cũng được giữ lại trong máy."));
+        let queued = app.outbox_len();
+        if queued > 0 {
+            ui.colored_label(egui::Color32::from_rgb(190, 120, 0), trf!("{n} thay đổi (ghi chú, view, thư mục) chờ gửi lên NAS khi có mạng"; n = queued));
+        }
         if n > 0 && ui.add_enabled(!app.server.offline, egui::Button::new(crate::icons::rich(tr("🗑 Xoá bản trong máy")))).clicked() {
             app.clear_project_store();
         }
@@ -772,7 +776,11 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     }
     // Thành viên của dự án đang mở (mọi thành viên xem được; Sửa thêm người; Quản lý đổi quyền, bỏ người).
     if let Some(my) = app.server.projects.iter().find(|p| p.id == current).map(|p| p.role) {
-        if app.server.members.loaded_for != current {
+        // Offline: không tải danh sách thành viên (tải khi có mạng lại).
+        if app.server.offline && app.server.members.loaded_for == current && app.server.members.members.is_empty() {
+            app.server.members.loaded_for = 0;
+        }
+        if app.server.members.loaded_for != current && !app.server.offline {
             app.server.members.loaded_for = current;
             app.server.members.project = current;
             app.server.members.members.clear();
@@ -794,7 +802,7 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         });
         let list = &app.server.members.members;
         if list.is_empty() {
-            ui.weak(tr("Đang tải…"));
+            ui.weak(if app.server.offline { tr("Cần kết nối NAS để xem thành viên.") } else { tr("Đang tải…") });
         }
         egui::Grid::new("project-members-inline").num_columns(2).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
             for m in list {

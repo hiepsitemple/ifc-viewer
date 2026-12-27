@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use api_types::{ProjectLayout, Role, SharedItem, SharedItems, ITEM_NOTE, ITEM_VIEW};
 
 use crate::app::ViewerApp;
+use crate::i18n::tr;
 use crate::directory::Layout;
 use crate::notes::{Note, NoteStore};
 use crate::views::{SavedView, ViewStore};
@@ -33,6 +34,8 @@ pub struct SharedSync {
     next_layout_push: f64,
     /// Mục đang chờ server trả lời sau khi sửa (giữ bản trong máy khi tải lại).
     pending: HashSet<i64>,
+    /// Đã gửi hàng chờ thay đổi lúc offline (bản desktop) từ lần kết nối này.
+    flushed: bool,
 }
 
 impl SharedSync {
@@ -105,11 +108,23 @@ impl ViewerApp {
         if want != self.shared.project {
             self.switch_shared(want);
         }
-        // Offline: không gọi server (tránh báo lỗi liên tục); kết nối lại thì tải như thường.
-        if want == 0 || self.server.offline {
+        if want == 0 {
+            return;
+        }
+        if self.server.offline {
+            // Không gọi server: đã hiện bản trong máy; sửa cây thư mục thì xếp vào hàng chờ.
+            self.shared.flushed = false;
+            self.offline_layout_tick(want);
             return;
         }
         let now = ctx.input(|i| i.time);
+        if !self.shared.flushed {
+            self.shared.flushed = true;
+            if self.flush_outbox(want) {
+                // Đợi server nhận xong các thay đổi rồi mới tải lại danh sách.
+                self.shared.next_fetch = now + 2.0;
+            }
+        }
         if now >= self.shared.next_fetch && self.note_drag.is_none() {
             self.shared.next_fetch = now + REFRESH;
             self.io.shared_items(&self.server.settings, want);
@@ -136,11 +151,17 @@ impl ViewerApp {
             self.views = v;
         }
         self.shared = SharedSync { project: want, ..Default::default() };
+        if want != 0 && self.server.offline {
+            self.shared.flushed = false;
+        }
         if want != 0 {
             let visible = self.notes.visible;
             self.shared.local_notes = Some(std::mem::take(&mut self.notes));
             self.shared.local_views = Some(std::mem::take(&mut self.views));
             self.notes.visible = visible;
+        }
+        if want != 0 && self.server.offline {
+            self.load_shared_cache(want);
         }
     }
 
@@ -155,6 +176,18 @@ impl ViewerApp {
                 return;
             }
         };
+        // Giữ bản server trong máy (bản desktop) để xem khi offline.
+        if self.store.enabled() {
+            let base = self.server.settings.base_url.clone();
+            let mut c = self.store.shared_cache(&base, project);
+            c.items = items.clone();
+            self.store.save_shared_cache(&base, project, &c);
+        }
+        self.apply_shared_items(items);
+    }
+
+    /// Thay ghi chú / view đang hiện bằng danh sách `items` (giữ trạng thái trong máy).
+    fn apply_shared_items(&mut self, items: Vec<SharedItem>) {
         // Ghi chú: giữ id trong máy theo id server (để kéo nhãn không bị ngắt).
         let mut local_id: HashMap<i64, u64> = HashMap::new();
         let mut keep: HashMap<i64, Note> = HashMap::new();
@@ -280,6 +313,16 @@ impl ViewerApp {
             Ok(l) => l,
             Err(e) => return self.notify(trf!("Cây thư mục dùng chung: {e}"; e = e), true),
         };
+        if self.store.enabled() && !self.server.offline {
+            let base = self.server.settings.base_url.clone();
+            let mut c = self.store.shared_cache(&base, project);
+            c.layout = Some(l.clone());
+            self.store.save_shared_cache(&base, project, &c);
+        }
+        self.apply_shared_layout(l);
+    }
+
+    fn apply_shared_layout(&mut self, l: ProjectLayout) {
         self.shared.layout_loaded = true;
         if l.updated == self.shared.layout_updated && l.updated != 0 {
             return;
@@ -316,6 +359,18 @@ impl ViewerApp {
             return;
         };
         let p = self.shared.project;
+        if self.server.offline {
+            let fake = self.queue_offline(n.server_id, ITEM_NOTE, &scope, note_data(&n));
+            let me = self.server.me.as_ref().map(|m| (m.user.id, m.user.display_name.clone()));
+            if let Some(n) = self.notes.by_file.values_mut().flatten().find(|n| n.id == id) {
+                n.server_id = n.server_id.or(fake);
+                if let (None, Some((mid, name))) = (n.author_id, me) {
+                    n.author_id = Some(mid);
+                    n.author = Some(name);
+                }
+            }
+            return;
+        }
         match n.server_id {
             Some(sid) => {
                 self.shared.pending.insert(sid);
@@ -326,6 +381,20 @@ impl ViewerApp {
     }
 
     pub(crate) fn push_note_reply(&mut self, server_id: i64, text: String) {
+        if self.shared.active() && self.server.offline {
+            let (base, p) = (self.server.settings.base_url.clone(), self.shared.project);
+            let mut ob = self.store.outbox(&base, p);
+            if !ob.reply(server_id, &text) {
+                return self.notify(tr("Ghi chú này chưa được gửi lên NAS: trả lời sau khi có mạng"), true);
+            }
+            self.store.save_outbox(&base, p, &ob);
+            let author = self.server.me.as_ref().map(|m| m.user.display_name.clone()).unwrap_or_default();
+            let time = unix_now();
+            if let Some(n) = self.notes.by_file.values_mut().flatten().find(|n| n.server_id == Some(server_id)) {
+                n.replies.push(api_types::NoteReply { author, time, text });
+            }
+            return;
+        }
         if self.shared.active() {
             self.io.reply_item(&self.server.settings, self.shared.project, server_id, &text);
         }
@@ -342,6 +411,18 @@ impl ViewerApp {
             return;
         };
         let p = self.shared.project;
+        if self.server.offline {
+            let fake = self.queue_offline(v.server_id, ITEM_VIEW, &scope, view_data(&v));
+            let me = self.server.me.as_ref().map(|m| (m.user.id, m.user.display_name.clone()));
+            if let Some(v) = self.views.by_file.values_mut().flatten().find(|v| v.uid == uid) {
+                v.server_id = v.server_id.or(fake);
+                if let (None, Some((mid, name))) = (v.author_id, me) {
+                    v.author_id = Some(mid);
+                    v.author = Some(name);
+                }
+            }
+            return;
+        }
         match v.server_id {
             Some(sid) => {
                 self.shared.pending.insert(sid);
@@ -354,8 +435,119 @@ impl ViewerApp {
     /// Xoá trên server (ghi chú hoặc view đã đồng bộ).
     pub(crate) fn push_delete(&mut self, server_id: Option<i64>) {
         if let (true, Some(sid)) = (self.shared.active(), server_id) {
+            if self.server.offline {
+                let (base, p) = (self.server.settings.base_url.clone(), self.shared.project);
+                let mut ob = self.store.outbox(&base, p);
+                ob.delete(sid);
+                self.store.save_outbox(&base, p, &ob);
+                return;
+            }
             self.io.delete_item(&self.server.settings, self.shared.project, sid);
         }
+    }
+}
+
+impl ViewerApp {
+    /// Xếp một thay đổi lúc offline vào hàng chờ. Trả về id tạm khi là mục mới.
+    fn queue_offline(&mut self, server_id: Option<i64>, kind: &str, scope: &str, data: serde_json::Value) -> Option<i64> {
+        let (base, p) = (self.server.settings.base_url.clone(), self.shared.project);
+        let mut ob = self.store.outbox(&base, p);
+        let fake = match server_id {
+            Some(sid) => {
+                ob.update(sid, data);
+                None
+            }
+            None => Some(ob.create(kind, scope, data)),
+        };
+        self.store.save_outbox(&base, p, &ob);
+        fake
+    }
+
+    /// Offline: hiện ghi chú / view / cây thư mục của dự án từ bản trong máy, cộng các thay đổi
+    /// đang chờ gửi.
+    fn load_shared_cache(&mut self, project: i64) {
+        let base = self.server.settings.base_url.clone();
+        let cache = self.store.shared_cache(&base, project);
+        let ob = self.store.outbox(&base, project);
+        let mut items = cache.items;
+        let (mid, name) = self.server.me.as_ref().map(|m| (m.user.id, m.user.display_name.clone())).unwrap_or_default();
+        ob.apply(&mut items, (mid, &name), unix_now());
+        self.apply_shared_items(items);
+        let mut layout = cache.layout.unwrap_or_default();
+        if let Some(d) = ob.layout {
+            layout.data = Some(d);
+        }
+        self.apply_shared_layout(layout);
+        self.shared.layout_loaded = true;
+    }
+
+    /// Offline: cây thư mục đổi thì giữ lại để gửi khi có mạng (người Sửa trở lên).
+    fn offline_layout_tick(&mut self, project: i64) {
+        let editor = self.shared_role().is_some_and(|r| r >= Role::Editor);
+        if !editor || !self.shared.layout_loaded || !self.store.enabled() {
+            return;
+        }
+        let (v, s) = normalized(&self.dir.layout());
+        if self.shared.layout_sent.as_deref() == Some(s.as_str()) {
+            return;
+        }
+        self.shared.layout_sent = Some(s);
+        let base = self.server.settings.base_url.clone();
+        let mut ob = self.store.outbox(&base, project);
+        ob.layout = Some(v);
+        self.store.save_outbox(&base, project, &ob);
+    }
+
+    /// Có mạng lại: gửi các thay đổi làm lúc offline. Trả về true khi có gửi.
+    fn flush_outbox(&mut self, project: i64) -> bool {
+        if !self.store.enabled() {
+            return false;
+        }
+        let base = self.server.settings.base_url.clone();
+        let ob = self.store.outbox(&base, project);
+        if ob.is_empty() {
+            return false;
+        }
+        let s = self.server.settings.clone();
+        let mut n = 0;
+        for op in &ob.ops {
+            match op {
+                crate::store::OutOp::Create { kind, scope, data, .. } => self.io.create_item(&s, project, kind, scope, data.clone(), 0),
+                crate::store::OutOp::Update { id, data } => self.io.update_item(&s, project, *id, data),
+                crate::store::OutOp::Delete { id } => self.io.delete_item(&s, project, *id),
+                crate::store::OutOp::Reply { id, text } => self.io.reply_item(&s, project, *id, text),
+            }
+            n += 1;
+        }
+        if let Some(l) = &ob.layout {
+            if self.shared_role().is_some_and(|r| r >= Role::Editor) {
+                self.io.put_layout(&s, project, l);
+                n += 1;
+            }
+        }
+        self.store.save_outbox(&base, project, &Default::default());
+        self.notify(trf!("Đã gửi lên NAS {n} thay đổi làm lúc offline (ghi chú, view, thư mục)"; n = n), false);
+        true
+    }
+
+    /// Số thay đổi lúc offline của dự án đang mở còn chờ gửi.
+    pub(crate) fn outbox_len(&self) -> usize {
+        if !self.shared.active() {
+            return 0;
+        }
+        let ob = self.store.outbox(&self.server.settings.base_url, self.shared.project);
+        ob.ops.len() + usize::from(ob.layout.is_some())
+    }
+}
+
+fn unix_now() -> i64 {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        (js_sys::Date::now() / 1000.0) as i64
     }
 }
 

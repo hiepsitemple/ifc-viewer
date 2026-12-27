@@ -2864,6 +2864,11 @@ impl ViewerApp {
             self.notify(trf!("Còn {n} file import lúc offline chưa tải lên NAS: chưa xoá"; n = pending), true);
             return;
         }
+        let queued = self.outbox_len();
+        if queued > 0 {
+            self.notify(trf!("Còn {n} thay đổi lúc offline chưa gửi lên NAS: chưa xoá"; n = queued), true);
+            return;
+        }
         self.store.set_pinned(&s.base_url, s.project, false);
         self.store.remove_project(&s.base_url, Some(s.project));
         self.cache_queue.clear();
