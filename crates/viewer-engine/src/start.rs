@@ -18,8 +18,14 @@ pub enum Page {
 
 pub fn page(app: &ViewerApp) -> Page {
     let s = &app.server;
-    if !s.info_checked && cfg!(target_arch = "wasm32") {
-        return Page::Splash;
+    // Chưa kết nối được server: trang đăng nhập (có ô địa chỉ server và nút mở file trên máy),
+    // trừ khi người dùng đã chọn mở file không đăng nhập.
+    let reachable = s.info.is_some() || s.offline;
+    if !reachable {
+        if s.busy || (!s.info_checked && cfg!(target_arch = "wasm32")) {
+            return Page::Splash;
+        }
+        return if s.login_dismissed { Page::Viewer } else { Page::Login };
     }
     if !s.settings.accounts {
         return Page::Viewer;
@@ -105,6 +111,10 @@ fn splash(app: &mut ViewerApp, ui: &mut egui::Ui) {
         if !app.server.status.is_empty() {
             ui.weak(&app.server.status);
         }
+        if cfg!(not(target_arch = "wasm32")) {
+            ui.add_space(16.0);
+            open_local_link(app, ui);
+        }
     });
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
 }
@@ -137,13 +147,40 @@ fn login(app: &mut ViewerApp, ui: &mut egui::Ui) {
             ui.vertical(|ui| {
                 ui.label(egui::RichText::new(tr("Đăng nhập")).size(18.0).strong());
                 ui.add_space(8.0);
-                crate::ui::login_form(app, ui);
+                let connected = app.server.info.is_some() || app.server.offline;
+                // Bản desktop: chọn server (NAS) để đăng nhập.
+                if cfg!(not(target_arch = "wasm32")) && !app.server.offline {
+                    ui.horizontal(|ui| {
+                        ui.label(tr("Server"));
+                        let r = ui.add(
+                            egui::TextEdit::singleline(&mut app.server.settings.base_url)
+                                .hint_text("http://192.168.1.10:8080")
+                                .desired_width(220.0),
+                        );
+                        if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                            app.connect_server();
+                        }
+                        if connected && ui.small_button("\u{E094}").on_hover_text(tr("Kết nối lại")).clicked() {
+                            app.connect_server();
+                        }
+                    });
+                    ui.add_space(6.0);
+                }
+                if connected {
+                    crate::ui::login_form(app, ui);
+                } else {
+                    if !app.server.status.is_empty() {
+                        ui.colored_label(ui.visuals().error_fg_color, &app.server.status);
+                    }
+                    let ok = !app.server.settings.base_url.trim().is_empty();
+                    if ui.add_enabled(ok, egui::Button::new(tr("Kết nối"))).clicked() {
+                        app.connect_server();
+                    }
+                }
             });
         });
         ui.add_space(12.0);
-        if ui.link(tr("Mở file IFC trên máy, không đăng nhập")).clicked() {
-            app.server.login_dismissed = true;
-        }
+        open_local_link(app, ui);
         ui.add_space(4.0);
         ui.weak(tr("Chưa có tài khoản? Liên hệ quản trị viên NAS."));
         ui.add_space(12.0);
@@ -279,6 +316,15 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
             }
         });
     });
+}
+
+/// "Mở file IFC trên máy, không đăng nhập": vào khung xem và mở hộp chọn file.
+fn open_local_link(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    if ui.link(tr("Mở file IFC trên máy, không đăng nhập")).clicked() {
+        app.server.login_dismissed = true;
+        app.server.busy = false;
+        app.io.pick_ifc(crate::io::Pick::Open);
+    }
 }
 
 /// Dải báo đang offline, có nút thử kết nối lại.

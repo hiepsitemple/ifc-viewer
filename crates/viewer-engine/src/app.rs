@@ -463,8 +463,9 @@ impl ViewerApp {
         {
             let local: Vec<LocalFileState> = cc.storage.and_then(|s| eframe::get_value(s, LOCAL_FILES_KEY)).unwrap_or_default();
             app.restore_local_files(local);
-            // Lần trước đã đăng nhập: tự kết nối (không tới được server thì vào chế độ offline).
-            if app.store.account(&app.server.settings.base_url).is_some() {
+            // Kết nối server đã dùng lần trước: hiện trang đăng nhập (hoặc vào thẳng danh sách dự án
+            // nếu phiên còn hạn; không tới được server thì vào chế độ offline nếu đã đăng nhập trước đó).
+            if !app.server.settings.base_url.trim().is_empty() {
                 app.connect_server();
             }
         }

@@ -726,3 +726,7 @@ Ghi chú này chưa được gửi lên NAS: trả lời sau khi có mạng	This
 Còn {n} thay đổi lúc offline chưa gửi lên NAS: chưa xoá	{n} change(s) made offline are not on the NAS yet: nothing deleted	{n} modification(s) hors ligne pas encore envoyée(s) au NAS : rien n'est supprimé	{n} cambio(s) sin conexión aún no están en el NAS: no se ha borrado nada	オフライン中の変更 {n} 件がまだNASにありません。削除していません	{n} изменений, сделанных офлайн, ещё не на NAS: ничего не удалено
 {n} thay đổi (ghi chú, view, thư mục) chờ gửi lên NAS khi có mạng	{n} change(s) (notes, views, folders) waiting to be sent to the NAS when online	{n} modification(s) (notes, vues, dossiers) en attente d'envoi au NAS	{n} cambio(s) (notas, vistas, carpetas) pendientes de enviar al NAS	{n} 件の変更(メモ、ビュー、フォルダー)がオンライン時の送信待ちです	{n} изменений (заметки, виды, папки) ждут отправки на NAS
 Cần kết nối NAS để xem thành viên.	Connect to the NAS to see members.	Connectez-vous au NAS pour voir les membres.	Conéctese al NAS para ver los miembros.	メンバーを見るにはNASに接続してください。	Подключитесь к NAS, чтобы увидеть участников.
+Dự án và file trên NAS	Projects and files on the NAS	Projets et fichiers sur le NAS	Proyectos y archivos en el NAS	NAS上のプロジェクトとファイル	Проекты и файлы на NAS
+Kết nối	Connect	Se connecter	Conectar	接続	Подключиться
+Kết nối lại	Reconnect	Se reconnecter	Reconectar	再接続	Переподключиться
+Server	Server	Serveur	Servidor	サーバー	Сервер

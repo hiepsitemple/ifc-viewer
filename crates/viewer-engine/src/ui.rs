@@ -27,8 +27,7 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
             if ui.button(crate::icons::rich(tr("📂 Mở file"))).on_hover_text(tr("Mở file .ifc trên máy (hoặc kéo thả vào cửa sổ)")).clicked() {
                 app.io.pick_ifc(Pick::Open);
             }
-            let nas = if app.server.settings.accounts { tr("🗄 Dự án") } else { "\u{E1DE} NAS" };
-            if ui.button(nas).on_hover_text(tr("Danh sách file trên NAS")).clicked() {
+            if ui.button(crate::icons::rich(tr("🗄 Dự án"))).on_hover_text(tr("Dự án và file trên NAS")).clicked() {
                 app.show_left = true;
                 app.left_tab = LeftTab::Server;
                 app.connect_server();
@@ -167,8 +166,7 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.selectable_value(&mut app.left_tab, LeftTab::Tree, crate::icons::rich(tr("🌳 Cấu trúc")));
             ui.selectable_value(&mut app.left_tab, LeftTab::Filters, crate::icons::rich(tr("⏷ Bộ lọc")));
-            let nas = if app.server.settings.accounts { tr("🗄 Dự án") } else { "\u{E1DE} NAS" };
-            ui.selectable_value(&mut app.left_tab, LeftTab::Server, crate::icons::rich(nas));
+            ui.selectable_value(&mut app.left_tab, LeftTab::Server, crate::icons::rich(tr("🗄 Dự án")));
             let n = app.dir.files.len();
             let dir_label = if n > 0 { format!("\u{E24A} Directory ({n})") } else { "\u{E24A} Directory".to_owned() };
             ui.selectable_value(&mut app.left_tab, LeftTab::Directory, crate::icons::rich(&dir_label))
@@ -640,6 +638,8 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     }
     ui.horizontal(|ui| {
         if ui.button(crate::icons::rich(tr("🔄 Kết nối / làm mới"))).clicked() {
+            // Server có tài khoản: hiện lại trang đăng nhập.
+            app.server.login_dismissed = false;
             app.connect_server();
         }
         if app.server.busy {
