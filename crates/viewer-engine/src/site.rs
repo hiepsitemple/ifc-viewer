@@ -89,6 +89,15 @@ pub fn show_date(d: &str) -> String {
 /// Ngày (số ngày) đạt từng giai đoạn của một cấu kiện.
 type Days = [Option<i64>; 3];
 
+/// Áp một lệnh đánh dấu lên danh sách trạng thái (giống server làm).
+fn apply_set(marks: &mut HashMap<String, ErectionMark>, op: &SetErection) {
+    for g in &op.gids {
+        let m = marks.entry(g.clone()).or_insert_with(|| ErectionMark { gid: g.clone(), ..Default::default() });
+        api_types::apply_erection(m, op.stage, op.date.as_deref());
+    }
+    marks.retain(|_, m| m.fab.is_some() || m.del.is_some() || m.ere.is_some());
+}
+
 fn stage_at(d: &Days, at: Option<i64>) -> Option<Stage> {
     Stage::ALL.into_iter().rev().find(|s| d[*s as usize].is_some_and(|x| at.is_none_or(|t| x <= t)))
 }
@@ -98,6 +107,10 @@ pub struct SiteState {
     pub project: i64,
     pub marks: HashMap<String, ErectionMark>,
     pub loading: bool,
+    /// Dữ liệu đang giữ lấy từ server (true) hay từ kho trong máy lúc offline (false).
+    online: bool,
+    /// Có mạng lại: các đánh dấu làm lúc offline đang gửi lần lượt (đầu hàng: đang gửi).
+    flush: std::collections::VecDeque<SetErection>,
     /// Ngày dùng khi đánh dấu.
     pub date: String,
     /// Tô màu theo trạng thái.
@@ -138,6 +151,8 @@ impl Default for SiteState {
             project: 0,
             marks: HashMap::new(),
             loading: false,
+            online: false,
+            flush: Default::default(),
             date: today(),
             show_status: false,
             sim: false,
@@ -265,23 +280,58 @@ impl ViewerApp {
         (s.settings.accounts && s.in_project && s.me.is_some() && !s.offline && s.local_project.is_none()).then_some(s.settings.project)
     }
 
+    /// Dự án server đang mở khi offline (bản desktop có kho trong máy): trạng thái lắp dựng lấy
+    /// từ kho, đánh dấu được xếp hàng chờ gửi.
+    fn site_offline_project(&self) -> Option<i64> {
+        let s = &self.server;
+        (s.settings.accounts && s.in_project && s.me.is_some() && s.offline && s.local_project.is_none() && self.store.enabled())
+            .then_some(s.settings.project)
+    }
+
+    /// Dự án có trạng thái lắp dựng để xem / đánh dấu (có mạng hoặc offline).
+    fn erection_project(&self) -> Option<i64> {
+        self.site_project().or_else(|| self.site_offline_project())
+    }
+
     /// Được đánh dấu trạng thái lắp dựng: người Sửa trở lên.
     pub(crate) fn can_mark_site(&self) -> bool {
-        self.site_project().is_some() && !self.server.is_guest() && self.server.role().is_some_and(|r| r >= Role::Editor)
+        self.erection_project().is_some() && !self.server.is_guest() && self.server.role().is_some_and(|r| r >= Role::Editor)
     }
 
     pub(crate) fn site_tick(&mut self, ctx: &egui::Context) {
-        let project = self.site_project();
-        if let Some(p) = project {
-            if self.site.project != p && !self.site.loading {
-                self.site.loading = true;
+        let online = self.site_project();
+        if let Some(p) = online.or_else(|| self.site_offline_project()) {
+            let changed = self.site.project != p || self.site.online != online.is_some();
+            if changed && !self.site.loading {
                 self.site.marks.clear();
                 self.site.rev += 1;
                 self.site.project = p;
+                self.site.online = online.is_some();
                 self.site.data_index = None;
-                self.io.get_erection(&self.server.settings, p);
-                if !self.server.is_guest() {
-                    self.io.data_index(&self.server.settings, p);
+                self.site.flush.clear();
+                if online.is_some() {
+                    self.site.loading = true;
+                    // Có mạng (lại): gửi lần lượt các đánh dấu làm lúc offline, xong mới có danh sách
+                    // đầy đủ từ server; không có gì chờ thì tải luôn.
+                    let pending = self.store.erection_outbox(&self.server.settings.base_url, p);
+                    if pending.is_empty() {
+                        self.io.get_erection(&self.server.settings, p);
+                    } else {
+                        self.site.flush = pending.into();
+                        self.send_next_erection(p);
+                    }
+                    if !self.server.is_guest() {
+                        self.io.data_index(&self.server.settings, p);
+                    }
+                } else {
+                    // Offline: bản server gần nhất + các đánh dấu chưa gửi.
+                    let base = self.server.settings.base_url.clone();
+                    let mut marks: HashMap<String, ErectionMark> =
+                        self.store.erection_cache(&base, p).into_iter().map(|m| (m.gid.clone(), m)).collect();
+                    for op in self.store.erection_outbox(&base, p) {
+                        apply_set(&mut marks, &op);
+                    }
+                    self.site.set_marks(p, marks.into_values().collect());
                 }
             }
         }
@@ -348,9 +398,42 @@ impl ViewerApp {
         self.site.legend = Some(Legend { title, rows, ramp: None });
     }
 
+    /// Gửi đánh dấu kế tiếp của hàng chờ offline (đầu hàng).
+    fn send_next_erection(&mut self, project: i64) {
+        if let Some(op) = self.site.flush.front() {
+            self.io.set_erection(&self.server.settings, project, op);
+        }
+    }
+
     pub(crate) fn on_erection(&mut self, project: i64, r: Result<api_types::ErectionList, String>) {
+        let base = self.server.settings.base_url.clone();
+        if !self.site.flush.is_empty() && project == self.site.project {
+            match &r {
+                Ok(_) => {
+                    // Đầu hàng đã lên server: bỏ khỏi hàng chờ (cả trong kho), gửi cái kế tiếp.
+                    self.site.flush.pop_front();
+                    let rest: Vec<SetErection> = self.site.flush.iter().cloned().collect();
+                    self.store.save_erection_outbox(&base, project, &rest);
+                    if !self.site.flush.is_empty() {
+                        self.send_next_erection(project);
+                        return;
+                    }
+                    self.notify(tr("Đã gửi lên NAS các đánh dấu lắp dựng làm lúc offline"), false);
+                }
+                Err(e) => {
+                    // Giữ phần chưa gửi trong kho, thử lại khi kết nối lại.
+                    self.site.flush.clear();
+                    self.site.loading = false;
+                    self.notify(trf!("Chưa gửi được đánh dấu lắp dựng làm lúc offline: {e}"; e = e), true);
+                    return;
+                }
+            }
+        }
         match r {
-            Ok(list) if project == self.site.project || self.site.project == 0 => self.site.set_marks(project, list.items),
+            Ok(list) if project == self.site.project || self.site.project == 0 => {
+                self.store.save_erection_cache(&base, project, &list.items);
+                self.site.set_marks(project, list.items);
+            }
             Ok(_) => {}
             Err(e) => {
                 self.site.loading = false;
@@ -362,7 +445,7 @@ impl ViewerApp {
     /// Đánh dấu các phần tử `elements` (theo GlobalId) đạt giai đoạn `stage` vào ngày đang chọn
     /// (`None`: bỏ trạng thái).
     pub(crate) fn mark_site(&mut self, elements: &[ElementIndex], stage: Option<Stage>) {
-        let Some(project) = self.site_project() else { return };
+        let Some(project) = self.erection_project() else { return };
         let Some(scene) = &self.scene else { return };
         if !api_types::valid_date(&self.site.date) {
             self.notify(tr("Ngày không hợp lệ (YYYY-MM-DD)").to_owned(), true);
@@ -381,9 +464,18 @@ impl ViewerApp {
         self.site.marks.retain(|_, m| m.fab.is_some() || m.del.is_some() || m.ere.is_some());
         self.site.rev += 1;
         let body = SetErection { gids, stage, date: stage.map(|_| self.site.date.clone()) };
-        self.io.set_erection(&self.server.settings, project, &body);
         let what = stage.map(|s| tr(s.label()).to_owned()).unwrap_or_else(|| tr("không có trạng thái").to_owned());
-        self.notify(trf!("{n} cấu kiện: {what}"; n = n, what = what), false);
+        if self.site.online {
+            self.io.set_erection(&self.server.settings, project, &body);
+            self.notify(trf!("{n} cấu kiện: {what}"; n = n, what = what), false);
+        } else {
+            // Offline: giữ trong máy, gửi lên server khi có mạng lại.
+            let base = self.server.settings.base_url.clone();
+            let mut ops = self.store.erection_outbox(&base, project);
+            ops.push(body);
+            self.store.save_erection_outbox(&base, project, &ops);
+            self.notify(trf!("{n} cấu kiện: {what} (offline: sẽ gửi lên NAS khi có mạng)"; n = n, what = what), false);
+        }
     }
 
     /// Phần tử đang chọn (gốc lựa chọn: ở chế độ Assembly là các cụm).
@@ -411,7 +503,7 @@ pub fn site_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         hint(ui, tr("Mở một mô hình để theo dõi lắp dựng."));
         return;
     }
-    if app.site_project().is_none() {
+    if app.erection_project().is_none() {
         ui.add_space(8.0);
         hint(ui, tr("Trạng thái lắp dựng lưu trên server theo dự án: hãy mở mô hình trong một dự án (cần kết nối mạng)."));
         return;
@@ -870,6 +962,17 @@ mod tests {
         assert_eq!(day_number("1970-01-02"), Some(1));
         assert_eq!(day_number("2027-03-01").unwrap() - day_number("2027-02-28").unwrap(), 1);
         assert_eq!(show_date("2027-03-05"), "05/03/2027");
+    }
+
+    #[test]
+    fn offline_marks_replay_on_top_of_server_state() {
+        let mut marks: HashMap<String, ErectionMark> = HashMap::new();
+        marks.insert("w".into(), ErectionMark { gid: "w".into(), fab: Some("2026-12-01".into()), ..Default::default() });
+        // Lắp cột lúc offline; bỏ trạng thái của tường.
+        apply_set(&mut marks, &SetErection { gids: vec!["c".into()], stage: Some(Stage::Ere), date: Some("2026-12-28".into()) });
+        apply_set(&mut marks, &SetErection { gids: vec!["w".into()], stage: None, date: None });
+        assert!(!marks.contains_key("w"));
+        assert_eq!(marks["c"].ere.as_deref(), Some("2026-12-28"));
     }
 
     #[test]

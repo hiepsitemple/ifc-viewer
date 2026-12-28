@@ -538,8 +538,9 @@ impl ViewerApp {
         if !self.shared.active() {
             return 0;
         }
-        let ob = self.store.outbox(&self.server.settings.base_url, self.shared.project);
-        ob.ops.len() + usize::from(ob.layout.is_some())
+        let base = &self.server.settings.base_url;
+        let ob = self.store.outbox(base, self.shared.project);
+        ob.ops.len() + usize::from(ob.layout.is_some()) + self.store.erection_outbox(base, self.shared.project).len()
     }
 }
 

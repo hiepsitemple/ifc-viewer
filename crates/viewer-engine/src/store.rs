@@ -556,6 +556,32 @@ impl Store {
         }
     }
 
+    /// Trạng thái lắp dựng của dự án, bản server gần nhất (để xem khi offline).
+    pub fn erection_cache(&self, base_url: &str, project: i64) -> Vec<api_types::ErectionMark> {
+        self.project_dir(base_url, Some(project)).map(|d| read_json(&d.join("erection.json"))).unwrap_or_default()
+    }
+
+    pub fn save_erection_cache(&self, base_url: &str, project: i64, marks: &[api_types::ErectionMark]) {
+        if let Some(d) = self.project_dir(base_url, Some(project)) {
+            write_json(&d.join("erection.json"), &marks);
+        }
+    }
+
+    /// Đánh dấu lắp dựng làm lúc offline, theo thứ tự, chờ gửi lên server.
+    pub fn erection_outbox(&self, base_url: &str, project: i64) -> Vec<api_types::SetErection> {
+        self.project_dir(base_url, Some(project)).map(|d| read_json(&d.join("erection-outbox.json"))).unwrap_or_default()
+    }
+
+    pub fn save_erection_outbox(&self, base_url: &str, project: i64, ops: &[api_types::SetErection]) {
+        let Some(d) = self.project_dir(base_url, Some(project)) else { return };
+        let p = d.join("erection-outbox.json");
+        if ops.is_empty() {
+            let _ = std::fs::remove_file(p);
+        } else {
+            write_json(&p, &ops);
+        }
+    }
+
     pub fn outbox(&self, base_url: &str, project: i64) -> Outbox {
         self.project_dir(base_url, Some(project)).map(|d| read_json(&d.join("outbox.json"))).unwrap_or_default()
     }
@@ -820,6 +846,23 @@ mod tests {
         assert!(s.outbox(base, 3).is_empty());
         s.save_shared_cache(base, 3, &SharedCache { items: vec![item(5, "a")], layout: None });
         assert_eq!(s.shared_cache(base, 3).items.len(), 1);
+    }
+
+    #[test]
+    fn erection_offline_queue_persists_in_order() {
+        let s = tmp("erection");
+        let base = "http://nas:8080";
+        let mark = api_types::ErectionMark { gid: "g1".into(), ere: Some("2026-12-20".into()), ..Default::default() };
+        s.save_erection_cache(base, 4, std::slice::from_ref(&mark));
+        assert_eq!(s.erection_cache(base, 4), vec![mark]);
+        let a = api_types::SetErection { gids: vec!["g1".into()], stage: Some(api_types::Stage::Fab), date: Some("2026-12-21".into()) };
+        let b = api_types::SetErection { gids: vec!["g2".into()], stage: None, date: None };
+        s.save_erection_outbox(base, 4, &[a, b]);
+        let back = s.erection_outbox(base, 4);
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0].gids, vec!["g1".to_owned()]);
+        s.save_erection_outbox(base, 4, &[]);
+        assert!(s.erection_outbox(base, 4).is_empty());
     }
 
     #[test]
