@@ -13,8 +13,8 @@ pub enum Pick {
     Open,
     /// Thêm vào cảnh đang xem, vào thư mục đã cho trong tab Directory (chọn được nhiều file).
     Add(Option<u64>),
-    /// Tải lên NAS.
-    Upload,
+    /// Tải lên NAS, đặt vào thư mục đã cho trong tab Directory (`None`: thư mục đang chọn).
+    Upload(Option<u64>),
 }
 
 pub enum IoEvent {
@@ -22,8 +22,9 @@ pub enum IoEvent {
     /// `add`: thêm vào cảnh đang xem thay vì mở mới.
     /// `folder`: thư mục trong tab Directory để đặt file vào.
     FileOpened { name: String, bytes: Vec<u8>, remote: Option<String>, add: bool, folder: Option<u64> },
-    /// File chọn để upload.
-    UploadPicked { name: String, bytes: Vec<u8> },
+    /// File chọn (hoặc kéo thả trong dự án) để upload. `folder`: thư mục Directory để đặt file
+    /// vào; `None` là thư mục đang chọn.
+    UploadPicked { name: String, bytes: Vec<u8>, folder: Option<u64> },
     /// Đã tải file NAS `key` về để giữ trong máy (dự án ghim offline), không mở.
     Cached { key: String, result: Result<Vec<u8>, String> },
     ServerInfo(Result<ServerInfo, String>),
@@ -116,11 +117,11 @@ impl Io {
     pub fn pick_ifc(&self, mode: Pick) {
         let io = self.clone();
         let make = move |name: String, bytes: Vec<u8>| match mode {
-            Pick::Upload => IoEvent::UploadPicked { name, bytes },
+            Pick::Upload(folder) => IoEvent::UploadPicked { name, bytes, folder },
             Pick::Open => IoEvent::FileOpened { name, bytes, remote: None, add: false, folder: None },
             Pick::Add(folder) => IoEvent::FileOpened { name, bytes, remote: None, add: true, folder },
         };
-        let many = matches!(mode, Pick::Add(_) | Pick::Upload);
+        let many = matches!(mode, Pick::Add(_) | Pick::Upload(_));
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::spawn(move || {
             let dialog = rfd::FileDialog::new().add_filter("IFC", &["ifc", "IFC"]);

@@ -220,6 +220,17 @@ impl ServerState {
         !self.settings.accounts || self.role().is_some_and(|r| r >= api_types::Role::Editor)
     }
 
+    /// Đang mở một dự án trên server (không phải dự án trong máy, không phải khách) và được
+    /// tải file lên: điều kiện giống nút Import trong tab Project.
+    pub fn can_upload_to_project(&self) -> bool {
+        self.settings.accounts
+            && self.in_project
+            && self.local_project.is_none()
+            && !self.is_guest()
+            && (self.offline || self.info.as_ref().is_some_and(|i| i.upload_enabled))
+            && self.can_edit()
+    }
+
     pub fn is_admin(&self) -> bool {
         self.me.as_ref().is_some_and(|m| m.user.is_admin)
     }
@@ -670,7 +681,8 @@ impl ViewerApp {
                     }
                     self.open_bytes(name, bytes, remote, add, folder, ctx);
                 }
-                IoEvent::UploadPicked { name, bytes } => {
+                IoEvent::UploadPicked { name, bytes, folder } => {
+                    let folder = folder.or(self.dir.active_folder);
                     let path = join_remote(&self.server.upload_dir, &name);
                     if self.server.offline {
                         // Không có mạng: giữ trong kho, tải lên NAS khi kết nối lại.
@@ -679,7 +691,7 @@ impl ViewerApp {
                         if self.store.put_remote(&s.base_url, project, &path, &bytes, None, true) {
                             let remote = crate::io::remote_key(s, &path);
                             self.notify(trf!("Không có mạng: {path} được giữ trong máy và sẽ tải lên NAS khi kết nối lại"; path = path), false);
-                            self.open_bytes(name, bytes, Some(remote), true, self.dir.active_folder, ctx);
+                            self.open_bytes(name, bytes, Some(remote), true, folder, ctx);
                             self.files_from_store();
                         } else {
                             self.notify(tr("Không lưu được file vào thư mục dữ liệu trong máy"), true);
@@ -688,7 +700,7 @@ impl ViewerApp {
                     }
                     // Import: vừa tải lên NAS vừa mở luôn trong khung xem.
                     let remote = crate::io::remote_key(&self.server.settings, &path);
-                    self.open_bytes(name, bytes.clone(), Some(remote), true, self.dir.active_folder, ctx);
+                    self.open_bytes(name, bytes.clone(), Some(remote), true, folder, ctx);
                     self.start_upload(path, bytes);
                 }
                 IoEvent::ServerInfo(r) => match r {
@@ -1178,6 +1190,8 @@ impl ViewerApp {
                         scene.touch();
                     }
                 }
+                // Trong dự án trên server: file thêm vào được tải lên dự án (như Import).
+                DirAction::AddFiles(folder) if self.server.can_upload_to_project() => self.io.pick_ifc(crate::io::Pick::Upload(folder)),
                 DirAction::AddFiles(folder) => self.io.pick_ifc(crate::io::Pick::Add(folder)),
                 DirAction::Select(ids) => {
                     let ids: Vec<u64> = ids.into_iter().filter(|id| self.dir.file(*id).is_some_and(|f| f.part.is_some())).collect();
@@ -1309,11 +1323,22 @@ impl ViewerApp {
             self.left_tab = LeftTab::Directory;
             self.show_left = true;
         }
+        // Đang ở dự án trên server và có quyền tải lên: file IFC kéo vào được đưa lên dự án
+        // (như nút Import), để mọi thiết bị khác cùng thấy. Ngoài dự án thì chỉ mở trong máy.
+        let upload = self.server.can_upload_to_project();
         for f in dropped {
             let name = f.path().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "model.ifc".into());
+            let to_project = upload && is_ifc_name(&name);
+            let make = move |name: String, bytes: Vec<u8>| {
+                if to_project {
+                    IoEvent::UploadPicked { name, bytes, folder: target }
+                } else {
+                    IoEvent::FileOpened { name, bytes, remote: None, add: true, folder: target }
+                }
+            };
             #[cfg(not(target_arch = "wasm32"))]
             match f.bytes() {
-                Ok(bytes) => self.open_bytes(name, bytes, None, true, target, ctx),
+                Ok(bytes) => self.io.emit(make(name, bytes)),
                 Err(e) => self.notify(trf!("Không đọc được file: {e}"; e = e), true),
             }
             #[cfg(target_arch = "wasm32")]
@@ -1321,7 +1346,7 @@ impl ViewerApp {
                 let io = self.io.clone();
                 wasm_bindgen_futures::spawn_local(async move {
                     match f.bytes_async().await {
-                        Ok(bytes) => io.emit(IoEvent::FileOpened { name, bytes, remote: None, add: true, folder: target }),
+                        Ok(bytes) => io.emit(make(name, bytes)),
                         Err(e) => io.emit(IoEvent::Error(trf!("Không đọc được file: {e}"; e = e))),
                     }
                 });
@@ -2547,6 +2572,11 @@ fn draw_axes(painter: &egui::Painter, rect: Rect, cam: &OrbitCamera, _aspect: f3
 }
 
 
+/// File có phần mở rộng `.ifc` (server chỉ nhận loại này).
+pub(crate) fn is_ifc_name(name: &str) -> bool {
+    name.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("ifc"))
+}
+
 pub(crate) fn join_remote(dir: &str, name: &str) -> String {
     let dir = dir.trim().trim_matches('/');
     if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") }
@@ -3172,6 +3202,17 @@ impl ViewerApp {
             c.apply(&mut self.camera);
         }
         self.restoring = None;
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    #[test]
+    fn only_ifc_files_go_to_the_project() {
+        assert!(super::is_ifc_name("Lot 1.IFC"));
+        assert!(super::is_ifc_name("a.b.ifc"));
+        assert!(!super::is_ifc_name("notes.bcf"));
+        assert!(!super::is_ifc_name("ifc"));
     }
 }
 

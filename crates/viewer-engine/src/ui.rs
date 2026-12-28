@@ -673,7 +673,7 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
             r.on_disabled_hover_text(tr("Bạn chỉ có quyền Xem trong dự án này"))
         };
         if r.clicked() {
-            app.io.pick_ifc(Pick::Upload);
+            app.io.pick_ifc(Pick::Upload(None));
         }
         ui.add_space(4.0);
         let n = app.server.files.len();
