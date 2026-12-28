@@ -8,6 +8,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use api_types::{
+    ApiToken, CreatedApiToken, ErectionMark, ShareLink, ShareScope, Stage,
     People, PersonRef, ProjectInfo, ProjectKind, ProjectLayout, ProjectMember, Role, SharedItem, TeamInfo, TeamMember, TeamRef, UserInfo,
 };
 use argon2::password_hash::phc::PasswordHash;
@@ -89,7 +90,49 @@ CREATE TABLE IF NOT EXISTS project_images (
     png        BLOB NOT NULL,
     updated    INTEGER NOT NULL
 );
+-- Trạng thái lắp dựng theo GlobalId: ngày đạt từng giai đoạn (YYYY-MM-DD).
+CREATE TABLE IF NOT EXISTS erection (
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    gid        TEXT NOT NULL,
+    fab        TEXT,
+    del        TEXT,
+    ere        TEXT,
+    updated    INTEGER NOT NULL,
+    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    PRIMARY KEY (project_id, gid)
+);
+-- Link xem chỉ đọc có hạn dùng (không cần tài khoản).
+CREATE TABLE IF NOT EXISTS share_links (
+    token      TEXT PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    label      TEXT NOT NULL,
+    created    INTEGER NOT NULL,
+    expires    INTEGER NOT NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
+-- Token API cho script (chỉ đọc). Chỉ lưu bản băm SHA-256.
+CREATE TABLE IF NOT EXISTS api_tokens (
+    id         INTEGER PRIMARY KEY,
+    hash       TEXT NOT NULL UNIQUE,
+    user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    created    INTEGER NOT NULL,
+    last_used  INTEGER
+);
 "#;
+
+/// Độ dài (ký tự hex) của token link chia sẻ và token API; phiên đăng nhập dài 64.
+pub const SHARE_TOKEN_LEN: usize = 48;
+pub const API_TOKEN_LEN: usize = 56;
+
+fn is_hex(t: &str, len: usize) -> bool {
+    t.len() == len && t.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn sha256_hex(t: &str) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(t.as_bytes()).iter().map(|b| format!("{b:02x}")).collect()
+}
 
 /// Phiên bản dữ liệu (PRAGMA user_version).
 /// 1: dự án nhóm không còn mở cho cả nhóm; chỉ thành viên dự án mới thấy.
@@ -163,6 +206,33 @@ fn folder_name(id: i64, name: &str) -> String {
 pub struct CurrentUser {
     pub info: UserInfo,
     pub token: String,
+    pub kind: AuthKind,
+}
+
+/// Cách người gọi được xác thực.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthKind {
+    /// Phiên đăng nhập bình thường.
+    Session,
+    /// Token API cho script: chỉ đọc, quyền như chủ token.
+    Api,
+    /// Link chia sẻ: chỉ đọc một dự án, không có tài khoản.
+    Share(ShareScope),
+}
+
+impl CurrentUser {
+    /// Người xem qua link chia sẻ (khách, không tài khoản).
+    pub fn guest(scope: ShareScope, token: String) -> Self {
+        let info = UserInfo {
+            id: -scope.project,
+            username: "share".into(),
+            display_name: "Khách".into(),
+            is_admin: false,
+            disabled: false,
+            premium: false,
+        };
+        Self { info, token, kind: AuthKind::Share(scope) }
+    }
 }
 
 /// Thông tin dự án lưu trong DB.
@@ -191,6 +261,7 @@ fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserInfo> {
 }
 
 const USER_COLS: &str = "id, username, display_name, is_admin, disabled, premium";
+const USER_COLS_U: &str = "u.id, u.username, u.display_name, u.is_admin, u.disabled, u.premium";
 
 impl Db {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
@@ -567,6 +638,10 @@ impl Db {
     /// cho chính người đó hoặc cho một nhóm người đó thuộc về (lấy quyền cao nhất). Thuộc
     /// nhóm chủ dự án thôi thì chưa đủ để thấy dự án.
     pub fn role_in(&self, user: &UserInfo, p: &ProjectRow) -> DbResult<Option<Role>> {
+        // Khách xem qua link chia sẻ: id âm = -(dự án được chia sẻ), chỉ được Xem.
+        if user.id < 0 {
+            return Ok((p.id == -user.id).then_some(Role::Viewer));
+        }
         if p.owner_user == Some(user.id) || (user.is_admin && p.owner_user.is_none()) {
             return Ok(Some(Role::Manager));
         }
@@ -804,6 +879,163 @@ impl Db {
             out.push(ProjectInfo { id: p.id, name: p.name, kind, owner, team_id: p.owner_team, role, image_updated });
         }
         Ok(out)
+    }
+}
+
+impl Db {
+    // ---- Trạng thái lắp dựng ----
+
+    pub fn erection(&self, project: i64) -> DbResult<Vec<ErectionMark>> {
+        let conn = self.conn();
+        let mut st = conn.prepare(
+            "SELECT e.gid, e.fab, e.del, e.ere, COALESCE(u.display_name, ''), e.updated FROM erection e
+             LEFT JOIN users u ON u.id = e.updated_by WHERE e.project_id = ?1 ORDER BY e.gid",
+        )?;
+        let rows = st.query_map([project], |r| {
+            Ok(ErectionMark { gid: r.get(0)?, fab: r.get(1)?, del: r.get(2)?, ere: r.get(3)?, by: r.get(4)?, updated: r.get(5)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Áp một thay đổi cho nhiều cấu kiện; trả về số cấu kiện đã đổi.
+    pub fn set_erection(&self, project: i64, user: i64, gids: &[String], stage: Option<Stage>, date: Option<&str>) -> DbResult<usize> {
+        if let Some(d) = date {
+            if !api_types::valid_date(d) {
+                return invalid("ngày không hợp lệ (YYYY-MM-DD)");
+            }
+        }
+        if gids.len() > 200_000 || gids.iter().any(|g| g.is_empty() || g.len() > 64) {
+            return invalid("danh sách cấu kiện không hợp lệ");
+        }
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let t = now();
+        for gid in gids {
+            let mut m: ErectionMark = tx
+                .query_row("SELECT fab, del, ere FROM erection WHERE project_id = ?1 AND gid = ?2", params![project, gid], |r| {
+                    Ok(ErectionMark { gid: gid.clone(), fab: r.get(0)?, del: r.get(1)?, ere: r.get(2)?, ..Default::default() })
+                })
+                .optional()?
+                .unwrap_or_else(|| ErectionMark { gid: gid.clone(), ..Default::default() });
+            api_types::apply_erection(&mut m, stage, date);
+            if m.fab.is_none() && m.del.is_none() && m.ere.is_none() {
+                tx.execute("DELETE FROM erection WHERE project_id = ?1 AND gid = ?2", params![project, gid])?;
+            } else {
+                tx.execute(
+                    "INSERT INTO erection (project_id, gid, fab, del, ere, updated, updated_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT (project_id, gid) DO UPDATE SET fab = ?3, del = ?4, ere = ?5, updated = ?6, updated_by = ?7",
+                    params![project, gid, m.fab, m.del, m.ere, t, user],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(gids.len())
+    }
+
+    // ---- Link chia sẻ ----
+
+    pub fn create_share(&self, project: i64, user: i64, label: &str, days: u32) -> DbResult<ShareLink> {
+        if !(1..=365).contains(&days) {
+            return invalid("thời hạn 1–365 ngày");
+        }
+        let label = label.trim();
+        if label.chars().count() > 80 {
+            return invalid("tên link tối đa 80 ký tự");
+        }
+        let token = random_token(SHARE_TOKEN_LEN / 2);
+        let (created, expires) = (now(), now() + i64::from(days) * 86_400);
+        self.conn().execute(
+            "INSERT INTO share_links (token, project_id, label, created, expires, created_by) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![token, project, label, created, expires, user],
+        )?;
+        let by = self.user(user).map(|u| u.display_name).unwrap_or_default();
+        Ok(ShareLink { token, label: label.to_owned(), created, expires, by })
+    }
+
+    pub fn shares(&self, project: i64) -> DbResult<Vec<ShareLink>> {
+        let conn = self.conn();
+        conn.execute("DELETE FROM share_links WHERE expires < ?1", [now()])?;
+        let mut st = conn.prepare(
+            "SELECT s.token, s.label, s.created, s.expires, COALESCE(u.display_name, '') FROM share_links s
+             LEFT JOIN users u ON u.id = s.created_by WHERE s.project_id = ?1 ORDER BY s.created DESC",
+        )?;
+        let rows = st.query_map([project], |r| {
+            Ok(ShareLink { token: r.get(0)?, label: r.get(1)?, created: r.get(2)?, expires: r.get(3)?, by: r.get(4)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn delete_share(&self, project: i64, token: &str) -> DbResult<()> {
+        let n = self.conn().execute("DELETE FROM share_links WHERE project_id = ?1 AND token = ?2", params![project, token])?;
+        if n == 0 { Err(DbError::NotFound) } else { Ok(()) }
+    }
+
+    /// Phạm vi của link `token` (còn hạn).
+    pub fn share_scope(&self, token: &str) -> DbResult<Option<ShareScope>> {
+        if !is_hex(token, SHARE_TOKEN_LEN) {
+            return Ok(None);
+        }
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT s.project_id, p.name, s.expires FROM share_links s JOIN projects p ON p.id = s.project_id
+                 WHERE s.token = ?1 AND s.expires >= ?2",
+                params![token, now()],
+                |r| Ok(ShareScope { project: r.get(0)?, project_name: r.get(1)?, expires: r.get(2)? }),
+            )
+            .optional()?)
+    }
+
+    // ---- Token API ----
+
+    pub fn create_api_token(&self, user: i64, name: &str) -> DbResult<CreatedApiToken> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 60 {
+            return invalid("tên token 1–60 ký tự");
+        }
+        let conn = self.conn();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM api_tokens WHERE user_id = ?1", [user], |r| r.get(0))?;
+        if n >= 20 {
+            return invalid("tối đa 20 token cho mỗi tài khoản");
+        }
+        let token = random_token(API_TOKEN_LEN / 2);
+        conn.execute(
+            "INSERT INTO api_tokens (hash, user_id, name, created) VALUES (?1, ?2, ?3, ?4)",
+            params![sha256_hex(&token), user, name, now()],
+        )?;
+        Ok(CreatedApiToken { id: conn.last_insert_rowid(), token })
+    }
+
+    pub fn api_tokens(&self, user: i64) -> DbResult<Vec<ApiToken>> {
+        let conn = self.conn();
+        let mut st = conn.prepare("SELECT id, name, created, last_used FROM api_tokens WHERE user_id = ?1 ORDER BY created DESC")?;
+        let rows = st.query_map([user], |r| Ok(ApiToken { id: r.get(0)?, name: r.get(1)?, created: r.get(2)?, last_used: r.get(3)? }))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn delete_api_token(&self, user: i64, id: i64) -> DbResult<()> {
+        let n = self.conn().execute("DELETE FROM api_tokens WHERE user_id = ?1 AND id = ?2", params![user, id])?;
+        if n == 0 { Err(DbError::NotFound) } else { Ok(()) }
+    }
+
+    /// Người dùng của token API `token` (tài khoản chưa bị khoá); ghi lại lần dùng.
+    pub fn api_token_user(&self, token: &str) -> DbResult<Option<UserInfo>> {
+        if !is_hex(token, API_TOKEN_LEN) {
+            return Ok(None);
+        }
+        let hash = sha256_hex(token);
+        let conn = self.conn();
+        let u = conn
+            .query_row(
+                &format!("SELECT {} FROM api_tokens t JOIN users u ON u.id = t.user_id WHERE t.hash = ?1 AND u.disabled = 0", USER_COLS_U),
+                [&hash],
+                user_from_row,
+            )
+            .optional()?;
+        if u.is_some() {
+            conn.execute("UPDATE api_tokens SET last_used = ?1 WHERE hash = ?2", params![now(), hash])?;
+        }
+        Ok(u)
     }
 }
 

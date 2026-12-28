@@ -113,6 +113,8 @@ pub enum LeftTab {
     Views,
     Notes,
     Export,
+    /// Công trường: trạng thái lắp dựng, 4D.
+    Site,
 }
 
 /// File chờ nạp. `add`: thêm vào cảnh đang xem (false: mở mới, thay cảnh cũ).
@@ -221,6 +223,11 @@ impl ServerState {
     pub fn is_admin(&self) -> bool {
         self.me.as_ref().is_some_and(|m| m.user.is_admin)
     }
+
+    /// Đang xem qua link chia sẻ chỉ đọc (không có tài khoản).
+    pub fn is_guest(&self) -> bool {
+        self.me.as_ref().is_some_and(|m| m.share.is_some())
+    }
 }
 
 pub struct ViewerApp {
@@ -325,6 +332,14 @@ pub struct ViewerApp {
     pub(crate) prop_filter: crate::filter::PropFilter,
     pub(crate) list_filter: crate::elemlist::ListFilter,
     pub(crate) color_by: crate::colorby::ColorBy,
+    /// Công trường: trạng thái lắp dựng, 4D, bảng dữ liệu, link chia sẻ, token API.
+    /// Đã thấy thao tác cảm ứng: giao diện nút to hơn.
+    pub(crate) touch_ui: bool,
+    touch_styled: bool,
+    touch_checked: bool,
+    /// Màn hình hẹp (điện thoại) lúc mở app.
+    pub(crate) narrow_screen: bool,
+    pub(crate) site: crate::site::SiteState,
     /// X-ray: mọi phần tử trong suốt (trừ phần tử đang chọn); độ đục khi trong suốt.
     pub(crate) view_anim: Option<ViewAnim>,
 }
@@ -364,6 +379,8 @@ enum Cmd {
     AddNote(ifc_core::ElementIndex, Vec3),
     /// Ghi chú cho mọi phần tử đang chọn; phần tử vừa bấm chỉ vào điểm bấm.
     AddNoteSelection(ifc_core::ElementIndex, Vec3),
+    /// Trạng thái lắp dựng cho các phần tử (None: bỏ trạng thái).
+    Erection(Vec<ifc_core::ElementIndex>, Option<api_types::Stage>),
 }
 
 impl ViewerApp {
@@ -459,6 +476,11 @@ impl ViewerApp {
             prop_filter: Default::default(),
             list_filter: Default::default(),
             color_by: Default::default(),
+            site: Default::default(),
+            touch_ui: false,
+            touch_styled: false,
+            touch_checked: false,
+            narrow_screen: false,
             view_anim: None,
         };
 
@@ -467,6 +489,10 @@ impl ViewerApp {
         {
             // `?token=` cho phép chia sẻ link mở thẳng file khi server bật IFC_AUTH_TOKEN.
             if let Some(token) = query_param("token") {
+                app.server.settings.token = token;
+            }
+            // Link xem chỉ đọc `?share=`: dùng token của link thay cho đăng nhập.
+            if let Some(token) = query_param(api_types::SHARE_QUERY) {
                 app.server.settings.token = token;
             }
             if let Some(p) = query_param("project").and_then(|p| p.parse().ok()) {
@@ -738,6 +764,10 @@ impl ViewerApp {
                             if self.server.pending_open.is_some() {
                                 self.server.in_project = true;
                             }
+                            if let Some(sc) = &me.share {
+                                // Link chia sẻ: chỉ có một dự án, mở luôn.
+                                self.server.settings.project = sc.project;
+                            }
                             self.server.me = Some(me);
                             self.io.fetch_projects(&self.server.settings);
                             self.refresh_files();
@@ -771,7 +801,9 @@ impl ViewerApp {
                         if !self.server.auto_opened && self.server.me.is_some() {
                             self.server.auto_opened = true;
                             let id = self.server.settings.project;
-                            if self.prefs.reopen_last_project && !self.server.in_project && id != api_types::COMMON_PROJECT {
+                            if self.server.is_guest() && !self.server.in_project {
+                                self.open_project(id);
+                            } else if self.prefs.reopen_last_project && !self.server.in_project && id != api_types::COMMON_PROJECT {
                                 self.open_project(id);
                             }
                         }
@@ -980,6 +1012,25 @@ impl ViewerApp {
                     });
                     self.server.project_images.insert(id, (updated, tex));
                 }
+                IoEvent::Erection(p, r) => self.on_erection(p, r),
+                IoEvent::Shares(p, r) => match r {
+                    Ok(l) => self.site.shares = Some((p, l.links)),
+                    Err(e) => self.notify(trf!("Lỗi tải link chia sẻ: {e}"; e = e), true),
+                },
+                IoEvent::Tokens(r, created) => match r {
+                    Ok(l) => {
+                        self.site.tokens = Some(l.tokens);
+                        if created.is_some() {
+                            self.site.created_token = created;
+                        }
+                    }
+                    Err(e) => self.notify(trf!("Lỗi tải token API: {e}"; e = e), true),
+                },
+                IoEvent::DataIndex(p, r) => match r {
+                    Ok(ix) => self.site.data_index = Some((p, ix.tables)),
+                    Err(e) => log::warn!("không tải được danh sách bảng dữ liệu: {e}"),
+                },
+                IoEvent::DataUploaded { key, result } => self.on_data_uploaded(key, result),
                 IoEvent::Error(e) => {
                     self.server.busy = false;
                     self.pending_compare = None;
@@ -1489,6 +1540,11 @@ impl ViewerApp {
         let vp = self.camera.view_proj(aspect);
         let bounds = self.scene.as_ref().map(|s| s.geometry.bounds);
         let ndc_of = |p: Pos2| GVec2::new((p.x - rect.left()) / rect.width() * 2.0 - 1.0, 1.0 - (p.y - rect.top()) / rect.height() * 2.0);
+        // Cảm ứng: một ngón kéo = xoay, hai ngón = chụm zoom / kéo dời (xem bên dưới).
+        let (touching, two_fingers) = ui.input(|i| (i.any_touches(), i.multi_touch().is_some()));
+        if touching {
+            self.touch_ui = true;
+        }
         let (primary, secondary, middle, shift, hover, press_origin) = ui.input(|i| {
             (
                 i.pointer.button_down(egui::PointerButton::Primary),
@@ -1512,7 +1568,7 @@ impl ViewerApp {
                 }
             }
             // Không trúng tay nắm / ghi chú: kéo chuột trái = quét chọn vùng.
-            if self.gizmo_drag.is_none() && !self.cut_tool && self.measure.tool.is_none() && self.scene.is_some() {
+            if self.gizmo_drag.is_none() && !self.cut_tool && self.measure.tool.is_none() && self.scene.is_some() && !touching {
                 self.box_select = press_origin;
             }
         }
@@ -1536,7 +1592,12 @@ impl ViewerApp {
                 _ => {
                     // Chuột phải: xoay · chuột giữa hoặc Shift + kéo: dời.
                     let d = GVec2::new(d.x, d.y);
-                    if middle || (shift && (primary || secondary)) {
+                    if touching {
+                        if !two_fingers {
+                            self.view_anim = None;
+                            self.camera.orbit(d * self.prefs.orbit_speed);
+                        }
+                    } else if middle || (shift && (primary || secondary)) {
                         self.camera.pan(d, rect.height());
                     } else if secondary {
                         self.view_anim = None;
@@ -1699,8 +1760,8 @@ impl ViewerApp {
             self.fit_view();
         }
 
-        // ---- Menu chuột phải ----
-        if response.secondary_clicked() {
+        // ---- Menu chuột phải (màn hình cảm ứng: chạm giữ) ----
+        if response.secondary_clicked() || response.long_touched() {
             let pos = response.interact_pointer_pos().or(hover);
             let hit = pos.and_then(|p| self.pick_at(ndc_of(p), aspect));
             // Phần tử đang chọn (lựa chọn nhiều: phần tử chính, hoặc phần tử đầu tiên).
@@ -1836,7 +1897,12 @@ impl ViewerApp {
         if let Some(scene) = &self.scene {
             self.color_by.sync(&scene.model, !scene.element_colors.is_empty());
         }
-        if let Some(legend) = &self.color_by.legend {
+        if let Some(legend) = &self.site.legend {
+            if crate::colorby::draw_legend(ui, rect, legend) {
+                self.site.show_status = false;
+                self.site.sim = false;
+            }
+        } else if let Some(legend) = &self.color_by.legend {
             if crate::colorby::draw_legend(ui, rect, legend) {
                 self.color_by.legend = None;
             }
@@ -2041,6 +2107,8 @@ impl ViewerApp {
         let target = self.context.unwrap_or(ContextTarget { element: None, point: Vec3::ZERO, normal: Vec3::Z, picked: false });
         let mut color_cmd = None;
         let has_colors = !scene.element_colors.is_empty() || !self.type_colors.is_empty();
+        let can_mark = self.can_mark_site();
+        let mut site_cmd = None;
         ui.set_min_width(270.0);
         let mut item = |ui: &mut egui::Ui, text: &str, c: Cmd| {
             if ui.button(crate::icons::rich(text)).clicked() {
@@ -2061,6 +2129,12 @@ impl ViewerApp {
             item(ui, tr("👻 Làm trong suốt các phần tử đang chọn"), Cmd::GhostSelection);
             item(ui, tr("📊 Xuất Excel các phần tử đang chọn…"), Cmd::ExportSelection);
             item(ui, tr("📝 Thêm ghi chú cho các phần tử đang chọn…"), Cmd::AddNoteSelection(e, target.point));
+            if can_mark {
+                let roots = self.selection_roots();
+                ui.menu_button(crate::icons::rich(tr("🏗 Trạng thái lắp dựng")), |ui| {
+                    erection_menu(ui, &self.site.date, roots, &mut site_cmd);
+                });
+            }
             ui.separator();
             let first = sel.first().copied().unwrap_or(e);
             let edit = color_menu(ui, tr("🎨 Màu và trong suốt"), scene.custom_color(first), scene.element_transparency.get(&first).copied());
@@ -2098,6 +2172,11 @@ impl ViewerApp {
             item(ui, tr("📊 Xuất Excel phần tử này…"), Cmd::ExportSelection);
             ui.separator();
             item(ui, tr("📝 Thêm ghi chú…"), Cmd::AddNote(e, target.point));
+            if can_mark {
+                ui.menu_button(crate::icons::rich(tr("🏗 Trạng thái lắp dựng")), |ui| {
+                    erection_menu(ui, &self.site.date, vec![e], &mut site_cmd);
+                });
+            }
             ui.separator();
             let own = scene.element_colors.get(&e).copied();
             let own_t = scene.element_transparency.get(&e).copied();
@@ -2128,11 +2207,15 @@ impl ViewerApp {
                 crate::grid::level_menu(ui, scene, &mut self.grid_levels, &mut self.prefs.show_grid);
             });
         }
-        color_cmd.or(cmd)
+        color_cmd.or(site_cmd).or(cmd)
     }
 
     fn run_cmd(&mut self, cmd: Cmd) {
         match cmd {
+            Cmd::Erection(list, stage) => {
+                self.mark_site(&list, stage);
+                return;
+            }
             Cmd::FitSelection => {
                 self.fit_view();
                 return;
@@ -2469,6 +2552,57 @@ pub(crate) fn join_remote(dir: &str, name: &str) -> String {
     if dir.is_empty() { name.to_owned() } else { format!("{dir}/{name}") }
 }
 
+impl ViewerApp {
+    /// Máy tính bảng / điện thoại: nút và ô bấm to hơn; màn hình hẹp thì gập bảng bên.
+    fn touch_tick(&mut self, ctx: &egui::Context) {
+        if !self.touch_checked {
+            self.touch_checked = true;
+            // Trình duyệt báo có màn hình cảm ứng (egui chỉ biết sau lần chạm đầu tiên).
+            #[cfg(target_arch = "wasm32")]
+            if web_sys::window().is_some_and(|w| w.navigator().max_touch_points() > 0) {
+                self.touch_ui = true;
+            }
+            // Màn hình hẹp (điện thoại): gập hai bảng bên, mở lại bằng nút trên thanh công cụ.
+            self.narrow_screen = ctx.content_rect().width() < 820.0;
+            if self.narrow_screen {
+                self.show_left = false;
+                self.show_right = false;
+            }
+        }
+        if !self.touch_ui && ctx.input(|i| i.has_touch_screen()) {
+            self.touch_ui = true;
+        }
+        if self.touch_ui && !self.touch_styled {
+            self.touch_styled = true;
+            ctx.all_styles_mut(|s| {
+                let sp = &mut s.spacing;
+                sp.interact_size.y = sp.interact_size.y.max(40.0);
+                sp.button_padding = egui::vec2(14.0, 9.0);
+                sp.item_spacing = egui::vec2(10.0, 9.0);
+                sp.icon_width = 24.0;
+                sp.scroll.bar_width = 14.0;
+                s.interaction.resize_grab_radius_side = 12.0;
+            });
+        }
+    }
+}
+
+/// Các mục của menu "Trạng thái lắp dựng" (ngày: ngày đang chọn trong tab Công trường).
+fn erection_menu(ui: &mut egui::Ui, date: &str, list: Vec<ifc_core::ElementIndex>, cmd: &mut Option<Cmd>) {
+    ui.weak(trf!("Ngày {}", crate::site::show_date(date)));
+    for s in api_types::Stage::ALL {
+        let c = crate::site::stage_color(s);
+        if ui.button(egui::RichText::new(format!("● {}", tr(s.label()))).color(egui::Color32::from_rgb(c[0], c[1], c[2]))).clicked() {
+            *cmd = Some(Cmd::Erection(list.clone(), Some(s)));
+            ui.close();
+        }
+    }
+    if ui.button(tr("Bỏ trạng thái")).clicked() {
+        *cmd = Some(Cmd::Erection(list, None));
+        ui.close();
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 fn query_param(key: &str) -> Option<String> {
     let search = web_sys::window()?.location().search().ok()?;
@@ -2479,8 +2613,11 @@ fn query_param(key: &str) -> Option<String> {
 impl eframe::App for ViewerApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = &ui.ctx().clone();
+        // Trước handle_io: biết màn hình hẹp trước khi tự mở dự án.
+        self.touch_tick(ctx);
         self.handle_io(ctx);
         self.shared_tick(ctx);
+        self.site_tick(ctx);
         self.apply_prefs(ctx);
         self.camera.ortho = self.prefs.ortho;
         if crate::i18n::lang() == crate::i18n::Lang::Ja || self.jp_font == JpFont::Loading {

@@ -10,6 +10,7 @@ mod config;
 mod db;
 mod gz;
 mod paths;
+mod site;
 mod versions;
 
 use std::sync::Arc;
@@ -169,6 +170,16 @@ pub fn build_router(cfg: Arc<App>) -> Router {
                 .delete(accounts::delete_project_file)
                 .layer(DefaultBodyLimit::disable()),
         )
+        .route(&format!("{API_PROJECTS}/{{id}}/erection"), get(site::get_erection).post(site::set_erection))
+        .route(&format!("{API_PROJECTS}/{{id}}/shares"), get(site::list_shares).post(site::create_share))
+        .route(&format!("{API_PROJECTS}/{{id}}/shares/{{token}}"), axum::routing::delete(site::delete_share))
+        .route(&format!("{API_PROJECTS}/{{id}}/data"), get(site::data_index))
+        .route(
+            &format!("{API_PROJECTS}/{{id}}/data/{{*path}}"),
+            get(site::get_data).put(site::put_data).layer(DefaultBodyLimit::disable()),
+        )
+        .route(API_TOKENS, get(site::list_tokens).post(site::create_token))
+        .route(&format!("{API_TOKENS}/{{id}}"), axum::routing::delete(site::delete_token))
         .route(API_ADMIN_USERS, get(accounts::admin_users).post(accounts::admin_create_user))
         .route(&format!("{API_ADMIN_USERS}/{{id}}"), patch(accounts::admin_update_user))
         .route(API_ADMIN_TEAMS, get(accounts::admin_teams).post(accounts::admin_create_team))
@@ -288,6 +299,114 @@ mod tests {
         let (code, v) = call(app, Method::POST, "/api/auth/login", None, Some(serde_json::json!({"username": user, "password": pw}))).await;
         assert_eq!(code, StatusCode::OK, "{v}");
         v["token"].as_str().unwrap().to_owned()
+    }
+
+    async fn raw(app: &Router, method: Method, uri: &str, token: Option<&str>, body: Vec<u8>, gzip: bool) -> (StatusCode, Vec<u8>, Option<String>) {
+        let mut b = Request::builder().method(method).uri(uri);
+        if let Some(t) = token {
+            b = b.header("authorization", format!("Bearer {t}"));
+        }
+        if gzip {
+            b = b.header("accept-encoding", "gzip");
+        }
+        let res = app.clone().oneshot(b.body(Body::from(body)).unwrap()).await.unwrap();
+        let code = res.status();
+        let enc = res.headers().get("content-encoding").and_then(|v| v.to_str().ok()).map(str::to_owned);
+        (code, axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap().to_vec(), enc)
+    }
+
+    #[tokio::test]
+    async fn erection_share_links_api_tokens_and_tables() {
+        use serde_json::json;
+        use std::io::Write;
+        let dir = temp_dir();
+        let app = app(&dir);
+        let admin = login(&app, "admin", "mat-khau-admin").await;
+        let (_, p) = call(&app, Method::POST, "/api/projects", Some(&admin), Some(json!({"name":"Cầu"}))).await;
+        let pid = p["id"].as_i64().unwrap();
+        let (_, p2) = call(&app, Method::POST, "/api/projects", Some(&admin), Some(json!({"name":"Khác"}))).await;
+        let pid2 = p2["id"].as_i64().unwrap();
+        let up = format!("/api/projects/{pid}/files/a.ifc");
+        assert_eq!(raw(&app, Method::PUT, &up, Some(&admin), b"ISO-10303-21; mau".to_vec(), false).await.0, StatusCode::CREATED);
+        // Một người chỉ có quyền Xem.
+        let (_, xem) = call(&app, Method::POST, "/api/admin/users", Some(&admin), Some(json!({"username":"xem","display_name":"Xem","password":"mat-khau-xem"}))).await;
+        let xem_id = xem["id"].as_i64().unwrap();
+        call(&app, Method::PUT, &format!("/api/projects/{pid}/members"), Some(&admin), Some(json!({"user_id": xem_id, "role":"viewer"}))).await;
+        let xem_t = login(&app, "xem", "mat-khau-xem").await;
+
+        // Trạng thái lắp dựng: người Xem không sửa được; lắp thì tự điền chế tạo, giao.
+        let er = format!("/api/projects/{pid}/erection");
+        let mark = json!({"gids":["G1","G2"],"stage":"ere","date":"2027-03-05"});
+        assert_eq!(call(&app, Method::POST, &er, Some(&xem_t), Some(mark.clone())).await.0, StatusCode::FORBIDDEN);
+        let (code, list) = call(&app, Method::POST, &er, Some(&admin), Some(mark)).await;
+        assert_eq!(code, StatusCode::OK, "{list}");
+        assert_eq!(list["items"][0]["fab"], "2027-03-05");
+        assert_eq!(list["items"][1]["ere"], "2027-03-05");
+        let bad = json!({"gids":["G1"],"stage":"fab","date":"05/03/2027"});
+        assert_eq!(call(&app, Method::POST, &er, Some(&admin), Some(bad)).await.0, StatusCode::BAD_REQUEST);
+        call(&app, Method::POST, &er, Some(&admin), Some(json!({"gids":["G2"]}))).await;
+        let (_, list) = call(&app, Method::GET, &er, Some(&xem_t), None).await;
+        assert_eq!(list["items"].as_array().unwrap().len(), 1);
+
+        // Link chia sẻ: chỉ Quản lý tạo; khách chỉ đọc được đúng dự án đó.
+        let sh = format!("/api/projects/{pid}/shares");
+        assert_eq!(call(&app, Method::POST, &sh, Some(&xem_t), Some(json!({"label":"CĐT","days":7}))).await.0, StatusCode::FORBIDDEN);
+        let (code, link) = call(&app, Method::POST, &sh, Some(&admin), Some(json!({"label":"CĐT","days":7}))).await;
+        assert_eq!(code, StatusCode::CREATED, "{link}");
+        let guest = link["token"].as_str().unwrap().to_owned();
+        let (_, me) = call(&app, Method::GET, "/api/auth/me", Some(&guest), None).await;
+        assert_eq!(me["share"]["project"], pid);
+        let (_, projects) = call(&app, Method::GET, "/api/projects", Some(&guest), None).await;
+        assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
+        assert_eq!(projects["projects"][0]["role"], "viewer");
+        assert_eq!(raw(&app, Method::GET, &up, Some(&guest), Vec::new(), false).await.0, StatusCode::OK);
+        assert_eq!(call(&app, Method::GET, &er, Some(&guest), None).await.0, StatusCode::OK);
+        assert_eq!(raw(&app, Method::PUT, &up, Some(&guest), b"x".to_vec(), false).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::POST, &format!("/api/projects/{pid}/items"), Some(&guest), Some(json!({"kind":"note","scope":"","data":{}}))).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::GET, "/api/people", Some(&guest), None).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::GET, &format!("/api/projects/{pid}/members"), Some(&guest), None).await.0, StatusCode::FORBIDDEN);
+        assert_ne!(call(&app, Method::GET, &format!("/api/projects/{pid2}/files"), Some(&guest), None).await.0, StatusCode::OK);
+        // Thu hồi: link hết dùng được.
+        assert_eq!(call(&app, Method::DELETE, &format!("{sh}/{guest}"), Some(&admin), None).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, Method::GET, "/api/auth/me", Some(&guest), None).await.0, StatusCode::UNAUTHORIZED);
+
+        // Bảng dữ liệu: người Sửa gửi lên (gzip), token API đọc được (json/csv), file đổi thì báo cũ.
+        let table = json!({"file":"a.ifc","size":17,"columns":["GlobalId","Name"],"rows":[["G1","Cột C1"]]}).to_string();
+        let gz = |s: &str| {
+            let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            e.write_all(s.as_bytes()).unwrap();
+            e.finish().unwrap()
+        };
+        let data = format!("/api/projects/{pid}/data/a.ifc");
+        assert_eq!(raw(&app, Method::PUT, &format!("{data}?size=17&rows=1"), Some(&xem_t), gz(&table), false).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(raw(&app, Method::PUT, &format!("{data}?size=17&rows=1"), Some(&admin), table.clone().into_bytes(), false).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(raw(&app, Method::PUT, &format!("{data}?size=17&rows=1"), Some(&admin), gz(&table), false).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(raw(&app, Method::PUT, &format!("{data}?format=csv&size=17&rows=1"), Some(&admin), gz("GlobalId,Name\nG1,Cột C1\n"), false).await.0, StatusCode::NO_CONTENT);
+
+        let (code, tok) = call(&app, Method::POST, "/api/auth/tokens", Some(&xem_t), Some(json!({"name":"Excel"}))).await;
+        assert_eq!(code, StatusCode::CREATED, "{tok}");
+        let api = tok["token"].as_str().unwrap().to_owned();
+        let (_, idx) = call(&app, Method::GET, &format!("/api/projects/{pid}/data"), Some(&api), None).await;
+        assert_eq!(idx["tables"][0]["file"], "a.ifc");
+        assert_eq!(idx["tables"][0]["stale"], false);
+        let (code, body, enc) = raw(&app, Method::GET, &data, Some(&api), Vec::new(), false).await;
+        assert_eq!((code, enc), (StatusCode::OK, None));
+        assert_eq!(serde_json::from_slice::<serde_json::Value>(&body).unwrap()["rows"][0][1], "Cột C1");
+        let (_, _, enc) = raw(&app, Method::GET, &format!("{data}?format=csv"), Some(&api), Vec::new(), true).await;
+        assert_eq!(enc.as_deref(), Some("gzip"));
+        // Token API chỉ đọc, không tạo được token khác.
+        assert_eq!(raw(&app, Method::PUT, &up, Some(&api), b"x".to_vec(), false).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(call(&app, Method::GET, "/api/auth/tokens", Some(&api), None).await.0, StatusCode::FORBIDDEN);
+        let (_, toks) = call(&app, Method::GET, "/api/auth/tokens", Some(&xem_t), None).await;
+        assert!(toks["tokens"][0]["last_used"].is_i64());
+        // File IFC đổi: bảng báo cũ.
+        raw(&app, Method::PUT, &format!("{up}?overwrite=true"), Some(&admin), b"ISO-10303-21; ban moi dai hon".to_vec(), false).await;
+        let (_, idx) = call(&app, Method::GET, &format!("/api/projects/{pid}/data"), Some(&api), None).await;
+        assert_eq!(idx["tables"][0]["stale"], true);
+        // Xoá token: hết dùng được.
+        let tid = tok["id"].as_i64().unwrap();
+        assert_eq!(call(&app, Method::DELETE, &format!("/api/auth/tokens/{tid}"), Some(&xem_t), None).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, Method::GET, &format!("/api/projects/{pid}/data"), Some(&api), None).await.0, StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]

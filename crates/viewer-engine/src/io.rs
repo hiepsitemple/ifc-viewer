@@ -58,6 +58,16 @@ pub enum IoEvent {
     VersionRestored { key: String, result: Result<UploadResult, String> },
     /// Ảnh đại diện của dự án `id` (PNG), phiên bản `updated`.
     ProjectImage { id: i64, updated: i64, result: Result<Vec<u8>, String> },
+    /// Trạng thái lắp dựng của dự án.
+    Erection(i64, Result<api_types::ErectionList, String>),
+    /// Link chia sẻ của dự án (Quản lý).
+    Shares(i64, Result<api_types::ShareList, String>),
+    /// Token API của người đang đăng nhập; `Some` kèm token vừa tạo (chỉ hiện một lần).
+    Tokens(Result<api_types::ApiTokenList, String>, Option<api_types::CreatedApiToken>),
+    /// Bảng thuộc tính đã có trên server.
+    DataIndex(i64, Result<api_types::DataIndex, String>),
+    /// Đã gửi bảng thuộc tính của file `key` (hoặc lỗi).
+    DataUploaded { key: String, result: Result<(), String> },
     Error(String),
 }
 
@@ -699,4 +709,104 @@ mod tests {
         assert_eq!(remote_key(&s, "a/b.ifc"), "a/b.ifc");
         assert_eq!(split_remote("a/b.ifc"), (None, "a/b.ifc"));
     }
+}
+
+
+impl Io {
+    pub fn get_erection(&self, s: &ServerSettings, project: i64) {
+        let io = self.clone();
+        let path = format!("{}/{project}/erection", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| io.send(IoEvent::Erection(project, parse_json(r))));
+    }
+
+    pub fn set_erection(&self, s: &ServerSettings, project: i64, body: &api_types::SetErection) {
+        let io = self.clone();
+        let path = format!("{}/{project}/erection", api_types::API_PROJECTS);
+        ehttp::fetch(s.json(ehttp::Method::POST, &path, body), move |r| io.send(IoEvent::Erection(project, parse_json(r))));
+    }
+
+    pub fn list_shares(&self, s: &ServerSettings, project: i64) {
+        let io = self.clone();
+        let path = format!("{}/{project}/shares", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| io.send(IoEvent::Shares(project, parse_json(r))));
+    }
+
+    pub fn create_share(&self, s: &ServerSettings, project: i64, label: &str, days: u32) {
+        let (io, s2) = (self.clone(), s.clone());
+        let path = format!("{}/{project}/shares", api_types::API_PROJECTS);
+        let body = api_types::NewShare { label: label.to_owned(), days };
+        ehttp::fetch(s.json(ehttp::Method::POST, &path, &body), move |r| match parse_json::<api_types::ShareLink>(r) {
+            Ok(_) => io.list_shares(&s2, project),
+            Err(e) => io.send(IoEvent::Error(e)),
+        });
+    }
+
+    pub fn delete_share(&self, s: &ServerSettings, project: i64, token: &str) {
+        let (io, s2) = (self.clone(), s.clone());
+        let path = format!("{}/{project}/shares/{token}", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("DELETE", &path, Vec::new()), move |r| match check(r) {
+            Ok(()) => io.list_shares(&s2, project),
+            Err(e) => io.send(IoEvent::Error(e)),
+        });
+    }
+
+    pub fn list_tokens(&self, s: &ServerSettings) {
+        let io = self.clone();
+        ehttp::fetch(s.request("GET", api_types::API_TOKENS, Vec::new()), move |r| io.send(IoEvent::Tokens(parse_json(r), None)));
+    }
+
+    pub fn create_token(&self, s: &ServerSettings, name: &str) {
+        let (io, s2) = (self.clone(), s.clone());
+        let body = api_types::NewApiToken { name: name.to_owned() };
+        ehttp::fetch(s.json(ehttp::Method::POST, api_types::API_TOKENS, &body), move |r| match parse_json::<api_types::CreatedApiToken>(r) {
+            Ok(t) => {
+                let io2 = io.clone();
+                ehttp::fetch(s2.request("GET", api_types::API_TOKENS, Vec::new()), move |r| io2.send(IoEvent::Tokens(parse_json(r), Some(t))));
+            }
+            Err(e) => io.send(IoEvent::Error(e)),
+        });
+    }
+
+    pub fn delete_token(&self, s: &ServerSettings, id: i64) {
+        let (io, s2) = (self.clone(), s.clone());
+        let path = format!("{}/{id}", api_types::API_TOKENS);
+        ehttp::fetch(s.request("DELETE", &path, Vec::new()), move |r| match check(r) {
+            Ok(()) => io.list_tokens(&s2),
+            Err(e) => io.send(IoEvent::Error(e)),
+        });
+    }
+
+    pub fn data_index(&self, s: &ServerSettings, project: i64) {
+        let io = self.clone();
+        let path = format!("{}/{project}/data", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| io.send(IoEvent::DataIndex(project, parse_json(r))));
+    }
+
+    /// Gửi bảng thuộc tính (đã nén gzip) của file `path`: bản JSON rồi bản CSV.
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_data(&self, s: &ServerSettings, key: String, path: &str, size: u64, modified: Option<u64>, rows: u64, json_gz: Vec<u8>, csv_gz: Vec<u8>) {
+        let base = format!("{}/{}/data/{}", api_types::API_PROJECTS, s.project, api_types::encode_path(path));
+        let q = |fmt: &str| {
+            let m = modified.map(|m| format!("&modified={m}")).unwrap_or_default();
+            format!("{base}?format={fmt}&size={size}&rows={rows}{m}")
+        };
+        let (io, s2, csv_url) = (self.clone(), s.clone(), q("csv"));
+        ehttp::fetch(s.request("PUT", &q("json"), json_gz), move |r| match check(r) {
+            Ok(()) => {
+                let io2 = io.clone();
+                ehttp::fetch(s2.request("PUT", &csv_url, csv_gz), move |r| io2.send(IoEvent::DataUploaded { key, result: check(r) }));
+            }
+            Err(e) => io.send(IoEvent::DataUploaded { key, result: Err(e) }),
+        });
+    }
+}
+
+/// Lỗi HTTP của một thao tác không trả dữ liệu.
+fn check(r: Result<ehttp::Response, String>) -> Result<(), String> {
+    let r = r?;
+    if r.ok {
+        return Ok(());
+    }
+    let msg = serde_json::from_slice::<api_types::ApiError>(&r.bytes).map(|e| crate::i18n::tr_dyn(&e.error)).unwrap_or(r.status_text);
+    Err(format!("HTTP {}: {msg}", r.status))
 }

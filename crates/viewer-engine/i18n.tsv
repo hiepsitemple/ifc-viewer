@@ -789,3 +789,79 @@ Song song	Orthographic	Orthographique	Ortográfica	平行投影	Ортогона
 📷 Chọn ảnh từ view đã lưu…	📷 Pick a picture from a saved view…	📷 Choisir l'image d'une vue enregistrée…	📷 Elegir la imagen de una vista guardada…	📷 保存したビューから画像を選択…	📷 Выбрать изображение из сохранённого вида…
 🗑 Bỏ ảnh dự án	🗑 Remove the project picture	🗑 Supprimer l'image du projet	🗑 Quitar la imagen del proyecto	🗑 プロジェクト画像を削除	🗑 Удалить изображение проекта
 chỉ người Quản lý dự án mới đổi được tên	only the project Manager can rename it	seul le gestionnaire du projet peut le renommer	solo el gestor del proyecto puede cambiar el nombre	名前を変更できるのはプロジェクト管理者のみです	переименовать может только управляющий проектом
+(không tên)	(untitled)	(sans nom)	(sin nombre)	(名前なし)	(без названия)
+Bạn đang xem qua link chia sẻ (chỉ đọc), hết hạn {}	You are viewing through a share link (read-only), expires {}	Vous consultez via un lien de partage (lecture seule), expire le {}	Estás viendo mediante un enlace compartido (solo lectura), caduca el {}	共有リンクで閲覧中です（読み取り専用）、有効期限 {}	Вы смотрите по ссылке (только чтение), истекает {}
+Bật mô phỏng	Enable simulation	Activer la simulation	Activar simulación	シミュレーションを有効にする	Включить симуляцию
+Bỏ trạng thái	Clear status	Effacer le statut	Quitar estado	状態を解除	Снять статус
+Cho Python, Excel (Power Query)… đọc danh sách file, thuộc tính và khối lượng của các dự án bạn xem được. Token chỉ đọc, không sửa được gì.	Lets Python, Excel (Power Query)… read the file list, properties and quantities of the projects you can view. Tokens are read-only and cannot change anything.	Permet à Python, Excel (Power Query)… de lire la liste des fichiers, les propriétés et les quantités des projets que vous pouvez consulter. Les jetons sont en lecture seule.	Permite que Python, Excel (Power Query)… lean la lista de archivos, propiedades y cantidades de los proyectos que puedes ver. Los tokens son de solo lectura.	Python や Excel (Power Query) などから、閲覧できるプロジェクトのファイル一覧・属性・数量を読み取れます。トークンは読み取り専用です。	Позволяет Python, Excel (Power Query)… читать список файлов, свойства и объёмы доступных вам проектов. Токены только для чтения.
+Chép	Copy	Copier	Copiar	コピー	Копировать
+Chưa bắt đầu (mờ)	Not started (faded)	Pas commencé (estompé)	Sin empezar (atenuado)	未着手（半透明）	Не начато (полупрозрачно)
+Chưa có link nào.	No links yet.	Aucun lien pour l'instant.	Aún no hay enlaces.	リンクはまだありません。	Ссылок пока нет.
+Chưa có ngày nào: đánh dấu cấu kiện đã chế tạo / đã giao / đã lắp để xem tiến độ theo thời gian.	No dates yet: mark elements as fabricated / delivered / erected to see progress over time.	Aucune date : marquez des éléments comme fabriqués / livrés / montés pour voir l'avancement dans le temps.	Aún no hay fechas: marca elementos como fabricados / entregados / montados para ver el avance en el tiempo.	日付がありません。部材を製作済み・納入済み・建方済みとしてマークすると、時間経過で進捗を確認できます。	Дат пока нет: отметьте элементы как изготовленные / доставленные / смонтированные, чтобы видеть ход работ во времени.
+Chưa có trạng thái	No status	Sans statut	Sin estado	状態なし	Без статуса
+Chạy / dừng	Play / pause	Lecture / pause	Reproducir / pausa	再生 / 一時停止	Пуск / пауза
+Chọn cấu kiện trên mô hình (bấm, Ctrl + bấm hoặc quét vùng), hoặc chọn cả cụm ở chế độ Assembly.	Select elements in the model (click, Ctrl + click or box select), or select whole assemblies in Assembly mode.	Sélectionnez des éléments dans la maquette (clic, Ctrl + clic ou sélection par zone), ou des assemblages entiers en mode Assembly.	Selecciona elementos en el modelo (clic, Ctrl + clic o selección por área), o conjuntos completos en modo Assembly.	モデルで部材を選択してください（クリック、Ctrl + クリック、範囲選択）。Assembly モードではアセンブリ全体を選択できます。	Выберите элементы в модели (щелчок, Ctrl + щелчок или рамкой) или целые сборки в режиме Assembly.
+Gửi cho ai (tuỳ chọn)	Recipient (optional)	Destinataire (facultatif)	Destinatario (opcional)	送付先（任意）	Получатель (необязательно)
+Gửi cho chủ đầu tư, kiến trúc sư… xem mô hình, view và ghi chú của dự án mà không cần tài khoản. Không sửa được gì, hết hạn thì link thôi dùng được.	Send to the client, architect… to view the project's models, views and notes without an account. Nothing can be changed, and the link stops working when it expires.	À envoyer au maître d'ouvrage, à l'architecte… pour consulter les maquettes, vues et notes du projet sans compte. Rien ne peut être modifié et le lien cesse de fonctionner à expiration.	Envíalo al cliente, al arquitecto… para ver los modelos, vistas y notas del proyecto sin cuenta. No se puede modificar nada y el enlace deja de funcionar al caducar.	施主や設計者などに送ると、アカウントなしでプロジェクトのモデル・ビュー・メモを閲覧できます。編集はできず、期限が切れるとリンクは使えなくなります。	Отправьте заказчику, архитектору… для просмотра моделей, видов и заметок проекта без учётной записи. Изменить ничего нельзя, по истечении срока ссылка перестаёт работать.
+Hôm nay	Today	Aujourd'hui	Hoy	今日	Сегодня
+Không tải được trạng thái lắp dựng: {e}	Could not load erection status: {e}	Impossible de charger l'état de montage : {e}	No se pudo cargar el estado de montaje: {e}	建方状況を読み込めませんでした: {e}	Не удалось загрузить статус монтажа: {e}
+Lỗi tải link chia sẻ: {e}	Error loading share links: {e}	Erreur de chargement des liens de partage : {e}	Error al cargar los enlaces compartidos: {e}	共有リンクの読み込みエラー: {e}	Ошибка загрузки ссылок: {e}
+Lỗi tải token API: {e}	Error loading API tokens: {e}	Erreur de chargement des jetons API : {e}	Error al cargar los tokens de API: {e}	API トークンの読み込みエラー: {e}	Ошибка загрузки токенов API: {e}
+Mô hình không có cấu kiện có hình.	The model has no elements with geometry.	La maquette ne contient aucun élément avec géométrie.	El modelo no tiene elementos con geometría.	形状を持つ部材がありません。	В модели нет элементов с геометрией.
+Mô phỏng tiến độ (4D)	Progress simulation (4D)	Simulation de l'avancement (4D)	Simulación del avance (4D)	進捗シミュレーション (4D)	Симуляция хода работ (4D)
+Mở một mô hình để theo dõi lắp dựng.	Open a model to track erection.	Ouvrez une maquette pour suivre le montage.	Abre un modelo para seguir el montaje.	建方を管理するにはモデルを開いてください。	Откройте модель, чтобы отслеживать монтаж.
+Ngày không hợp lệ (YYYY-MM-DD)	Invalid date (YYYY-MM-DD)	Date invalide (AAAA-MM-JJ)	Fecha no válida (AAAA-MM-DD)	日付が無効です (YYYY-MM-DD)	Неверная дата (ГГГГ-ММ-ДД)
+Ngày {}	Date {}	Date {}	Fecha {}	日付 {}	Дата {}
+Ngày:	Date:	Date :	Fecha:	日付:	Дата:
+Thu hồi link	Revoke link	Révoquer le lien	Revocar enlace	リンクを無効化	Отозвать ссылку
+Tiến độ	Progress	Avancement	Avance	進捗	Ход работ
+Tiến độ ngày {}	Progress on {}	Avancement au {}	Avance al {}	{} の進捗	Ход работ на {}
+Token mới (chỉ hiện lần này, hãy chép lại ngay):	New token (shown only once, copy it now):	Nouveau jeton (affiché une seule fois, copiez-le maintenant) :	Nuevo token (solo se muestra una vez, cópialo ahora):	新しいトークン（一度だけ表示されます。今すぐコピーしてください）:	Новый токен (показывается один раз, скопируйте сейчас):
+Trạng thái lắp dựng	Erection status	État de montage	Estado de montaje	建方状況	Статус монтажа
+Trạng thái lắp dựng lưu trên server theo dự án: hãy mở mô hình trong một dự án (cần kết nối mạng).	Erection status is stored on the server per project: open the model in a project (network connection required).	L'état de montage est enregistré sur le serveur par projet : ouvrez la maquette dans un projet (connexion réseau requise).	El estado de montaje se guarda en el servidor por proyecto: abre el modelo dentro de un proyecto (requiere conexión).	建方状況はプロジェクトごとにサーバーに保存されます。プロジェクト内でモデルを開いてください（ネットワーク接続が必要）。	Статус монтажа хранится на сервере по проектам: откройте модель в проекте (нужно подключение к сети).
+Trạng thái lắp dựng và mô phỏng tiến độ 4D	Erection status and 4D progress simulation	État de montage et simulation 4D de l'avancement	Estado de montaje y simulación 4D del avance	建方状況と 4D 進捗シミュレーション	Статус монтажа и 4D-симуляция хода работ
+Tên token (vd. Excel)	Token name (e.g. Excel)	Nom du jeton (ex. Excel)	Nombre del token (p. ej. Excel)	トークン名（例: Excel）	Имя токена (напр. Excel)
+Tải lại trạng thái từ server	Reload status from the server	Recharger l'état depuis le serveur	Recargar el estado desde el servidor	サーバーから状況を再読み込み	Обновить статус с сервера
+Tới cuối	Go to end	Aller à la fin	Ir al final	最後へ	В конец
+Từ {} đến {}	From {} to {}	Du {} au {}	Del {} al {}	{} から {} まで	С {} по {}
+Ví dụ:	Example:	Exemple :	Ejemplo:	例:	Пример:
+Về đầu	Go to start	Aller au début	Ir al inicio	最初へ	В начало
+Xem qua link chia sẻ · hết hạn {}	Viewing via share link · expires {}	Consultation via lien de partage · expire le {}	Viendo mediante enlace compartido · caduca el {}	共有リンクで閲覧中 · 有効期限 {}	Просмотр по ссылке · истекает {}
+Xoá token	Delete token	Supprimer le jeton	Eliminar token	トークンを削除	Удалить токен
+chưa dùng	never used	jamais utilisé	sin usar	未使用	не использовался
+còn {} ngày	{} days left	encore {} jours	quedan {} días	残り {} 日	осталось дней: {}
+dùng lần cuối: {}	last used: {}	dernière utilisation : {}	último uso: {}	最終使用: {}	последнее использование: {}
+không có trạng thái	no status	sans statut	sin estado	状態なし	без статуса
+{n} cấu kiện: {what}	{n} elements: {what}	{n} éléments : {what}	{n} elementos: {what}	{n} 個の部材: {what}	Элементов: {n} — {what}
+{} mục đang chọn	{} items selected	{} éléments sélectionnés	{} elementos seleccionados	{} 件選択中	Выбрано: {}
+{} ngày	{} days	{} jours	{} días	{} 日	дней: {}
+Đang tải trạng thái lắp dựng…	Loading erection status…	Chargement de l'état de montage…	Cargando estado de montaje…	建方状況を読み込み中…	Загрузка статуса монтажа…
+Đánh dấu cấu kiện đang chọn	Mark the selected elements	Marquer les éléments sélectionnés	Marcar los elementos seleccionados	選択中の部材をマーク	Отметить выбранные элементы
+Đánh dấu giai đoạn sau thì các giai đoạn trước còn trống lấy cùng ngày. Cụm (assembly) được đánh dấu thì các chi tiết bên trong theo cụm.	Marking a later stage fills empty earlier stages with the same date. Parts inside a marked assembly follow the assembly.	Marquer une étape ultérieure remplit les étapes antérieures vides avec la même date. Les pièces d'un assemblage marqué suivent l'assemblage.	Marcar una etapa posterior rellena las etapas anteriores vacías con la misma fecha. Las piezas de un conjunto marcado siguen al conjunto.	後の段階をマークすると、空いている前の段階に同じ日付が入ります。マークしたアセンブリ内の部品はアセンブリに従います。	Отметка более поздней стадии заполняет пустые ранние стадии той же датой. Детали внутри отмеченной сборки следуют за сборкой.
+Đã chép link vào bộ nhớ tạm	Link copied to the clipboard	Lien copié dans le presse-papiers	Enlace copiado al portapapeles	リンクをクリップボードにコピーしました	Ссылка скопирована в буфер обмена
+Đã chép, ẩn đi	Copied, hide it	Copié, masquer	Copiado, ocultar	コピーしたので隠す	Скопировано, скрыть
+Ẩn cấu kiện chưa bắt đầu (thay vì làm mờ)	Hide elements not yet started (instead of fading)	Masquer les éléments non commencés (au lieu d'estomper)	Ocultar elementos sin empezar (en lugar de atenuar)	未着手の部材を非表示（半透明ではなく）	Скрыть неначатые элементы (вместо полупрозрачности)
+➕ Tạo link	➕ Create link	➕ Créer un lien	➕ Crear enlace	➕ リンクを作成	➕ Создать ссылку
+➕ Tạo token	➕ Create token	➕ Créer un jeton	➕ Crear token	➕ トークンを作成	➕ Создать токен
+🎨 Tô màu theo trạng thái	🎨 Colour by status	🎨 Colorer selon le statut	🎨 Colorear por estado	🎨 状態で色分け	🎨 Цвет по статусу
+🏗 Công trường	🏗 Site	🏗 Chantier	🏗 Obra	🏗 現場	🏗 Стройплощадка
+🏗 Trạng thái lắp dựng	🏗 Erection status	🏗 État de montage	🏗 Estado de montaje	🏗 建方状況	🏗 Статус монтажа
+👆 Chọn {} cấu kiện chưa có trạng thái	👆 Select {} elements without status	👆 Sélectionner {} éléments sans statut	👆 Seleccionar {} elementos sin estado	👆 状態なしの部材 {} 個を選択	👆 Выбрать элементы без статуса ({})
+📋 Chép link	📋 Copy link	📋 Copier le lien	📋 Copiar enlace	📋 リンクをコピー	📋 Копировать ссылку
+🔑 Token API (script)	🔑 API tokens (scripts)	🔑 Jetons API (scripts)	🔑 Tokens de API (scripts)	🔑 API トークン（スクリプト）	🔑 API-токены (скрипты)
+🔗 Link xem chỉ đọc	🔗 Read-only view links	🔗 Liens de consultation	🔗 Enlaces de solo lectura	🔗 閲覧専用リンク	🔗 Ссылки только для просмотра
+Đã chế tạo	Fabricated	Fabriqué	Fabricado	製作済み	Изготовлено
+Đã giao	Delivered	Livré	Entregado	納入済み	Доставлено
+Đã lắp	Erected	Monté	Montado	建方済み	Смонтировано
+Khách	Guest	Invité	Invitado	ゲスト	Гость
+chỉ Quản lý của dự án mới tạo và thu hồi được link chia sẻ	only project managers can create and revoke share links	seuls les gestionnaires du projet peuvent créer et révoquer des liens de partage	solo los gestores del proyecto pueden crear y revocar enlaces compartidos	共有リンクの作成・無効化はプロジェクト管理者のみ可能です	создавать и отзывать ссылки могут только менеджеры проекта
+chỉ người Sửa trở lên mới cập nhật được trạng thái lắp dựng	only Editors and above can update erection status	seuls les éditeurs et plus peuvent modifier l'état de montage	solo editores o superiores pueden actualizar el estado de montaje	建方状況を更新できるのは編集者以上のみです	обновлять статус монтажа могут только редакторы и выше
+cần đăng nhập để quản lý token API	sign in to manage API tokens	connectez-vous pour gérer les jetons API	inicia sesión para gestionar los tokens de API	API トークンの管理にはサインインが必要です	войдите, чтобы управлять токенами API
+danh sách cấu kiện không hợp lệ	invalid element list	liste d'éléments invalide	lista de elementos no válida	部材リストが無効です	неверный список элементов
+ngày không hợp lệ (YYYY-MM-DD)	invalid date (YYYY-MM-DD)	date invalide (AAAA-MM-JJ)	fecha no válida (AAAA-MM-DD)	日付が無効です (YYYY-MM-DD)	неверная дата (ГГГГ-ММ-ДД)
+tên link tối đa 80 ký tự	label up to 80 characters	libellé de 80 caractères maximum	etiqueta de 80 caracteres como máximo	ラベルは80文字以内	метка не длиннее 80 символов
+thời hạn 1–365 ngày	validity 1–365 days	durée de 1 à 365 jours	validez de 1 a 365 días	有効期間は1〜365日	срок 1–365 дней
+tên token 1–60 ký tự	token name 1–60 characters	nom du jeton de 1 à 60 caractères	nombre del token de 1 a 60 caracteres	トークン名は1〜60文字	имя токена 1–60 символов
+tối đa 20 token cho mỗi tài khoản	at most 20 tokens per account	20 jetons maximum par compte	máximo 20 tokens por cuenta	1アカウントあたりトークンは最大20個	не более 20 токенов на учётную запись
+chỉ được xem (link chia sẻ / token API)	read-only access (share link / API token)	accès en lecture seule (lien de partage / jeton API)	acceso de solo lectura (enlace / token de API)	閲覧のみ（共有リンク / API トークン）	только просмотр (ссылка / токен API)
+link chia sẻ không xem được mục này	this share link cannot view this item	ce lien de partage ne donne pas accès à cet élément	este enlace compartido no da acceso a este elemento	この共有リンクではこの項目を閲覧できません	по этой ссылке этот раздел недоступен

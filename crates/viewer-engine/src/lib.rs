@@ -45,6 +45,7 @@ mod compare;
 mod history;
 mod account;
 mod quantity;
+mod site;
 mod clash;
 mod theme;
 mod app;

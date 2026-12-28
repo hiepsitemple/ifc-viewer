@@ -203,6 +203,18 @@ pub struct Me {
     /// Gói đang dùng và hạn mức dự án.
     #[serde(default)]
     pub plan: PlanInfo,
+    /// Có giá trị khi đang xem qua link chia sẻ chỉ đọc (không có tài khoản).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share: Option<ShareScope>,
+}
+
+/// Phạm vi của một link chia sẻ: một dự án, chỉ đọc, có hạn dùng.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ShareScope {
+    pub project: i64,
+    pub project_name: String,
+    /// Hết hạn (giây Unix).
+    pub expires: i64,
 }
 
 /// Gói của tài khoản.
@@ -488,4 +500,257 @@ pub struct ProjectLayout {
     pub updated: i64,
     #[serde(default)]
     pub updated_by: Option<String>,
+}
+
+
+// ---------------------------------------------------------------------------
+// Trạng thái lắp dựng (công trường)
+// ---------------------------------------------------------------------------
+
+/// Giai đoạn của một cấu kiện trên công trường.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum Stage {
+    /// Đã chế tạo.
+    Fab,
+    /// Đã giao tới công trường.
+    Del,
+    /// Đã lắp.
+    Ere,
+}
+
+impl Stage {
+    pub const ALL: [Stage; 3] = [Stage::Fab, Stage::Del, Stage::Ere];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Stage::Fab => "Đã chế tạo",
+            Stage::Del => "Đã giao",
+            Stage::Ere => "Đã lắp",
+        }
+    }
+}
+
+/// Trạng thái của một cấu kiện (theo GlobalId): ngày đạt từng giai đoạn, dạng `YYYY-MM-DD`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ErectionMark {
+    pub gid: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fab: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub del: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ere: Option<String>,
+    /// Người cập nhật gần nhất.
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub updated: i64,
+}
+
+impl ErectionMark {
+    pub fn date(&self, s: Stage) -> Option<&str> {
+        match s {
+            Stage::Fab => self.fab.as_deref(),
+            Stage::Del => self.del.as_deref(),
+            Stage::Ere => self.ere.as_deref(),
+        }
+    }
+
+    pub fn date_mut(&mut self, s: Stage) -> &mut Option<String> {
+        match s {
+            Stage::Fab => &mut self.fab,
+            Stage::Del => &mut self.del,
+            Stage::Ere => &mut self.ere,
+        }
+    }
+
+    /// Giai đoạn cao nhất đã đạt tới ngày `on` (None: mọi ngày).
+    pub fn stage_on(&self, on: Option<&str>) -> Option<Stage> {
+        Stage::ALL.into_iter().rev().find(|&s| self.date(s).is_some_and(|d| on.is_none_or(|on| d <= on)))
+    }
+}
+
+/// `GET /api/projects/{id}/erection`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ErectionList {
+    pub items: Vec<ErectionMark>,
+}
+
+/// `POST /api/projects/{id}/erection`: đặt ngày cho một giai đoạn của nhiều cấu kiện.
+/// - `stage` + `date`: đặt ngày giai đoạn đó; giai đoạn trước còn trống thì lấy cùng ngày.
+/// - `stage`, không `date`: bỏ giai đoạn đó và các giai đoạn sau.
+/// - không `stage`: xoá hẳn trạng thái.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SetErection {
+    pub gids: Vec<String>,
+    #[serde(default)]
+    pub stage: Option<Stage>,
+    #[serde(default)]
+    pub date: Option<String>,
+}
+
+/// Áp một thay đổi [`SetErection`] lên trạng thái `m` (dùng chung cho server và bản offline).
+pub fn apply_erection(m: &mut ErectionMark, stage: Option<Stage>, date: Option<&str>) {
+    match (stage, date) {
+        (None, _) => {
+            m.fab = None;
+            m.del = None;
+            m.ere = None;
+        }
+        (Some(s), Some(d)) => {
+            *m.date_mut(s) = Some(d.to_owned());
+            for earlier in Stage::ALL.into_iter().filter(|&e| e < s) {
+                let slot = m.date_mut(earlier);
+                // Giai đoạn trước không thể muộn hơn giai đoạn sau.
+                if slot.as_deref().is_none_or(|x| x > d) {
+                    *slot = Some(d.to_owned());
+                }
+            }
+            for later in Stage::ALL.into_iter().filter(|&e| e > s) {
+                let slot = m.date_mut(later);
+                if slot.as_deref().is_some_and(|x| x < d) {
+                    *slot = Some(d.to_owned());
+                }
+            }
+        }
+        (Some(s), None) => {
+            for later in Stage::ALL.into_iter().filter(|&e| e >= s) {
+                *m.date_mut(later) = None;
+            }
+        }
+    }
+}
+
+/// Ngày hợp lệ dạng `YYYY-MM-DD`.
+pub fn valid_date(d: &str) -> bool {
+    let b = d.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return false;
+    }
+    let num = |r: std::ops::Range<usize>| d[r].parse::<u32>().ok();
+    matches!((num(0..4), num(5..7), num(8..10)), (Some(y), Some(m), Some(dd)) if (1900..=2200).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&dd))
+}
+
+// ---------------------------------------------------------------------------
+// Link chia sẻ chỉ đọc
+// ---------------------------------------------------------------------------
+
+/// Tham số trên địa chỉ trang để mở link chia sẻ: `/?share=<token>`.
+pub const SHARE_QUERY: &str = "share";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ShareLink {
+    pub token: String,
+    pub label: String,
+    pub created: i64,
+    pub expires: i64,
+    /// Người tạo.
+    pub by: String,
+}
+
+/// `GET /api/projects/{id}/shares` (người Quản lý).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ShareList {
+    pub links: Vec<ShareLink>,
+}
+
+/// `POST /api/projects/{id}/shares`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewShare {
+    #[serde(default)]
+    pub label: String,
+    /// Số ngày dùng được (1–365).
+    pub days: u32,
+}
+
+// ---------------------------------------------------------------------------
+// Token API cho script (chỉ đọc)
+// ---------------------------------------------------------------------------
+
+pub const API_TOKENS: &str = "/api/auth/tokens";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ApiToken {
+    pub id: i64,
+    pub name: String,
+    pub created: i64,
+    #[serde(default)]
+    pub last_used: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ApiTokenList {
+    pub tokens: Vec<ApiToken>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewApiToken {
+    pub name: String,
+}
+
+/// Token chỉ hiện một lần, lúc tạo.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreatedApiToken {
+    pub id: i64,
+    pub token: String,
+}
+
+// ---------------------------------------------------------------------------
+// Bảng thuộc tính / khối lượng của file (trình duyệt tính rồi gửi lên, script đọc)
+// ---------------------------------------------------------------------------
+
+/// `PUT /api/projects/{id}/data/{path}` (nén gzip) và `GET …?format=json`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DataTable {
+    /// Đường dẫn file IFC trong dự án.
+    pub file: String,
+    /// Kích thước và thời điểm sửa của file IFC lúc tính bảng (để biết bảng còn đúng không).
+    pub size: u64,
+    #[serde(default)]
+    pub modified: Option<u64>,
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<serde_json::Value>>,
+}
+
+/// Một bảng đã có trên server.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DataEntry {
+    pub file: String,
+    pub size: u64,
+    #[serde(default)]
+    pub modified: Option<u64>,
+    pub rows: u64,
+    pub uploaded: i64,
+    /// File IFC đã đổi (hoặc bị xoá) sau khi tính bảng.
+    pub stale: bool,
+}
+
+/// `GET /api/projects/{id}/data`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DataIndex {
+    pub tables: Vec<DataEntry>,
+}
+
+#[cfg(test)]
+mod erection_tests {
+    use super::*;
+
+    #[test]
+    fn later_stage_fills_earlier_and_clear_removes_later() {
+        let mut m = ErectionMark::default();
+        apply_erection(&mut m, Some(Stage::Ere), Some("2027-01-10"));
+        assert_eq!((m.fab.as_deref(), m.del.as_deref(), m.ere.as_deref()), (Some("2027-01-10"), Some("2027-01-10"), Some("2027-01-10")));
+        apply_erection(&mut m, Some(Stage::Fab), Some("2027-01-02"));
+        assert_eq!(m.fab.as_deref(), Some("2027-01-02"));
+        assert_eq!(m.stage_on(Some("2027-01-05")), Some(Stage::Fab));
+        assert_eq!(m.stage_on(Some("2027-01-01")), None);
+        assert_eq!(m.stage_on(None), Some(Stage::Ere));
+        apply_erection(&mut m, Some(Stage::Del), None);
+        assert_eq!((m.del.as_deref(), m.ere.as_deref()), (None, None));
+        assert_eq!(m.stage_on(None), Some(Stage::Fab));
+        apply_erection(&mut m, None, None);
+        assert_eq!(m.stage_on(None), None);
+        assert!(valid_date("2027-02-28") && !valid_date("2027-2-28") && !valid_date("abcd-ef-gh"));
+    }
 }

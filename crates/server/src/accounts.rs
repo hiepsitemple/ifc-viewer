@@ -21,7 +21,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 
 use crate::api::{self, AppError, AppState, UploadQuery, PROJECTS_DIR};
-use crate::db::{self, CurrentUser, Db};
+use crate::db::{self, AuthKind, CurrentUser, Db};
 
 // ---------------------------------------------------------------------------
 // Chống dò mật khẩu
@@ -63,7 +63,7 @@ impl Limiter {
 // Xác thực mọi /api/*
 // ---------------------------------------------------------------------------
 
-fn db(app: &AppState) -> Result<&Db, AppError> {
+pub(crate) fn db(app: &AppState) -> Result<&Db, AppError> {
     app.db.as_ref().ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "server chưa bật tài khoản"))
 }
 
@@ -97,20 +97,51 @@ pub async fn require_auth(State(app): State<AppState>, mut req: Request, next: N
     let candidates = [api::bearer(req.headers()), cookie_token(req.headers()), query_token(&req)];
     let mut found = None;
     for t in candidates.into_iter().flatten() {
-        match db.session_user(&t) {
+        let r = match t.len() {
+            db::SHARE_TOKEN_LEN => db.share_scope(&t).map(|s| s.map(|s| CurrentUser::guest(s, t.clone()))),
+            db::API_TOKEN_LEN => db.api_token_user(&t).map(|u| u.map(|u| CurrentUser { info: u, token: t.clone(), kind: AuthKind::Api })),
+            _ => db.session_user(&t).map(|u| u.map(|u| CurrentUser { info: u, token: t.clone(), kind: AuthKind::Session })),
+        };
+        match r {
             Ok(Some(u)) => {
-                found = Some((u, t));
+                found = Some(u);
                 break;
             }
             Ok(None) => {}
             Err(e) => return AppError::from(e).into_response(),
         }
     }
-    let Some((user, token)) = found else {
+    let Some(user) = found else {
         return AppError::new(StatusCode::UNAUTHORIZED, "chưa đăng nhập hoặc phiên đã hết hạn").into_response();
     };
-    req.extensions_mut().insert(CurrentUser { info: user, token });
+    if let Err(e) = read_only_guard(&user.kind, req.method(), req.uri().path()) {
+        return e.into_response();
+    }
+    req.extensions_mut().insert(user);
     next.run(req).await
+}
+
+/// Token API và link chia sẻ chỉ được đọc. Link chia sẻ chỉ đọc được những gì cần để xem
+/// dự án (file, view, ghi chú, cây thư mục, ảnh, trạng thái lắp dựng).
+fn read_only_guard(kind: &AuthKind, method: &axum::http::Method, path: &str) -> Result<(), AppError> {
+    if *kind == AuthKind::Session {
+        return Ok(());
+    }
+    let read = *method == axum::http::Method::GET || *method == axum::http::Method::HEAD;
+    if !read {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ được xem (link chia sẻ / token API)"));
+    }
+    if let AuthKind::Share(scope) = kind {
+        let allowed = path == api_types::API_ME
+            || path == api_types::API_PROJECTS
+            || path
+                .strip_prefix(&format!("{}/{}/", api_types::API_PROJECTS, scope.project))
+                .is_some_and(|rest| ["files", "items", "layout", "image", "erection"].iter().any(|p| rest == *p || rest.starts_with(&format!("{p}/"))));
+        if !allowed {
+            return Err(AppError::new(StatusCode::FORBIDDEN, "link chia sẻ không xem được mục này"));
+        }
+    }
+    Ok(())
 }
 
 async fn legacy_token(app: &AppState, req: Request, next: Next) -> Response {
@@ -145,7 +176,7 @@ fn is_https(headers: &HeaderMap) -> bool {
 fn me(app: &AppState, db: &Db, user: UserInfo) -> Result<Me, AppError> {
     let teams = db.teams_of(user.id)?;
     let plan = plan(app, db, &user)?;
-    Ok(Me { user, teams, plan })
+    Ok(Me { user, teams, plan, share: None })
 }
 
 /// Gói và hạn mức dự án của một tài khoản. Admin và Premium không giới hạn.
@@ -370,6 +401,9 @@ pub async fn logout(State(app): State<AppState>, Extension(u): Extension<Current
 }
 
 pub async fn get_me(State(app): State<AppState>, Extension(u): Extension<CurrentUser>) -> Result<Json<Me>, AppError> {
+    if let AuthKind::Share(scope) = u.kind {
+        return Ok(Json(Me { user: u.info, teams: Vec::new(), plan: PlanInfo::default(), share: Some(scope) }));
+    }
     Ok(Json(me(&app, db(&app)?, u.info)?))
 }
 
@@ -422,7 +456,7 @@ fn projects_root(app: &AppState) -> PathBuf {
 }
 
 /// Thư mục file của dự án `id` và quyền của người dùng; lỗi nếu không đủ quyền `need`.
-fn project_dir(app: &AppState, user: &UserInfo, id: i64, need: Role) -> Result<PathBuf, AppError> {
+pub(crate) fn project_dir(app: &AppState, user: &UserInfo, id: i64, need: Role) -> Result<PathBuf, AppError> {
     let db = db(app)?;
     let role = db.role_in_id(user, id)?.ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "không tìm thấy dự án"))?;
     if role < need {
@@ -778,7 +812,7 @@ pub async fn delete_project_image(
 }
 
 /// Quyền của người dùng trong dự án `id` (lỗi 404 khi không phải thành viên).
-fn project_with_role(app: &AppState, u: &CurrentUser, id: i64) -> Result<(db::ProjectRow, Role), AppError> {
+pub(crate) fn project_with_role(app: &AppState, u: &CurrentUser, id: i64) -> Result<(db::ProjectRow, Role), AppError> {
     let db = db(app)?;
     match db.role_in_id(&u.info, id)? {
         None => Err(AppError::new(StatusCode::NOT_FOUND, "không tìm thấy dự án")),

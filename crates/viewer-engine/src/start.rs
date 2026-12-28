@@ -277,6 +277,12 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
             logo(ui.painter(), r.center(), 30.0);
             ui.label(egui::RichText::new("IFC Viewer").size(20.0).strong());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(sc) = &me.share {
+                    // Khách xem qua link chia sẻ: không có tài khoản, chỉ chọn ngôn ngữ.
+                    crate::account::language_combo(app, ui);
+                    ui.weak(trf!("Xem qua link chia sẻ · hết hạn {}", crate::shared::format_time(sc.expires)));
+                    return;
+                }
                 if ui.button(tr("Đăng xuất")).clicked() {
                     app.io.logout(&app.server.settings);
                 }
@@ -299,11 +305,12 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
     egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
         let margin = ((ui.available_width() - 1000.0) / 2.0).max(16.0);
         egui::Frame::new().inner_margin(egui::Margin { left: margin as i8, right: margin as i8, top: 12, bottom: 24 }).show(ui, |ui| {
+            let guest = me.share.is_some();
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(tr("Dự án")).size(24.0).strong());
                 ui.add_space(16.0);
                 ui.add(egui::TextEdit::singleline(&mut app.server.project_filter).hint_text(tr("🔍 Tìm dự án…")).desired_width(220.0));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !guest { ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let b = egui::Button::new(egui::RichText::new(tr("➕ Dự án mới")).size(15.0).color(Color32::WHITE)).fill(Color32::from_rgb(40, 110, 205));
                     if ui.add(b).clicked() {
                         app.server.show_new_project = !app.server.show_new_project;
@@ -312,9 +319,11 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                         // Lấy lại cả gói (vừa thanh toán Premium xong).
                         app.io.fetch_me(&app.server.settings);
                     }
-                });
+                }); }
             });
-            plan_bar(app, ui, &me);
+            if !guest {
+                plan_bar(app, ui, &me);
+            }
             if app.server.show_new_project {
                 ui.add_space(8.0);
                 card_frame(ui).show(ui, |ui| {
@@ -735,7 +744,8 @@ impl ViewerApp {
         self.select_project(id);
         self.server.in_project = true;
         self.prepare_restore(switching);
-        self.show_left = true;
+        // Điện thoại (màn hình hẹp): để khung 3D chiếm hết, bảng mở bằng nút trên thanh công cụ.
+        self.show_left = !self.narrow_screen;
         self.left_tab = LeftTab::Directory;
     }
 

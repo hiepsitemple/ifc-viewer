@@ -350,7 +350,7 @@ impl ViewerApp {
 
     /// Gửi ghi chú `id` (tạo mới hoặc cập nhật).
     pub(crate) fn push_note(&mut self, id: u64) {
-        if !self.shared.active() {
+        if !self.shared.active() || self.server.is_guest() {
             return;
         }
         let Some((scope, n)) =
@@ -381,6 +381,9 @@ impl ViewerApp {
     }
 
     pub(crate) fn push_note_reply(&mut self, server_id: i64, text: String) {
+        if self.server.is_guest() {
+            return;
+        }
         if self.shared.active() && self.server.offline {
             let (base, p) = (self.server.settings.base_url.clone(), self.shared.project);
             let mut ob = self.store.outbox(&base, p);
@@ -402,7 +405,7 @@ impl ViewerApp {
 
     /// Gửi view có `uid` (tạo mới hoặc cập nhật).
     pub(crate) fn push_view(&mut self, uid: u64) {
-        if !self.shared.active() {
+        if !self.shared.active() || self.server.is_guest() {
             return;
         }
         let Some((scope, v)) =
@@ -434,7 +437,7 @@ impl ViewerApp {
 
     /// Xoá trên server (ghi chú hoặc view đã đồng bộ).
     pub(crate) fn push_delete(&mut self, server_id: Option<i64>) {
-        if let (true, Some(sid)) = (self.shared.active(), server_id) {
+        if let (true, Some(sid)) = (self.shared.active() && !self.server.is_guest(), server_id) {
             if self.server.offline {
                 let (base, p) = (self.server.settings.base_url.clone(), self.shared.project);
                 let mut ob = self.store.outbox(&base, p);

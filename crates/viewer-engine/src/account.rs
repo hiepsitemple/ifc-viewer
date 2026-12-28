@@ -254,6 +254,8 @@ pub fn account_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     }
                 });
 
+                crate::site::tokens_ui(app, ui);
+
                 section(ui, tr("🔒 Phiên đăng nhập"), |ui| {
                     ui.horizontal_wrapped(|ui| {
                         if ui

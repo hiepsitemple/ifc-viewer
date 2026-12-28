@@ -174,6 +174,8 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
             ui.selectable_value(&mut app.left_tab, LeftTab::Notes, crate::icons::rich(&notes_label));
             ui.selectable_value(&mut app.left_tab, LeftTab::Export, crate::icons::rich(tr("📊 Xuất")))
                 .on_hover_text(tr("Chọn phần tử và thuộc tính để xuất ra file Excel"));
+            ui.selectable_value(&mut app.left_tab, LeftTab::Site, crate::icons::rich(tr("🏗 Công trường")))
+                .on_hover_text(tr("Trạng thái lắp dựng và mô phỏng tiến độ 4D"));
         });
         ui.separator();
         match app.left_tab {
@@ -192,6 +194,7 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
             }
             LeftTab::Views => app.views_tab(ui),
             LeftTab::Notes => notes_tab(app, ui),
+            LeftTab::Site => crate::site::site_tab(app, ui),
             LeftTab::Export => match app.scene.as_ref() {
                 Some(scene) => app.export.panel(ui, scene, &app.io),
                 None => {
@@ -751,6 +754,11 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     use api_types::{ProjectKind, Role};
     // Đăng nhập, tài khoản, nhóm: ở trang danh sách dự án (nút trên cùng), không lặp lại ở đây.
     let Some(me) = app.server.me.clone() else { return false };
+    if let Some(sc) = &me.share {
+        ui.strong(format!("\u{E256} {}", sc.project_name));
+        ui.weak(trf!("Bạn đang xem qua link chia sẻ (chỉ đọc), hết hạn {}", crate::shared::format_time(sc.expires)));
+        return true;
+    }
 
     // Danh sách dự án, nhóm theo chủ sở hữu.
     let current = app.server.settings.project;
@@ -838,6 +846,7 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
             }
         });
     }
+    crate::site::shares_ui(app, ui);
     if members {
         app.open_members();
     }
