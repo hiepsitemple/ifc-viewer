@@ -236,7 +236,7 @@ impl ViewerApp {
                     let old = thumbs.remove(&it.id);
                     v.uid = old.as_ref().map(|o| o.uid).unwrap_or_else(crate::views::next_uid);
                     v.server_id = Some(it.id);
-                    v.author = Some(it.author.clone());
+                    v.author = Some(it.author.clone()).filter(|a| !a.is_empty());
                     v.author_id = Some(it.author_id);
                     // Ảnh thu nhỏ: giữ nếu view không đổi; ngược lại vẽ lại.
                     if let Some(o) = old.filter(|o| view_data(o) == view_data(&v)) {
@@ -272,7 +272,7 @@ impl ViewerApp {
             ITEM_VIEW => {
                 if let Some(v) = self.views.by_file.values_mut().flatten().find(|v| v.uid == local) {
                     v.server_id = Some(it.id);
-                    v.author = Some(it.author.clone());
+                    v.author = Some(it.author.clone()).filter(|a| !a.is_empty());
                     v.author_id = Some(it.author_id);
                 }
             }
@@ -560,7 +560,7 @@ fn unix_now() -> i64 {
 
 fn fill_note(n: &mut Note, it: &SharedItem) {
     n.server_id = Some(it.id);
-    n.author = Some(it.author.clone());
+    n.author = Some(it.author.clone()).filter(|a| !a.is_empty());
     n.author_id = Some(it.author_id);
     n.created = it.created;
     n.replies = it

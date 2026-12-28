@@ -334,13 +334,35 @@ fn migrate_companies(conn: &Connection) -> rusqlite::Result<()> {
             [company],
         )?;
     }
-    conn.execute(
-        "INSERT OR IGNORE INTO project_members (project_id, user_id, role, added)
-         SELECT p.id, u.id, 'manager', 1000 * p.created FROM projects p, users u WHERE p.owner_team IS NOT NULL AND u.is_admin = 1",
-        [],
-    )?;
     Ok(())
 }
+
+/// Admin hệ thống chỉ quản trị: không là thành viên dự án, nhóm hay công ty nào, và không để lại
+/// tên ở cây thư mục, trạng thái lắp dựng hay link chia sẻ. Chạy mỗi lần mở dữ liệu (và khi
+/// một tài khoản được đặt làm admin), nên dữ liệu cũ cũng được dọn.
+fn scrub_system_admins(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "DELETE FROM project_members WHERE user_id IN (SELECT id FROM users WHERE is_admin = 1);
+         DELETE FROM team_members WHERE user_id IN (SELECT id FROM users WHERE is_admin = 1);
+         DELETE FROM folder_access WHERE user_id IN (SELECT id FROM users WHERE is_admin = 1);
+         UPDATE users SET company_id = NULL, company_admin = 0, pro = 0 WHERE is_admin = 1 AND company_id IS NOT NULL;
+         UPDATE project_layouts SET updated_by = NULL WHERE updated_by IN (SELECT id FROM users WHERE is_admin = 1);
+         UPDATE erection SET updated_by = NULL WHERE updated_by IN (SELECT id FROM users WHERE is_admin = 1);
+         UPDATE share_links SET created_by = NULL WHERE created_by IN (SELECT id FROM users WHERE is_admin = 1);
+         -- Dự án nhóm không còn ai Quản lý (trước đây chỉ admin quản lý): giao cho quản trị
+         -- công ty sở hữu nhóm.
+         INSERT INTO project_members (project_id, user_id, role, added)
+         SELECT p.id, u.id, 'manager', 1000 * p.created FROM projects p
+           JOIN teams t ON t.id = p.owner_team
+           JOIN users u ON u.company_id = t.company_id AND u.company_admin = 1 AND u.is_admin = 0 AND u.disabled = 0
+         WHERE p.owner_user IS NULL AND t.company_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = p.id AND m.role = 'manager')
+         ON CONFLICT (project_id, user_id) WHERE user_id IS NOT NULL DO UPDATE SET role = 'manager';",
+    )
+}
+
+/// Tên người viết để hiện cho người khác: admin hệ thống không hiện tên.
+const AUTHOR_NAME: &str = "CASE WHEN u.is_admin = 1 THEN '' ELSE COALESCE(u.display_name, '?') END";
 
 impl Db {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
@@ -390,6 +412,7 @@ impl Db {
         if !has("users", "company_id")? {
             migrate_companies(&conn)?;
         }
+        scrub_system_admins(&conn)?;
         conn.pragma_update(None, "user_version", DB_VERSION)?;
         Ok(Self { conn: Mutex::new(conn), free_limit: DEFAULT_FREE_PROJECTS.into() })
     }
@@ -517,6 +540,9 @@ impl Db {
         }
         if let Some(a) = is_admin {
             conn.execute("UPDATE users SET is_admin = ?1 WHERE id = ?2", params![a as i64, id])?;
+            if a {
+                scrub_system_admins(&conn)?;
+            }
         }
         if let Some(p) = premium {
             conn.execute("UPDATE users SET premium = ?1 WHERE id = ?2", params![p as i64, id])?;
@@ -599,8 +625,16 @@ impl Db {
         if n == 0 { Err(DbError::NotFound) } else { Ok(()) }
     }
 
+    /// Lỗi nếu `user` là admin hệ thống (không tham gia dự án, nhóm, công ty).
+    fn not_system_admin(&self, user: i64) -> DbResult<()> {
+        if self.user(user)?.is_admin {
+            return invalid("admin hệ thống không tham gia dự án, nhóm hay công ty");
+        }
+        Ok(())
+    }
+
     pub fn set_member(&self, team_id: i64, user_id: i64, role: Role) -> DbResult<()> {
-        self.user(user_id)?;
+        self.not_system_admin(user_id)?;
         let conn = self.conn();
         let team: Option<Option<i64>> =
             conn.query_row("SELECT company_id FROM teams WHERE id = ?1", [team_id], |r| r.get(0)).optional()?;
@@ -795,6 +829,7 @@ impl Db {
     /// Đưa một tài khoản chưa thuộc công ty nào vào công ty `id`.
     pub fn add_company_member(&self, id: i64, user: i64, pro: bool) -> DbResult<()> {
         self.company(id)?;
+        self.not_system_admin(user)?;
         let current: Option<i64> = self
             .conn()
             .query_row("SELECT company_id FROM users WHERE id = ?1", [user], |r| r.get(0))
@@ -1012,11 +1047,6 @@ impl Db {
         if p.owner_user == Some(user.id) {
             return Ok(Some(Role::Manager));
         }
-        // Admin hệ thống: Quản lý dự án của nhóm cũ không thuộc công ty nào. Dự án của công ty
-        // thì không tự thấy (trừ khi được mời).
-        if user.is_admin && p.owner_user.is_none() && self.team_company(p.owner_team)?.is_none() {
-            return Ok(Some(Role::Manager));
-        }
         let conn = self.conn();
         let mut st = conn.prepare_cached(
             "SELECT role FROM project_members WHERE project_id = ?1
@@ -1077,7 +1107,7 @@ impl Db {
         let download = download.map(i64::from);
         match (user, team) {
             (Some(u), None) => {
-                self.user(u)?;
+                self.not_system_admin(u)?;
                 self.conn().execute(
                     "INSERT INTO project_members (project_id, user_id, role, download, added) VALUES (?1, ?2, ?3, COALESCE(?4, 1), ?5)
                      ON CONFLICT(project_id, user_id) WHERE user_id IS NOT NULL
@@ -1189,8 +1219,10 @@ impl Db {
     pub fn shared_items(&self, project: i64) -> DbResult<Vec<SharedItem>> {
         let conn = self.conn();
         let mut st = conn.prepare(
-            "SELECT s.id, s.kind, s.scope, s.data, s.author_id, COALESCE(u.display_name, '?'), s.created, s.updated
-             FROM shared_items s LEFT JOIN users u ON u.id = s.author_id WHERE s.project_id = ?1 ORDER BY s.id",
+            &format!(
+                "SELECT s.id, s.kind, s.scope, s.data, s.author_id, {AUTHOR_NAME}, s.created, s.updated
+                 FROM shared_items s LEFT JOIN users u ON u.id = s.author_id WHERE s.project_id = ?1 ORDER BY s.id"
+            ),
         )?;
         let rows = st.query_map([project], item_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
@@ -1199,8 +1231,10 @@ impl Db {
     pub fn shared_item(&self, project: i64, id: i64) -> DbResult<SharedItem> {
         self.conn()
             .query_row(
-                "SELECT s.id, s.kind, s.scope, s.data, s.author_id, COALESCE(u.display_name, '?'), s.created, s.updated
-                 FROM shared_items s LEFT JOIN users u ON u.id = s.author_id WHERE s.project_id = ?1 AND s.id = ?2",
+                &format!(
+                    "SELECT s.id, s.kind, s.scope, s.data, s.author_id, {AUTHOR_NAME}, s.created, s.updated
+                     FROM shared_items s LEFT JOIN users u ON u.id = s.author_id WHERE s.project_id = ?1 AND s.id = ?2"
+                ),
                 params![project, id],
                 item_row,
             )
@@ -1244,7 +1278,7 @@ impl Db {
         let row: Option<(String, i64, Option<String>)> = self
             .conn()
             .query_row(
-                "SELECT l.data, l.updated, u.display_name FROM project_layouts l LEFT JOIN users u ON u.id = l.updated_by WHERE l.project_id = ?1",
+                "SELECT l.data, l.updated, CASE WHEN u.is_admin = 1 THEN NULL ELSE u.display_name END FROM project_layouts l LEFT JOIN users u ON u.id = l.updated_by WHERE l.project_id = ?1",
                 [project],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -1295,7 +1329,7 @@ impl Db {
         let person = |r: &rusqlite::Row<'_>| Ok(PersonRef { id: r.get(0)?, username: r.get(1)?, display_name: r.get(2)? });
         let team = |r: &rusqlite::Row<'_>| Ok(TeamRef { id: r.get(0)?, name: r.get(1)? });
         let (users, teams) = if me.is_admin {
-            let mut st = conn.prepare("SELECT id, username, display_name FROM users WHERE disabled = 0 ORDER BY username COLLATE NOCASE")?;
+            let mut st = conn.prepare("SELECT id, username, display_name FROM users WHERE disabled = 0 AND is_admin = 0 ORDER BY username COLLATE NOCASE")?;
             let users = st.query_map([], person)?.collect::<Result<_, _>>()?;
             let mut st = conn.prepare("SELECT id, name FROM teams ORDER BY name COLLATE NOCASE")?;
             (users, st.query_map([], team)?.collect::<Result<_, _>>()?)
@@ -1316,7 +1350,7 @@ impl Db {
     pub fn lookup_user(&self, username: &str) -> DbResult<Option<PersonRef>> {
         Ok(self
             .conn()
-            .query_row("SELECT id, username, display_name FROM users WHERE username = ?1 AND disabled = 0", [username.trim()], |r| {
+            .query_row("SELECT id, username, display_name FROM users WHERE username = ?1 AND disabled = 0 AND is_admin = 0", [username.trim()], |r| {
                 Ok(PersonRef { id: r.get(0)?, username: r.get(1)?, display_name: r.get(2)? })
             })
             .optional()?)
@@ -1365,7 +1399,7 @@ impl Db {
     pub fn erection(&self, project: i64) -> DbResult<Vec<ErectionMark>> {
         let conn = self.conn();
         let mut st = conn.prepare(
-            "SELECT e.gid, e.fab, e.del, e.ere, COALESCE(u.display_name, ''), e.updated FROM erection e
+            "SELECT e.gid, e.fab, e.del, e.ere, CASE WHEN u.is_admin = 1 THEN '' ELSE COALESCE(u.display_name, '') END, e.updated FROM erection e
              LEFT JOIN users u ON u.id = e.updated_by WHERE e.project_id = ?1 ORDER BY e.gid",
         )?;
         let rows = st.query_map([project], |r| {
@@ -1433,7 +1467,7 @@ impl Db {
         let conn = self.conn();
         conn.execute("DELETE FROM share_links WHERE expires < ?1", [now()])?;
         let mut st = conn.prepare(
-            "SELECT s.token, s.label, s.created, s.expires, COALESCE(u.display_name, '') FROM share_links s
+            "SELECT s.token, s.label, s.created, s.expires, CASE WHEN u.is_admin = 1 THEN '' ELSE COALESCE(u.display_name, '') END FROM share_links s
              LEFT JOIN users u ON u.id = s.created_by WHERE s.project_id = ?1 ORDER BY s.created DESC",
         )?;
         let rows = st.query_map([project], |r| {
@@ -1705,10 +1739,13 @@ mod tests {
         assert!(!db.company_of(3).unwrap().unwrap().admin);
         let steeleom = db.companies().unwrap().into_iter().find(|c| c.name == "Steeleom").unwrap();
         assert_eq!((steeleom.licenses, steeleom.used, steeleom.members), (2, 2, 2));
-        // Admin giữ quyền Quản lý dự án nhóm cũ (nay là thành viên dự án); Bình giữ quyền Sửa.
+        // Admin hệ thống không là thành viên dự án nhóm cũ; Bình giữ quyền Sửa.
         let admin = db.user(1).unwrap();
         let p = db.project(1).unwrap();
-        assert_eq!(db.role_in(&admin, &p).unwrap(), Some(Role::Manager));
+        assert_eq!(db.role_in(&admin, &p).unwrap(), None);
+        assert!(db.project_members(&p).unwrap().iter().all(|m| m.user_id != Some(1)));
+        // Dự án nhóm không còn ai Quản lý: giao cho quản trị công ty (An).
+        assert_eq!(db.role_in(&db.user(2).unwrap(), &p).unwrap(), Some(Role::Manager));
         assert_eq!(db.role_in(&db.user(3).unwrap(), &p).unwrap(), Some(Role::Editor));
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
@@ -1751,9 +1788,12 @@ mod tests {
         let names = |u: &UserInfo| db.projects_for(u).unwrap().into_iter().map(|p| p.name).collect::<Vec<_>>();
         assert_eq!(names(&an), ["Nhà An"]);
         assert_eq!(names(&chi), ["Cầu X"]);
-        assert_eq!(names(&admin), ["Cầu X"]);
-        db.set_project_member(personal.id, Some(admin.id), None, Role::Viewer, None).unwrap();
-        assert_eq!(db.role_in(&admin, &personal).unwrap(), Some(Role::Viewer));
+        // Admin hệ thống chỉ quản trị: không thấy, không được thêm vào dự án, nhóm, công ty.
+        assert!(names(&admin).is_empty());
+        assert!(db.set_project_member(personal.id, Some(admin.id), None, Role::Viewer, None).is_err());
+        assert!(db.set_member(team.id, admin.id, Role::Viewer).is_err());
+        assert!(db.people(&admin).unwrap().users.iter().all(|u| u.id != admin.id));
+        assert!(db.lookup_user(&admin.username).unwrap().is_none());
 
         db.remove_project_member(shared.id, None, Some(team.id)).unwrap();
         assert_eq!(db.role_in(&chi, &shared).unwrap(), None);

@@ -504,7 +504,7 @@ pub async fn create_project(
     let (owner_user, owner_team, kind, owner) = match body.team_id {
         Some(t) => {
             let team = db.teams(None)?.into_iter().find(|x| x.id == t).ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "không có nhóm này"))?;
-            let allowed = u.info.is_admin || db.team_role(t, u.info.id)?.is_some_and(|r| r >= Role::Editor);
+            let allowed = db.team_role(t, u.info.id)?.is_some_and(|r| r >= Role::Editor);
             if !allowed {
                 return Err(AppError::new(StatusCode::FORBIDDEN, "người Xem của nhóm không tạo được dự án nhóm"));
             }

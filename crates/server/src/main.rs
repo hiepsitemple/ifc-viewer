@@ -627,7 +627,7 @@ mod tests {
         // Admin không thấy dự án cá nhân của An
         assert_eq!(call(&app, Method::GET, &format!("/api/projects/{po}/files"), Some(&admin), None).await.0, StatusCode::NOT_FOUND);
         let (_, projects) = call(&app, Method::GET, "/api/projects", Some(&admin), None).await;
-        assert_eq!(projects["projects"].as_array().unwrap().len(), 1);
+        assert!(projects["projects"].as_array().unwrap().is_empty(), "{projects}");
 
         // Nhóm tự quản lý: Bình (Xem) không thêm được ai; An (Quản lý) nâng Bình lên Sửa;
         // Bình (Sửa) thêm Chi với quyền Xem, tạo được dự án nhóm, nhưng không cấp Quản lý,
