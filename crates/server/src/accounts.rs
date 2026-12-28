@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use api_types::{
-    ChangePassword, LoginRequest, LoginResponse, Me, NewProject, PlanInfo, SignupRequest, UpgradeLink, NewTeam, NewUser, People, ProjectInfo, ProjectKind, ProjectList,
+    ChangePassword, LoginRequest, LoginResponse, Me, NewProject, PlanInfo, RenameProject, SignupRequest, UpgradeLink, NewTeam, NewUser, People, ProjectInfo, ProjectKind, ProjectList,
     ProjectMembers, Role, SetMember, SetProjectMember, TeamList, UpdateMe, UpdateUser, UserInfo, UserList, SESSION_COOKIE,
 };
 use api_types::{NewSharedItem, NoteReply, NoteReplyRequest, ProjectLayout, SharedItem, SharedItems, UpdateSharedItem};
@@ -474,6 +474,21 @@ pub async fn create_project(
     }
     tracing::info!(user = %u.info.username, project = %p.name, "tạo dự án");
     Ok((StatusCode::CREATED, Json(ProjectInfo { id: p.id, name: p.name, kind, owner, team_id: owner_team, role: Role::Manager, image_updated: None })))
+}
+
+/// Đổi tên dự án: người Quản lý dự án.
+pub async fn rename_project(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<RenameProject>,
+) -> Result<StatusCode, AppError> {
+    if project_role(&app, &u, id)? < Role::Manager {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ người Quản lý dự án mới đổi được tên"));
+    }
+    db(&app)?.rename_project(id, &body.name)?;
+    tracing::info!(user = %u.info.username, project = id, name = %body.name.trim(), "đổi tên dự án");
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Xoá dự án: bỏ khỏi danh sách và chuyển thư mục vào `_projects/_deleted/` (admin lấy lại được qua File Station).

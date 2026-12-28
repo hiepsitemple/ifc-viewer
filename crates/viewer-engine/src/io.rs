@@ -75,6 +75,10 @@ pub enum Action {
     Team(String),
     /// Đã đặt ảnh đại diện cho dự án.
     ProjectImage,
+    /// Đã bỏ ảnh đại diện của dự án.
+    ProjectImageRemoved,
+    /// Đã đổi tên dự án.
+    RenameProject(i64, String),
 }
 
 #[derive(Clone)]
@@ -500,6 +504,19 @@ impl Io {
         req.headers.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
         req.headers.insert("Content-Type", "image/png");
         ehttp::fetch(req, move |r| io.send(IoEvent::Done { what: Action::ProjectImage, result: parse_empty(r) }));
+    }
+
+    pub fn delete_project_image(&self, s: &ServerSettings, id: i64) {
+        let io = self.clone();
+        let path = format!("{}/{id}/image", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("DELETE", &path, Vec::new()), move |r| io.send(IoEvent::Done { what: Action::ProjectImageRemoved, result: parse_empty(r) }));
+    }
+
+    pub fn rename_project(&self, s: &ServerSettings, id: i64, name: &str) {
+        let io = self.clone();
+        let name = name.trim().to_owned();
+        let req = s.json(ehttp::Method::PATCH, &format!("{}/{id}", api_types::API_PROJECTS), &api_types::RenameProject { name: name.clone() });
+        ehttp::fetch(req, move |r| io.send(IoEvent::Done { what: Action::RenameProject(id, name), result: parse_empty(r) }));
     }
 
     pub fn delete_project(&self, s: &ServerSettings, id: i64) {

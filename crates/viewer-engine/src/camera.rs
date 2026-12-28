@@ -15,6 +15,8 @@ pub struct OrbitCamera {
     pub fov_y: f32,
     /// Kích thước mô hình, dùng để chọn near/far hợp lý.
     pub scene_radius: f32,
+    /// Chiếu song song (orthographic) thay vì phối cảnh.
+    pub ortho: bool,
 }
 
 impl Default for OrbitCamera {
@@ -26,6 +28,7 @@ impl Default for OrbitCamera {
             pitch: 0.5,
             fov_y: 45f32.to_radians(),
             scene_radius: 10.0,
+            ortho: false,
         }
     }
 }
@@ -55,8 +58,24 @@ impl OrbitCamera {
     }
 
     pub fn projection(&self, aspect: f32) -> Mat4 {
+        if self.ortho {
+            // Cùng khung nhìn với phối cảnh tại điểm target: zoom (distance) vẫn đổi cỡ hình.
+            let half_h = self.distance * (self.fov_y * 0.5).tan();
+            let half_w = half_h * aspect.max(1e-3);
+            let depth = self.scene_radius * 3.0 + 1.0;
+            return orthographic_rh(half_w, half_h, self.distance - depth, self.distance + depth);
+        }
         let (near, far) = self.near_far();
         perspective_rh(self.fov_y, aspect.max(1e-3), near, far)
+    }
+
+    /// Điểm nhìn dùng cho ánh sáng: chiếu song song thì đặt rất xa để hướng nhìn như nhau mọi nơi.
+    pub fn light_eye(&self) -> Vec3 {
+        if self.ortho {
+            self.target + (self.eye() - self.target).normalize_or_zero() * (self.distance + self.scene_radius) * 1000.0
+        } else {
+            self.eye()
+        }
     }
 
     pub fn view_proj(&self, aspect: f32) -> Mat4 {
@@ -128,6 +147,17 @@ pub fn look_at_rh(eye: Vec3, center: Vec3, up: Vec3) -> Mat4 {
     )
 }
 
+/// Phép chiếu song song hệ tay phải, độ sâu 0..1 (quy ước wgpu). `near` có thể âm.
+pub fn orthographic_rh(half_w: f32, half_h: f32, near: f32, far: f32) -> Mat4 {
+    let r = 1.0 / (near - far);
+    Mat4::from_cols(
+        Vec4::new(1.0 / half_w, 0.0, 0.0, 0.0),
+        Vec4::new(0.0, 1.0 / half_h, 0.0, 0.0),
+        Vec4::new(0.0, 0.0, r, 0.0),
+        Vec4::new(0.0, 0.0, r * near, 1.0),
+    )
+}
+
 /// Phép chiếu phối cảnh hệ tay phải, độ sâu 0..1 (quy ước wgpu).
 pub fn perspective_rh(fov_y: f32, aspect: f32, near: f32, far: f32) -> Mat4 {
     let f = 1.0 / (fov_y * 0.5).tan();
@@ -154,5 +184,20 @@ mod tests {
         // Tia giữa màn hình đi qua tâm hộp.
         let to_center = (c.target - r.origin).normalize();
         assert!(r.dir.dot(to_center) > 0.999);
+    }
+
+    #[test]
+    fn ortho_rays_are_parallel_and_keep_the_target_in_view() {
+        let mut c = OrbitCamera { ortho: true, ..Default::default() };
+        let b = Aabb { min: [0.0; 3], max: [10.0, 6.0, 6.0] };
+        c.fit(&b, 1.5);
+        let mid = c.ray(Vec2::ZERO, 1.5);
+        let side = c.ray(Vec2::new(0.8, -0.5), 1.5);
+        assert!(mid.dir.dot(side.dir) > 0.9999, "tia song song");
+        let to_center = (c.target - mid.origin).normalize();
+        assert!(mid.dir.dot(to_center) > 0.999);
+        // Điểm target nằm trong khoảng độ sâu 0..1.
+        let p = c.view_proj(1.5).project_point3(c.target);
+        assert!(p.z > 0.0 && p.z < 1.0 && p.x.abs() < 1e-4);
     }
 }

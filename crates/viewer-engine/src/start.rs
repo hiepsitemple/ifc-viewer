@@ -55,6 +55,7 @@ pub fn show(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         Page::Projects => projects(app, ui),
         Page::Viewer => {}
     });
+    rename_project_window(app, &ctx);
     crate::admin::admin_window(app, &ctx);
     crate::account::account_window(app, &ctx);
     crate::members::teams_window(app, &ctx);
@@ -339,6 +340,7 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 ui.spinner();
             }
             let mut open = None;
+            let mut open_views = None;
             for (group, list) in groups {
                 ui.add_space(14.0);
                 ui.label(egui::RichText::new(group).size(15.0).strong());
@@ -371,15 +373,102 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                         if r.clicked() {
                             open = Some(p.id);
                         }
+                        card_menu(app, &r, p, &mut open_views);
                     }
                 });
             }
             if let Some(id) = open {
                 app.open_project(id);
             }
+            if let Some(id) = open_views {
+                // Chọn ảnh từ view đã lưu: mở dự án ở tab View đã lưu.
+                app.open_project(id);
+                app.left_tab = LeftTab::Views;
+                app.notify(tr("Chuột phải vào một view → Dùng ảnh này làm ảnh dự án"), false);
+            }
             local_projects_ui(app, ui, &me);
         });
     });
+}
+
+/// Menu chuột phải của thẻ dự án: đổi tên, đổi ảnh.
+fn card_menu(app: &mut ViewerApp, r: &egui::Response, p: &ProjectInfo, open_views: &mut Option<i64>) {
+    let manager = p.role == Role::Manager;
+    let editor = p.role >= Role::Editor;
+    r.context_menu(|ui| {
+        ui.weak(&p.name);
+        if ui.add_enabled(manager, egui::Button::new(crate::icons::rich(tr("✏ Đổi tên…")))).on_disabled_hover_text(tr("Cần quyền Quản lý dự án")).clicked() {
+            app.server.rename_project = Some((p.id, p.name.clone(), false));
+            ui.close();
+        }
+        ui.separator();
+        ui.add_enabled_ui(editor && !app.server.offline, |ui| {
+            if ui.button(crate::icons::rich(tr("📷 Chọn ảnh từ view đã lưu…"))).on_hover_text(tr("Mở dự án ở tab View đã lưu")).clicked() {
+                *open_views = Some(p.id);
+                ui.close();
+            }
+            if ui.button(crate::icons::rich(tr("📤 Tải ảnh lên (PNG / JPEG)…"))).clicked() {
+                app.pick_project_image(p.id);
+                ui.close();
+            }
+            if p.image_updated.is_some() && ui.button(crate::icons::rich(tr("🗑 Bỏ ảnh dự án"))).clicked() {
+                app.io.delete_project_image(&app.server.settings, p.id);
+                ui.close();
+            }
+        })
+        .response
+        .on_disabled_hover_text(tr("Cần quyền Sửa trong dự án"));
+    });
+}
+
+/// Cửa sổ đổi tên dự án (trên server hoặc chỉ trong máy).
+pub(crate) fn rename_project_window(app: &mut ViewerApp, ctx: &egui::Context) {
+    let Some((id, mut text, local)) = app.server.rename_project.take() else { return };
+    let mut open = true;
+    let mut done = false;
+    let mut cancel = false;
+    egui::Window::new(tr("Đổi tên dự án"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+        .open(&mut open)
+        .show(ctx, |ui| {
+            let r = ui.add(egui::TextEdit::singleline(&mut text).desired_width(300.0));
+            if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                done = true;
+            } else if !r.has_focus() && !ui.memory(|m| m.focused().is_some()) {
+                r.request_focus();
+            }
+            if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                cancel = true;
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let ok = !text.trim().is_empty() && text.trim().chars().count() <= 80;
+                if ui.add_enabled(ok, egui::Button::new(tr("Đổi tên"))).clicked() {
+                    done = true;
+                }
+                if ui.button(tr("Huỷ")).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+    let name = text.trim().to_owned();
+    if done && !name.is_empty() {
+        if local {
+            if let Some(uid) = app.server.me.as_ref().map(|m| m.user.id) {
+                app.store.rename_local_project(&app.server.settings.base_url, uid, id, &name);
+                if let Some(p) = app.server.local_project.as_mut().filter(|p| p.id == id) {
+                    p.name = name.clone();
+                }
+                app.notify(trf!("Đã đổi tên dự án thành {}", name), false);
+            }
+        } else {
+            app.io.rename_project(&app.server.settings, id, &name);
+        }
+    } else if open && !cancel {
+        app.server.rename_project = Some((id, text, local));
+    }
 }
 
 /// Số dự án trong máy của người đang đăng nhập (bản desktop).
@@ -458,6 +547,10 @@ fn local_projects_ui(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me)
             }
             r.context_menu(|ui| {
                 ui.weak(tr("Chỉ có trong máy này, không lên server."));
+                if ui.button(crate::icons::rich(tr("✏ Đổi tên…"))).clicked() {
+                    app.server.rename_project = Some((p.id, p.name.clone(), true));
+                    ui.close();
+                }
                 if ui.button(crate::icons::rich(tr("🗑 Xoá dự án và file trong máy"))).clicked() {
                     delete = Some(p.id);
                     ui.close();
@@ -643,7 +736,7 @@ impl ViewerApp {
         self.server.in_project = true;
         self.prepare_restore(switching);
         self.show_left = true;
-        self.left_tab = LeftTab::Server;
+        self.left_tab = LeftTab::Directory;
     }
 
     /// Về trang danh sách dự án.

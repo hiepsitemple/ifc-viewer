@@ -338,6 +338,12 @@ pub struct ProjectList {
     pub projects: Vec<ProjectInfo>,
 }
 
+/// Đổi tên dự án (`PATCH /api/projects/{id}`): người Quản lý dự án.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RenameProject {
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NewProject {
     pub name: String,

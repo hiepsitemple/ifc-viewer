@@ -147,7 +147,7 @@ pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState, 
     {
         action = Some(ViewAction::Save);
     }
-    ui.weak(tr("Bấm ảnh để mở lại · chuột phải để đổi tên / cập nhật / xoá"));
+    ui.weak(tr("Bấm ảnh để mở lại · bấm tên để đổi tên · chuột phải để cập nhật / xoá"));
     ui.separator();
     if views.is_empty() {
         ui.weak(tr("Chưa có view nào."));
@@ -218,7 +218,14 @@ pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState, 
                             }
                         }
                         _ => {
-                            ui.add(egui::Label::new(RichText::new(&v.name)).truncate());
+                            // Bấm vào tên để đổi tên ngay (chuột phải vẫn có mục Đổi tên).
+                            let r = ui
+                                .add(egui::Label::new(RichText::new(&v.name)).truncate().sense(egui::Sense::click()))
+                                .on_hover_cursor(egui::CursorIcon::Text)
+                                .on_hover_text(tr("Bấm để đổi tên"));
+                            if r.clicked() {
+                                state.renaming = Some((i, v.name.clone()));
+                            }
                         }
                     }
                 });

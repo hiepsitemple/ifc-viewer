@@ -768,3 +768,24 @@ tạo quá nhiều tài khoản, thử lại sau {} phút	too many accounts crea
 email không hợp lệ	invalid email	e-mail invalide	correo no válido	メールアドレスが無効です	недопустимый email
 server chưa cấu hình thanh toán	online payment is not set up on this server	le paiement en ligne n'est pas configuré sur ce serveur	el pago en línea no está configurado en este servidor	このサーバーではオンライン決済が設定されていません	на этом сервере не настроена онлайн-оплата
 gói miễn phí chỉ tạo được tối đa {} dự án: nâng cấp Premium để tạo thêm	the free plan allows at most {} projects: upgrade to Premium to create more	l'offre gratuite permet au plus {} projets : passez à Premium pour en créer d'autres	el plan gratuito permite como máximo {} proyectos: pase a Premium para crear más	無料プランのプロジェクトは最大 {} 件です。追加するには Premium にアップグレードしてください	бесплатный план позволяет не более {} проектов: перейдите на Premium, чтобы создать ещё
+Bấm để đổi tên	Click to rename	Cliquer pour renommer	Haga clic para cambiar el nombre	クリックして名前を変更	Нажмите, чтобы переименовать
+Bấm ảnh để mở lại · bấm tên để đổi tên · chuột phải để cập nhật / xoá	Click a picture to restore · click a name to rename · right-click to update / delete	Cliquez une image pour la rouvrir · cliquez le nom pour renommer · clic droit pour mettre à jour / supprimer	Haga clic en una imagen para abrirla · en el nombre para renombrar · clic derecho para actualizar / borrar	画像をクリックで復元 · 名前をクリックで名前変更 · 右クリックで更新 / 削除	Нажмите на изображение, чтобы открыть · на имя, чтобы переименовать · правый клик — обновить / удалить
+Chuột phải vào một view → Dùng ảnh này làm ảnh dự án	Right-click a view → Use this picture as the project picture	Clic droit sur une vue → Utiliser cette image pour le projet	Clic derecho en una vista → Usar esta imagen como imagen del proyecto	ビューを右クリック → この画像をプロジェクト画像に使用	Щёлкните вид правой кнопкой → Использовать как изображение проекта
+Cần quyền Quản lý dự án	Requires the project Manage role	Nécessite le rôle Gestion du projet	Requiere el rol Gestionar del proyecto	プロジェクトの管理権限が必要です	Нужна роль «Управление» в проекте
+Cần quyền Sửa trong dự án	Requires the Edit role in the project	Nécessite le rôle Modification dans le projet	Requiere el rol Editar en el proyecto	プロジェクトの編集権限が必要です	Нужна роль «Правка» в проекте
+Không đọc được ảnh: {e}	Cannot read the picture: {e}	Impossible de lire l'image : {e}	No se puede leer la imagen: {e}	画像を読み込めません: {e}	Не удаётся прочитать изображение: {e}
+Mở dự án ở tab View đã lưu	Open the project on the Saved views tab	Ouvrir le projet dans l'onglet Vues enregistrées	Abrir el proyecto en la pestaña Vistas guardadas	保存したビュー タブでプロジェクトを開く	Открыть проект на вкладке «Сохранённые виды»
+Phối cảnh	Perspective	Perspective	Perspectiva	透視	Перспектива
+Song song	Orthographic	Orthographique	Ortográfica	平行投影	Ортогональная
+Đang chiếu song song (orthographic) · bấm để chuyển sang phối cảnh	Orthographic view · click to switch to perspective	Vue orthographique · cliquer pour passer en perspective	Vista ortográfica · haga clic para pasar a perspectiva	平行投影表示中 · クリックで透視に切り替え	Ортогональный вид · нажмите, чтобы перейти к перспективе
+Đang xem phối cảnh (perspective) · bấm để chuyển sang chiếu song song	Perspective view · click to switch to orthographic	Vue en perspective · cliquer pour passer en orthographique	Vista en perspectiva · haga clic para pasar a ortográfica	透視表示中 · クリックで平行投影に切り替え	Перспективный вид · нажмите, чтобы перейти к ортогональному
+Đã bỏ ảnh dự án	Project picture removed	Image du projet supprimée	Imagen del proyecto quitada	プロジェクト画像を削除しました	Изображение проекта удалено
+Đã đổi tên dự án thành {}	Project renamed to {}	Projet renommé en {}	Proyecto renombrado a {}	プロジェクト名を {} に変更しました	Проект переименован в {}
+Đổi tên	Rename	Renommer	Cambiar nombre	名前を変更	Переименовать
+Đổi tên dự án	Rename project	Renommer le projet	Cambiar nombre del proyecto	プロジェクト名を変更	Переименовать проект
+Ảnh	Pictures	Images	Imágenes	画像	Изображения
+✏ Đổi tên…	✏ Rename…	✏ Renommer…	✏ Cambiar nombre…	✏ 名前を変更…	✏ Переименовать…
+📤 Tải ảnh lên (PNG / JPEG)…	📤 Upload a picture (PNG / JPEG)…	📤 Importer une image (PNG / JPEG)…	📤 Subir una imagen (PNG / JPEG)…	📤 画像をアップロード (PNG / JPEG)…	📤 Загрузить изображение (PNG / JPEG)…
+📷 Chọn ảnh từ view đã lưu…	📷 Pick a picture from a saved view…	📷 Choisir l'image d'une vue enregistrée…	📷 Elegir la imagen de una vista guardada…	📷 保存したビューから画像を選択…	📷 Выбрать изображение из сохранённого вида…
+🗑 Bỏ ảnh dự án	🗑 Remove the project picture	🗑 Supprimer l'image du projet	🗑 Quitar la imagen del proyecto	🗑 プロジェクト画像を削除	🗑 Удалить изображение проекта
+chỉ người Quản lý dự án mới đổi được tên	only the project Manager can rename it	seul le gestionnaire du projet peut le renommer	solo el gestor del proyecto puede cambiar el nombre	名前を変更できるのはプロジェクト管理者のみです	переименовать может только управляющий проектом

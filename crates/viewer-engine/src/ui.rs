@@ -54,6 +54,8 @@ pub fn top_bar(app: &mut ViewerApp, root: &mut egui::Ui) {
             {
                 app.prefs.select_assemblies = true;
             }
+            ui.separator();
+            projection_toggle(app, ui);
             let grid_lines = app.scene.as_ref().map_or(0, |s| s.geometry.grid_lines.len());
             let grid_hint = if grid_lines > 0 { trf!("Hiện / ẩn lưới trục ({n} trục)"; n = grid_lines) } else { tr("File không có lưới trục").to_owned() };
             let grid_btn = ui
@@ -692,6 +694,9 @@ fn local_project_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let Some(p) = app.server.local_project.clone() else { return };
     ui.horizontal(|ui| {
         ui.label(egui::RichText::new(format!("\u{E560} {}", p.name)).strong());
+        if ui.small_button(crate::icons::rich("✏")).on_hover_text(tr("Đổi tên dự án")).clicked() {
+            app.server.rename_project = Some((p.id, p.name.clone(), true));
+        }
     });
     ui.weak(tr("Dự án chỉ có trong máy này: file được chép vào kho của app, không lên server."));
     ui.add_space(6.0);
@@ -783,6 +788,9 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         ui.horizontal_wrapped(|ui| {
             ui.weak(trf!("Quyền của bạn: {}", crate::i18n::role(p.role)));
             if p.role == Role::Manager {
+                if ui.small_button(crate::icons::rich(tr("✏ Đổi tên…"))).clicked() {
+                    app.server.rename_project = Some((p.id, p.name.clone(), false));
+                }
                 if ui.small_button(crate::icons::rich(tr("🗑 Xoá dự án…"))).clicked() {
                     delete = Some((p.id, p.name.clone()));
                 }
@@ -1367,5 +1375,50 @@ fn notes_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     if let Some(a) = focus {
         app.camera.target = glam::Vec3::from(a);
         app.notes.visible = true;
+    }
+}
+
+/// Nút hình lập phương chuyển giữa phối cảnh và chiếu song song (orthographic).
+fn projection_toggle(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    let ortho = app.prefs.ortho;
+    let label = if ortho { tr("Song song") } else { tr("Phối cảnh") };
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, ui.visuals().text_color());
+    let pad = ui.spacing().button_padding;
+    let icon = egui::vec2(20.0, 16.0);
+    let size = egui::vec2(pad.x * 2.0 + icon.x + 6.0 + galley.size().x, ui.spacing().interact_size.y.max(icon.y + pad.y * 2.0));
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let hint = if ortho { tr("Đang chiếu song song (orthographic) · bấm để chuyển sang phối cảnh") } else { tr("Đang xem phối cảnh (perspective) · bấm để chuyển sang chiếu song song") };
+    let resp = resp.on_hover_text(hint);
+    if ui.is_rect_visible(rect) {
+        let v = ui.style().interact_selectable(&resp, ortho);
+        ui.painter().rect(rect, v.corner_radius, v.weak_bg_fill, v.bg_stroke, egui::StrokeKind::Inside);
+        let c = Color32::from_rgb(40, 110, 205);
+        let stroke = egui::Stroke::new(1.4, c);
+        let r = egui::Rect::from_min_size(egui::pos2(rect.left() + pad.x, rect.center().y - icon.y / 2.0), icon);
+        // Mặt trước và mặt sau của khối lập phương: song song thì hai mặt bằng nhau,
+        // phối cảnh thì mặt sau nhỏ lại (các cạnh hội tụ).
+        let front = egui::Rect::from_min_size(egui::pos2(r.left(), r.top() + 5.0), egui::vec2(11.0, 11.0));
+        let back = if ortho {
+            front.translate(egui::vec2(6.0, -5.0))
+        } else {
+            egui::Rect::from_center_size(front.center() + egui::vec2(7.0, -5.0), egui::vec2(6.5, 6.5))
+        };
+        let p = ui.painter();
+        p.rect_filled(front, 1.0, c.gamma_multiply(0.18));
+        p.rect_stroke(back, 0.0, egui::Stroke::new(1.0, c.gamma_multiply(0.6)), egui::StrokeKind::Middle);
+        for (a, b) in [
+            (front.left_top(), back.left_top()),
+            (front.right_top(), back.right_top()),
+            (front.right_bottom(), back.right_bottom()),
+            (front.left_bottom(), back.left_bottom()),
+        ] {
+            p.line_segment([a, b], egui::Stroke::new(1.0, c.gamma_multiply(0.6)));
+        }
+        p.rect_stroke(front, 1.0, stroke, egui::StrokeKind::Middle);
+        p.galley(egui::pos2(r.right() + 6.0, rect.center().y - galley.size().y / 2.0), galley, v.text_color());
+    }
+    if resp.clicked() {
+        app.prefs.ortho = !ortho;
     }
 }

@@ -62,11 +62,13 @@ pub struct Prefs {
     pub select_assemblies: bool,
     /// Hiện lưới trục (`IfcGrid`).
     pub show_grid: bool,
+    /// Chiếu song song (orthographic).
+    pub ortho: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { ui_scale: 1.0, background: Background::Light, orbit_speed: 1.0, zoom_speed: 1.0, invert_zoom: false, reopen_last_project: false, lang: crate::i18n::Lang::En, select_assemblies: false, show_grid: true }
+        Self { ui_scale: 1.0, background: Background::Light, orbit_speed: 1.0, zoom_speed: 1.0, invert_zoom: false, reopen_last_project: false, lang: crate::i18n::Lang::En, select_assemblies: false, show_grid: true, ortho: false }
     }
 }
 

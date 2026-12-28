@@ -545,6 +545,16 @@ impl Db {
             .ok_or(DbError::NotFound)
     }
 
+    /// Đổi tên hiển thị của dự án (thư mục trên NAS giữ nguyên).
+    pub fn rename_project(&self, id: i64, name: &str) -> DbResult<()> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 80 {
+            return invalid("tên dự án 1–80 ký tự");
+        }
+        let n = self.conn().execute("UPDATE projects SET name = ?1 WHERE id = ?2", params![name, id])?;
+        if n == 0 { Err(DbError::NotFound) } else { Ok(()) }
+    }
+
     pub fn delete_project(&self, id: i64) -> DbResult<()> {
         let n = self.conn().execute("DELETE FROM projects WHERE id = ?1", [id])?;
         if n == 0 { Err(DbError::NotFound) } else { Ok(()) }

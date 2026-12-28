@@ -141,7 +141,7 @@ pub fn build_router(cfg: Arc<App>) -> Router {
         .route(API_LOGOUT_OTHERS, post(accounts::logout_others))
         .route(API_PASSWORD, post(accounts::change_password))
         .route(API_PROJECTS, get(accounts::list_projects).post(accounts::create_project))
-        .route(&format!("{API_PROJECTS}/{{id}}"), axum::routing::delete(accounts::delete_project))
+        .route(&format!("{API_PROJECTS}/{{id}}"), axum::routing::delete(accounts::delete_project).patch(accounts::rename_project))
         .route(&format!("{API_PROJECTS}/{{id}}/files"), get(accounts::project_files))
         .route(
             &format!("{API_PROJECTS}/{{id}}/members"),
@@ -316,8 +316,15 @@ mod tests {
         assert_eq!(call(&app, Method::POST, "/api/auth/signup", None, Some(body)).await.0, StatusCode::BAD_REQUEST);
 
         // Gói miễn phí: dự án trong máy tính chung vào hạn mức.
-        let (code, _) = call(&app, Method::POST, "/api/projects", Some(&token), Some(json!({"name":"A","local_projects":1}))).await;
+        let (code, pa) = call(&app, Method::POST, "/api/projects", Some(&token), Some(json!({"name":"A","local_projects":1}))).await;
         assert_eq!(code, StatusCode::CREATED);
+        // Đổi tên dự án của mình; tên rỗng bị từ chối.
+        let pid = pa["id"].as_i64().unwrap();
+        let uri = format!("/api/projects/{pid}");
+        assert_eq!(call(&app, Method::PATCH, &uri, Some(&token), Some(json!({"name":"Nhà A2"}))).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, Method::PATCH, &uri, Some(&token), Some(json!({"name":"  "}))).await.0, StatusCode::BAD_REQUEST);
+        let (_, list) = call(&app, Method::GET, "/api/projects", Some(&token), None).await;
+        assert_eq!(list["projects"][0]["name"], "Nhà A2");
         let (code, _) = call(&app, Method::POST, "/api/projects", Some(&token), Some(json!({"name":"B","local_projects":1}))).await;
         assert_eq!(code, StatusCode::PAYMENT_REQUIRED);
         let (_, me) = call(&app, Method::GET, "/api/auth/me", Some(&token), None).await;

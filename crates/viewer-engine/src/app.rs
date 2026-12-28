@@ -136,6 +136,8 @@ pub(crate) struct ViewAnim {
 /// Trạng thái kết nối NAS.
 #[derive(Default)]
 pub struct ServerState {
+    /// Đang đổi tên dự án: (id, tên đang gõ, dự án chỉ trong máy).
+    pub rename_project: Option<(i64, String, bool)>,
     pub settings: ServerSettings,
     pub info: Option<api_types::ServerInfo>,
     pub files: Vec<api_types::FileEntry>,
@@ -279,6 +281,8 @@ pub struct ViewerApp {
     pub(crate) grid_levels: Option<std::collections::BTreeSet<i64>>,
     /// File BCF vừa chọn để nhập (hộp thoại chạy ở luồng khác / bất đồng bộ).
     pub(crate) bcf_incoming: Arc<std::sync::Mutex<Option<(String, Vec<u8>)>>>,
+    /// Ảnh người dùng chọn làm ảnh dự án: (dự án, nội dung file).
+    pub(crate) image_incoming: Arc<std::sync::Mutex<Option<(i64, Vec<u8>)>>>,
     /// Yêu cầu mở mục "Mặt cắt" ở bảng phải (một lần).
     pub(crate) open_section_panel: bool,
     /// Đối tượng dưới chuột khi mở menu chuột phải.
@@ -428,6 +432,7 @@ impl ViewerApp {
             cut_tool: false,
             grid_levels: None,
             bcf_incoming: Default::default(),
+            image_incoming: Default::default(),
             open_section_panel: false,
             context: None,
             cut_hover: None,
@@ -816,6 +821,17 @@ impl ViewerApp {
                         (Action::LogoutOthers, Ok(())) => self.notify(tr("Đã đăng xuất các thiết bị khác"), false),
                         (Action::ProjectImage, Ok(())) => {
                             self.notify(tr("Đã đặt ảnh dự án"), false);
+                            self.io.fetch_projects(&self.server.settings);
+                        }
+                        (Action::ProjectImageRemoved, Ok(())) => {
+                            self.notify(tr("Đã bỏ ảnh dự án"), false);
+                            self.io.fetch_projects(&self.server.settings);
+                        }
+                        (Action::RenameProject(id, name), Ok(())) => {
+                            if let Some(p) = self.server.projects.iter_mut().find(|p| p.id == id) {
+                                p.name = name.clone();
+                            }
+                            self.notify(trf!("Đã đổi tên dự án thành {}", name), false);
                             self.io.fetch_projects(&self.server.settings);
                         }
                         (Action::Team(msg), Ok(())) => {
@@ -1340,6 +1356,16 @@ impl ViewerApp {
         }
     }
 
+    /// Chọn ảnh (PNG / JPEG) trên máy làm ảnh đại diện của dự án `project`.
+    pub(crate) fn pick_project_image(&self, project: i64) {
+        let slot = self.image_incoming.clone();
+        self.io.pick_file(tr("Ảnh"), &["png", "jpg", "jpeg"], move |_, bytes| {
+            if let Ok(mut g) = slot.lock() {
+                *g = Some((project, bytes));
+            }
+        });
+    }
+
     /// Chọn file BCF để nhập thành ghi chú.
     pub(crate) fn pick_bcf(&self) {
         let slot = self.bcf_incoming.clone();
@@ -1443,6 +1469,16 @@ impl ViewerApp {
         // Thao tác trên dải view từ khung hình trước (cần GPU để vẽ ảnh thu nhỏ).
         if let Some(action) = self.view_action.take() {
             self.apply_view_action(action, frame, ui.ctx().pixels_per_point());
+        }
+        let picked = self.image_incoming.lock().ok().and_then(|mut g| g.take());
+        if let Some((project, bytes)) = picked {
+            match project_image_png(&bytes) {
+                Ok(png) => {
+                    self.notify(tr("Đang lưu ảnh dự án…"), false);
+                    self.io.put_project_image(&self.server.settings, project, png);
+                }
+                Err(e) => self.notify(trf!("Không đọc được ảnh: {e}"; e = e), true),
+            }
         }
         if self.project_capture.is_some() {
             self.poll_project_capture(frame);
@@ -2403,7 +2439,7 @@ fn make_globals(camera: &OrbitCamera, section: &SectionMode, aspect: f32) -> Glo
     }
     Globals {
         view_proj: camera.view_proj(aspect).to_cols_array_2d(),
-        eye: camera.eye().extend(1.0).to_array(),
+        eye: camera.light_eye().extend(1.0).to_array(),
         planes,
         params: [clip.planes.len().min(MAX_PLANES) as u32, 0, 0, 0],
         highlight: HIGHLIGHT,
@@ -2446,6 +2482,7 @@ impl eframe::App for ViewerApp {
         self.handle_io(ctx);
         self.shared_tick(ctx);
         self.apply_prefs(ctx);
+        self.camera.ortho = self.prefs.ortho;
         if crate::i18n::lang() == crate::i18n::Lang::Ja || self.jp_font == JpFont::Loading {
             self.ensure_japanese_font(ctx);
         }
@@ -2466,6 +2503,7 @@ impl eframe::App for ViewerApp {
             crate::ui::right_panel(self, ui);
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewport(ui, frame));
+        crate::start::rename_project_window(self, ctx);
         crate::admin::admin_window(self, ctx);
         crate::members::members_window(self, ctx);
         crate::members::teams_window(self, ctx);
@@ -2589,6 +2627,14 @@ mod web_drag {
 const PROJECT_IMAGE: [u32; 2] = [640, 360];
 
 /// Nén ảnh RGBA thành PNG (bỏ kênh alpha: nền đã đục).
+/// Ảnh người dùng tải lên → PNG 640×360, cắt giữa cho đủ khung 16:9.
+pub(crate) fn project_image_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    let [w, h] = PROJECT_IMAGE;
+    let rgba = img.resize_to_fill(w, h, image::imageops::FilterType::Triangle).to_rgba8();
+    encode_png(rgba.as_raw(), [w, h])
+}
+
 fn encode_png(rgba: &[u8], size: [u32; 2]) -> Result<Vec<u8>, String> {
     let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
     let mut out = Vec::new();
