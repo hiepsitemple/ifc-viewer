@@ -99,8 +99,8 @@ IFC_DATA_DIR=./data IFC_WEB_DIR=crates/viewer-app/dist cargo run -p server --rel
 | `IFC_ADMIN_USER` / `IFC_ADMIN_PASSWORD` | *(trống)* | Bật tài khoản; tạo admin này ở lần chạy đầu (mật khẩu ≥ 8 ký tự) |
 | `IFC_ALLOW_SIGNUP` | `false` | Cho người dùng tự tạo tài khoản miễn phí trên trang đăng nhập (tối đa 3 tài khoản / IP / giờ) |
 | `IFC_FREE_PROJECTS` | `5` | Số dự án tối đa của tài khoản miễn phí (tính cả dự án trên server lẫn dự án chỉ trong máy) |
-| `IFC_STRIPE_PAYMENT_LINK` | *(trống)* | Link thanh toán Stripe (Payment Link) cho nút *Nâng cấp Premium* |
-| `IFC_STRIPE_WEBHOOK_SECRET` | *(trống)* | Khoá ký webhook Stripe (`whsec_…`) để tự bật / tắt Premium |
+| `IFC_STRIPE_PAYMENT_LINK` | *(trống)* | Link thanh toán Stripe (Payment Link) cho nút *Nâng cấp Pro* |
+| `IFC_STRIPE_WEBHOOK_SECRET` | *(trống)* | Khoá ký webhook Stripe (`whsec_…`) để tự bật / tắt Pro |
 | `IFC_ENABLE_UPLOAD` | `true` | Cho phép tải file lên |
 | `IFC_MAX_UPLOAD_MB` | `2048` | Giới hạn kích thước file tải lên |
 | `IFC_WORKERS` | `2` | Số luồng tokio (DS218+ có 2 nhân) |
@@ -110,15 +110,23 @@ Khi bật tài khoản thêm: `/api/auth/{login,logout,me,password}`, `/api/proj
 
 Nếu mở ra internet, nên đặt `IFC_AUTH_TOKEN` và dùng Reverse Proxy của DSM để có HTTPS.
 
-### Gói Free / Premium
+### Gói Free / Pro, công ty và licence
 
 - **Không đăng nhập:** chỉ mở và xem file IFC trên máy; không lưu dự án, file hay ghi chú ở đâu cả.
-- **Tài khoản miễn phí** (tự tạo nếu bật `IFC_ALLOW_SIGNUP`, hoặc admin tạo): tối đa `IFC_FREE_PROJECTS` dự án, cộng cả dự án trên server và dự án *chỉ trong máy* của bản desktop. Dự án được người khác chia sẻ không tính.
-- **Premium** và admin: không giới hạn. Admin bật / tắt Premium trong *Quản trị hệ thống → Người dùng*.
-- **Thanh toán online qua Stripe:**
+- **Free** (tự tạo nếu bật `IFC_ALLOW_SIGNUP`, hoặc admin tạo):
+  - tạo tối đa `IFC_FREE_PROJECTS` dự án (cộng cả dự án trên server và dự án *chỉ trong máy* của bản desktop);
+  - đủ tính năng trong `IFC_FREE_PROJECTS` dự án **tham gia sớm nhất** (tự tạo hoặc được mời). Các dự án sau đó chỉ **xem và tải xuống**: không tải lên, xoá, sửa, ghi chú hay đánh dấu lắp dựng.
+- **Pro:** không giới hạn. Có hai cách:
+  - **Licence của công ty:** admin hệ thống tạo công ty và đặt số licence trong *Quản trị hệ thống → Công ty*. Quản trị công ty (nút 🏢 trên trang danh sách dự án) tự thêm người, gán / gỡ licence Pro và tạo nhóm. Licence chỉ do công ty của chính người đó gán.
+  - **Pro cá nhân:** admin bật trong *Quản trị hệ thống → Người dùng*, hoặc người dùng tự trả qua Stripe.
+- **Mời người công ty khác:** Quản lý dự án gõ tên đăng nhập của họ trong *Thành viên dự án*. Quyền thực tế = quyền được cấp, nhưng người không có Pro chỉ còn *Xem* ở dự án thứ 6 trở đi.
+- **Tải file xuống:** mặc định ai xem được thì tải được; Quản lý dự án tắt được cho từng người / nhóm. Đây không phải khoá cứng: app vẫn phải nhận file để hiển thị, nên lựa chọn này chặn lệnh *Tải file IFC xuống* trong app và việc tải file bằng token API.
+- **Admin hệ thống** (nhà cung cấp) không tự động thấy dự án của công ty.
+- **Thanh toán online qua Stripe** (Pro cá nhân):
   1. Tạo một *Payment Link* (gói tháng hoặc năm) trong Stripe, đặt vào `IFC_STRIPE_PAYMENT_LINK`. App mở link này kèm `client_reference_id` = mã người dùng.
   2. Tạo webhook trỏ tới `https://<tên-miền>/api/billing/stripe-webhook` với hai sự kiện `checkout.session.completed` và `customer.subscription.deleted`, đặt khoá ký vào `IFC_STRIPE_WEBHOOK_SECRET`.
-  3. Thanh toán xong thì tài khoản thành Premium; huỷ gói thì về miễn phí. Server phải chạy HTTPS và Stripe phải gọi tới được.
+  3. Thanh toán xong thì tài khoản thành Pro; huỷ gói thì về Free. Server phải chạy HTTPS và Stripe phải gọi tới được.
+- **Nâng cấp từ bản cũ:** mỗi nhóm cũ thành một công ty cùng tên; thành viên nhóm được licence Pro, người quản lý nhóm thành quản trị công ty.
 
 ## Docker / NAS
 

@@ -20,6 +20,8 @@ pub struct MembersState {
     pub pick: Option<Pick>,
     pub role: Option<Role>,
     pub filter: String,
+    /// Ô "Mời theo tên đăng nhập" (người công ty khác / người dùng cá nhân).
+    pub invite: String,
     /// Dự án đã tải danh sách thành viên để hiện trong tab Dự án.
     pub loaded_for: i64,
 }
@@ -59,6 +61,7 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
     let mut open = true;
     let mut set: Option<SetProjectMember> = None;
     let mut remove: Option<(Option<i64>, Option<i64>)> = None;
+    let mut lookup: Option<String> = None;
     egui::Window::new(trf!("👥 Thành viên dự án: {title}"; title = title))
         .open(&mut open)
         .default_width(430.0)
@@ -70,7 +73,7 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
                 ui.weak(tr("Quyền Sửa: thêm được người / nhóm mới (Xem hoặc Sửa). Đổi quyền, bỏ người: Quản lý dự án."));
             }
             ui.add_space(4.0);
-            egui::Grid::new("project-members").num_columns(3).striped(true).show(ui, |ui| {
+            egui::Grid::new("project-members").num_columns(4).striped(true).show(ui, |ui| {
                 for m in &st.members {
                     let icon = if m.team_id.is_some() { "\u{E4D6}" } else { "\u{E4C2}" };
                     ui.label(format!("{icon} {}", m.name));
@@ -78,8 +81,14 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
                     if m.fixed {
                         ui.weak(tr("Quản lý (chủ dự án)"));
                         ui.label("");
+                        ui.label("");
                     } else if !manager {
                         ui.weak(crate::i18n::role(m.role));
+                        if m.download {
+                            ui.label("");
+                        } else {
+                            ui.weak(tr("không tải xuống")).on_hover_text(tr("Không được tải file IFC xuống máy"));
+                        }
                         ui.label("");
                     } else {
                         let mut role = m.role;
@@ -91,7 +100,15 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
                             });
                         });
                         if role != m.role {
-                            set = Some(SetProjectMember { user_id: m.user_id, team_id: m.team_id, role });
+                            set = Some(SetProjectMember { user_id: m.user_id, team_id: m.team_id, role, download: None });
+                        }
+                        let mut dl = m.download;
+                        if ui
+                            .checkbox(&mut dl, egui_phosphor::fill::DOWNLOAD_SIMPLE)
+                            .on_hover_text(tr("Được tải file IFC xuống máy (bỏ tick: chỉ xem trên app)"))
+                            .changed()
+                        {
+                            set = Some(SetProjectMember { user_id: m.user_id, team_id: m.team_id, role: m.role, download: Some(dl) });
                         }
                         if ui.add_enabled(!is_me, egui::Button::new("\u{E4F8}").small()).on_hover_text(tr("Bỏ khỏi dự án")).clicked() {
                             remove = Some((m.user_id, m.team_id));
@@ -149,13 +166,26 @@ pub fn members_window(app: &mut ViewerApp, ctx: &egui::Context) {
                             Pick::User(id) => (Some(id), None),
                             Pick::Team(id) => (None, Some(id)),
                         };
-                        set = Some(SetProjectMember { user_id, team_id, role });
+                        set = Some(SetProjectMember { user_id, team_id, role, download: None });
                     }
                 }
             });
+            ui.add_space(4.0);
+            ui.label(tr("Mời người ngoài công ty (theo tên đăng nhập của họ):"));
+            ui.horizontal(|ui| {
+                let r = ui.add(egui::TextEdit::singleline(&mut st.invite).hint_text(tr("tên đăng nhập")).desired_width(180.0));
+                let go = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if (ui.add_enabled(st.invite.trim().len() >= 2, egui::Button::new(tr("Tìm"))).clicked() || go) && st.invite.trim().len() >= 2 {
+                    lookup = Some(st.invite.trim().to_owned());
+                }
+            });
+            ui.weak(tr("Tìm thấy thì người đó được chọn ở ô trên: chọn quyền rồi bấm Thêm. Người không có licence Pro chỉ đủ tính năng trong 5 dự án tham gia sớm nhất."));
             ui.weak(tr("Xem: mở, tải file · Sửa: thêm import / xoá file · Quản lý: thêm sửa thành viên, xoá dự án."));
         });
     app.server.members.open = open;
+    if let Some(u) = lookup {
+        app.io.lookup_person(&app.server.settings, project, &u);
+    }
     if let Some(m) = set {
         app.io.set_project_member(&app.server.settings, project, &m);
     }

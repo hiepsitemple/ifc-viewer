@@ -130,12 +130,16 @@ pub struct Directory {
     pub selected_files: Vec<u64>,
     /// Vùng màn hình của từng thư mục ở khung hình trước (để biết file được thả vào đâu).
     folder_rects: Vec<(u64, Rect)>,
+    /// Dự án đang mở không cho tải file xuống (ẩn lệnh "Tải file IFC xuống").
+    pub no_download: bool,
 }
 
 /// Thao tác app thực hiện sau khi vẽ tab (cần GPU / cảnh).
 pub enum DirAction {
     /// Bật/tắt hoặc xếp lại: áp lại phần bị ẩn vào cảnh.
     VisibilityChanged,
+    /// Lưu file IFC ra máy (tải xuống).
+    SaveAs(u64),
     /// Đổi màu / độ trong suốt file, thư mục.
     ColorsChanged,
     /// Chọn file trên máy để thêm vào thư mục (None = ngoài cùng).
@@ -824,6 +828,13 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, can_delete_remot
         ui.close();
     }
     color_menu(ui, Item::File(f.id), f.color, f.transparency, cmds);
+    if !dir.no_download
+        && (f.bytes.is_some() || f.remote.is_some())
+        && ui.button(format!("{} {}", egui_phosphor::fill::DOWNLOAD_SIMPLE, tr("Tải file IFC xuống…"))).clicked()
+    {
+        cmds.push(Cmd::Action(DirAction::SaveAs(f.id)));
+        ui.close();
+    }
     if f.remote.is_some() && ui.button(crate::icons::rich(tr("🕘 Lịch sử phiên bản…"))).clicked() {
         cmds.push(Cmd::Action(DirAction::History(f.id)));
         ui.close();

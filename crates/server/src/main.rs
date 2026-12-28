@@ -149,6 +149,19 @@ pub fn build_router(cfg: Arc<App>) -> Router {
             get(accounts::project_members).put(accounts::set_project_member).delete(accounts::remove_project_member),
         )
         .route(API_PEOPLE, get(accounts::people))
+        .route(api_types::API_PEOPLE_LOOKUP, get(accounts::lookup_person))
+        .route(api_types::API_ADMIN_COMPANIES, get(accounts::admin_companies).post(accounts::admin_create_company))
+        .route(
+            &format!("{}/{{id}}", api_types::API_ADMIN_COMPANIES),
+            patch(accounts::admin_update_company).delete(accounts::admin_delete_company),
+        )
+        .route(&format!("{}/{{id}}", api_types::API_COMPANIES), get(accounts::get_company))
+        .route(&format!("{}/{{id}}/members", api_types::API_COMPANIES), post(accounts::add_company_member))
+        .route(
+            &format!("{}/{{id}}/members/{{user}}", api_types::API_COMPANIES),
+            patch(accounts::set_company_member).delete(accounts::remove_company_member),
+        )
+        .route(&format!("{}/{{id}}/teams", api_types::API_COMPANIES), post(accounts::create_company_team))
         .route(&format!("{API_PROJECTS}/{{id}}/items"), get(accounts::shared_items).post(accounts::create_shared_item))
         .route(
             &format!("{API_PROJECTS}/{{id}}/items/{{item}}"),

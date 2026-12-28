@@ -190,6 +190,12 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
                 });
                 let can_delete = app.server.settings.accounts && app.can_write_remote();
                 let root = directory_root(app);
+                // Dự án trên server có thể không cho tải file xuống (Quản lý dự án đặt cho từng người).
+                let s = &app.server;
+                app.dir.no_download = s.settings.accounts
+                    && s.in_project
+                    && s.local_project.is_none()
+                    && s.projects.iter().find(|p| p.id == s.settings.project).is_some_and(|p| !p.download);
                 let actions = crate::directory::directory_ui(ui, &mut app.dir, &root, loading, can_delete);
                 app.dir_actions.extend(actions);
             }

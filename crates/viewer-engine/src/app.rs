@@ -166,6 +166,8 @@ pub struct ServerState {
     pub new_project_team: Option<i64>,
     pub confirm_delete: Option<ConfirmDelete>,
     pub admin: crate::admin::AdminState,
+    /// Cửa sổ công ty (quản trị công ty / admin hệ thống).
+    pub company: crate::company::CompanyState,
     /// Cửa sổ thành viên dự án (Quản lý dự án).
     pub members: crate::members::MembersState,
     pub teams: crate::members::TeamsState,
@@ -733,7 +735,7 @@ impl ViewerApp {
                         self.egui_ctx.open_url(egui::OpenUrl::new_tab(link.url));
                         self.notify(tr("Đã mở trang thanh toán trong trình duyệt. Thanh toán xong, bấm Làm mới."), false);
                     }
-                    Err(e) => self.notify(trf!("Nâng cấp Premium: {e}"; e = e), true),
+                    Err(e) => self.notify(trf!("Nâng cấp Pro: {e}"; e = e), true),
                 },
                 IoEvent::LoggedIn(r) => {
                     self.server.busy = false;
@@ -886,6 +888,7 @@ impl ViewerApp {
                         (Action::Admin(msg), Ok(())) => {
                             self.notify(msg, false);
                             self.io.admin_teams(&self.server.settings);
+                            self.io.admin_companies(&self.server.settings);
                             self.io.fetch_me(&self.server.settings);
                         }
                         (_, Err(e)) => self.notify(e, true),
@@ -906,6 +909,36 @@ impl ViewerApp {
                 },
                 IoEvent::People(r) => match r {
                     Ok(p) => self.server.members.people = p,
+                    Err(e) => self.notify(e, true),
+                },
+                IoEvent::Lookup(project, r) => match r {
+                    Ok(p) if project == self.server.members.project => {
+                        let st = &mut self.server.members;
+                        if !st.people.users.iter().any(|u| u.id == p.id) {
+                            st.people.users.push(p.clone());
+                        }
+                        st.pick = Some(crate::members::Pick::User(p.id));
+                        st.invite.clear();
+                    }
+                    Ok(_) => {}
+                    Err(e) => self.notify(e, true),
+                },
+                IoEvent::Companies(r) => match r {
+                    Ok(l) => self.server.admin.companies = l.companies,
+                    Err(e) => self.notify(e, true),
+                },
+                IoEvent::Company(r) => match r {
+                    Ok(d) => {
+                        if self.server.company.open == Some(d.company.id) {
+                            self.server.company.detail = Some(d);
+                        }
+                        // Licence / quyền quản trị của chính mình có thể vừa đổi.
+                        self.io.fetch_me(&self.server.settings);
+                        if self.server.admin.open {
+                            self.io.admin_companies(&self.server.settings);
+                            self.io.admin_users(&self.server.settings);
+                        }
+                    }
                     Err(e) => self.notify(e, true),
                 },
                 IoEvent::AdminUser(r) => match r {
@@ -1209,6 +1242,21 @@ impl ViewerApp {
                 }
                 DirAction::Compare(old, new) => self.start_compare(old, new),
                 DirAction::RenameProject(id, name, local) => self.server.rename_project = Some((id, name, local)),
+                DirAction::SaveAs(id) => {
+                    if self.dir.no_download {
+                        continue;
+                    }
+                    if let Some(f) = self.dir.file(id) {
+                        let name = f.display().to_owned();
+                        let name = if name.to_lowercase().ends_with(".ifc") { name } else { format!("{name}.ifc") };
+                        if let Some(bytes) = f.bytes.clone() {
+                            self.io.save_file(&name, bytes.to_vec(), "application/x-step");
+                        } else if let Some(key) = f.remote.clone() {
+                            let (settings, path) = self.server.settings.for_remote(&key);
+                            self.io.save_remote(&settings, path, name);
+                        }
+                    }
+                }
                 DirAction::History(id) => {
                     if let Some(f) = self.dir.file(id) {
                         if let Some(key) = f.remote.clone() {
@@ -2720,6 +2768,7 @@ impl eframe::App for ViewerApp {
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.viewport(ui, frame));
         crate::start::rename_project_window(self, ctx);
         crate::admin::admin_window(self, ctx);
+        crate::company::company_window(self, ctx);
         crate::members::members_window(self, ctx);
         crate::members::teams_window(self, ctx);
         crate::compare::compare_window(self, ctx);

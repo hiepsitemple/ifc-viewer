@@ -39,6 +39,7 @@ pub mod viewcube;
 pub mod views;
 
 mod admin;
+mod company;
 mod members;
 mod shared;
 mod compare;

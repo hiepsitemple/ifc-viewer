@@ -47,6 +47,12 @@ pub enum IoEvent {
     /// Thành viên dự án `0` (sau khi tải hoặc sửa).
     Members(i64, Result<api_types::ProjectMembers, String>),
     People(Result<api_types::People, String>),
+    /// Tìm tài khoản theo tên đăng nhập để mời vào dự án `0`.
+    Lookup(i64, Result<api_types::PersonRef, String>),
+    /// Danh sách công ty (admin hệ thống).
+    Companies(Result<api_types::CompanyList, String>),
+    /// Một công ty và người của nó (sau khi tải hoặc sửa).
+    Company(Result<api_types::CompanyDetail, String>),
     /// Ghi chú / view dùng chung của dự án.
     SharedItems(i64, Result<api_types::SharedItems, String>),
     /// Đã tạo mục (id trong máy `local`).
@@ -368,6 +374,16 @@ impl Io {
         });
     }
 
+    /// Tải file `path` từ NAS rồi lưu ra máy (hộp thoại lưu / tải xuống của trình duyệt).
+    pub fn save_remote(&self, s: &ServerSettings, path: &str, name: String) {
+        let io = self.clone();
+        ehttp::fetch(s.request("GET", &s.file_path(path), Vec::new()), move |r| match r {
+            Ok(r) if r.ok => io.save_file(&name, r.bytes, "application/x-step"),
+            Ok(r) => io.send(IoEvent::Error(trf!("Tải file lỗi: HTTP {} {}", r.status, r.status_text))),
+            Err(e) => io.send(IoEvent::Error(trf!("Tải file lỗi: {e}"; e = e))),
+        });
+    }
+
     /// Tải file `path` về chỉ để giữ trong máy (không mở).
     pub fn fetch_to_store(&self, s: &ServerSettings, path: &str) {
         let io = self.clone();
@@ -485,7 +501,7 @@ impl Io {
         ehttp::fetch(s.json(ehttp::Method::POST, api_types::API_SIGNUP, body), move |r| io.send(IoEvent::LoggedIn(parse_json(r))));
     }
 
-    /// Link thanh toán để nâng cấp Premium.
+    /// Link thanh toán để nâng cấp Pro.
     pub fn upgrade(&self, s: &ServerSettings) {
         let io = self.clone();
         ehttp::fetch(s.request("POST", api_types::API_UPGRADE, Vec::new()), move |r| io.send(IoEvent::Upgrade(parse_json(r))));
@@ -688,6 +704,58 @@ impl Io {
     pub fn people(&self, s: &ServerSettings) {
         let io = self.clone();
         ehttp::fetch(s.request("GET", api_types::API_PEOPLE, Vec::new()), move |r| io.send(IoEvent::People(parse_json(r))));
+    }
+
+    pub fn lookup_person(&self, s: &ServerSettings, project: i64, username: &str) {
+        let io = self.clone();
+        let path = format!("{}?username={}", api_types::API_PEOPLE_LOOKUP, api_types::encode_path(username.trim()));
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| io.send(IoEvent::Lookup(project, parse_json(r))));
+    }
+
+    // ---- Công ty ----
+
+    pub fn admin_companies(&self, s: &ServerSettings) {
+        let io = self.clone();
+        ehttp::fetch(s.request("GET", api_types::API_ADMIN_COMPANIES, Vec::new()), move |r| io.send(IoEvent::Companies(parse_json(r))));
+    }
+
+    pub fn admin_create_company(&self, s: &ServerSettings, c: &api_types::NewCompany) {
+        self.admin_done(s.json(ehttp::Method::POST, api_types::API_ADMIN_COMPANIES, c), tr("Đã tạo công ty"));
+    }
+
+    pub fn admin_update_company(&self, s: &ServerSettings, id: i64, c: &api_types::UpdateCompany) {
+        let path = format!("{}/{id}", api_types::API_ADMIN_COMPANIES);
+        self.admin_done(s.json(ehttp::Method::PATCH, &path, c), tr("Đã lưu công ty"));
+    }
+
+    pub fn admin_delete_company(&self, s: &ServerSettings, id: i64) {
+        self.admin_done(s.request("DELETE", &format!("{}/{id}", api_types::API_ADMIN_COMPANIES), Vec::new()), tr("Đã xoá công ty"));
+    }
+
+    fn company_req(&self, req: ehttp::Request) {
+        let io = self.clone();
+        ehttp::fetch(req, move |r| io.send(IoEvent::Company(parse_json(r))));
+    }
+
+    pub fn company(&self, s: &ServerSettings, id: i64) {
+        self.company_req(s.request("GET", &format!("{}/{id}", api_types::API_COMPANIES), Vec::new()));
+    }
+
+    pub fn company_add(&self, s: &ServerSettings, id: i64, m: &api_types::AddCompanyMember) {
+        self.company_req(s.json(ehttp::Method::POST, &format!("{}/{id}/members", api_types::API_COMPANIES), m));
+    }
+
+    pub fn company_set(&self, s: &ServerSettings, id: i64, user: i64, m: &api_types::SetCompanyMember) {
+        self.company_req(s.json(ehttp::Method::PATCH, &format!("{}/{id}/members/{user}", api_types::API_COMPANIES), m));
+    }
+
+    pub fn company_remove(&self, s: &ServerSettings, id: i64, user: i64) {
+        self.company_req(s.request("DELETE", &format!("{}/{id}/members/{user}", api_types::API_COMPANIES), Vec::new()));
+    }
+
+    pub fn company_team(&self, s: &ServerSettings, id: i64, name: &str) {
+        let body = api_types::NewTeam { name: name.trim().to_owned() };
+        self.company_req(s.json(ehttp::Method::POST, &format!("{}/{id}/teams", api_types::API_COMPANIES), &body));
     }
 }
 

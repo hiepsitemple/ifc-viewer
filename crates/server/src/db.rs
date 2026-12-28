@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use api_types::{
-    ApiToken, CreatedApiToken, ErectionMark, ShareLink, ShareScope, Stage,
+    ApiToken, CompanyInfo, CompanyMember, CompanyRef, CreatedApiToken, ErectionMark, ShareLink, ShareScope, Stage,
     People, PersonRef, ProjectInfo, ProjectKind, ProjectLayout, ProjectMember, Role, SharedItem, TeamInfo, TeamMember, TeamRef, UserInfo,
 };
 use argon2::password_hash::phc::PasswordHash;
@@ -22,6 +22,13 @@ pub const MIN_PASSWORD: usize = 8;
 
 const SCHEMA: &str = r#"
 PRAGMA foreign_keys = ON;
+-- Công ty: mua licence Pro cho người của mình.
+CREATE TABLE IF NOT EXISTS companies (
+    id       INTEGER PRIMARY KEY,
+    name     TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    licenses INTEGER NOT NULL DEFAULT 0,
+    created  INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS users (
     id            INTEGER PRIMARY KEY,
     username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -137,7 +144,11 @@ fn sha256_hex(t: &str) -> String {
 /// Phiên bản dữ liệu (PRAGMA user_version).
 /// 1: dự án nhóm không còn mở cho cả nhóm; chỉ thành viên dự án mới thấy.
 /// 2: gói Premium, email, khách hàng Stripe; người tạo dự án (tính hạn mức gói miễn phí).
-const DB_VERSION: i64 = 2;
+/// 3: công ty và licence Pro; mỗi nhóm cũ thành một công ty; quyền tải xuống, ngày tham gia dự án.
+const DB_VERSION: i64 = 3;
+
+/// Số dự án tham gia sớm nhất người không có licence được dùng đủ tính năng (mặc định).
+pub const DEFAULT_FREE_PROJECTS: u32 = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DbError {
@@ -157,6 +168,11 @@ fn invalid<T>(msg: impl Into<String>) -> DbResult<T> {
 
 pub fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Giờ unix tính bằng mili giây (thứ tự tham gia dự án: phân biệt được hai lần trong cùng một giây).
+fn now_ms() -> i64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
 /// Băm mật khẩu bằng Argon2id (muối ngẫu nhiên). Chậm cố ý (~0,1 s): gọi trong `spawn_blocking`.
@@ -230,6 +246,7 @@ impl CurrentUser {
             is_admin: false,
             disabled: false,
             premium: false,
+            company: None,
         };
         Self { info, token, kind: AuthKind::Share(scope) }
     }
@@ -247,6 +264,8 @@ pub struct ProjectRow {
 
 pub struct Db {
     conn: Mutex<Connection>,
+    /// Gói Free: số dự án tham gia sớm nhất được dùng đủ tính năng.
+    free_limit: std::sync::atomic::AtomicU32,
 }
 
 fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserInfo> {
@@ -257,11 +276,60 @@ fn user_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<UserInfo> {
         is_admin: r.get::<_, i64>(3)? != 0,
         disabled: r.get::<_, i64>(4)? != 0,
         premium: r.get::<_, i64>(5)? != 0,
+        company: r.get(6)?,
     })
 }
 
-const USER_COLS: &str = "id, username, display_name, is_admin, disabled, premium";
-const USER_COLS_U: &str = "u.id, u.username, u.display_name, u.is_admin, u.disabled, u.premium";
+/// Cột của [`UserInfo`]: `premium` là có licence Pro (mua riêng hoặc công ty gán).
+const USER_COLS: &str = "id, username, display_name, is_admin, disabled, (premium OR (pro AND company_id IS NOT NULL)),
+    (SELECT name FROM companies c WHERE c.id = users.company_id)";
+const USER_COLS_U: &str = "u.id, u.username, u.display_name, u.is_admin, u.disabled, (u.premium OR (u.pro AND u.company_id IS NOT NULL)),
+    (SELECT name FROM companies c WHERE c.id = u.company_id)";
+
+/// Phiên bản 3: thêm công ty và licence. Mỗi nhóm cũ thành một công ty cùng tên; thành viên
+/// nhóm vào công ty đó và được gán licence Pro (số licence = số người), nên không ai mất quyền.
+/// Admin trước đây là Quản lý mọi dự án nhóm: ghi thành thành viên dự án để giữ quyền đó (từ
+/// nay admin hệ thống không tự thấy dự án của công ty).
+fn migrate_companies(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "ALTER TABLE users ADD COLUMN company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL;
+         ALTER TABLE users ADD COLUMN company_admin INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE users ADD COLUMN pro INTEGER NOT NULL DEFAULT 0;
+         ALTER TABLE teams ADD COLUMN company_id INTEGER REFERENCES companies(id) ON DELETE SET NULL;
+         ALTER TABLE project_members ADD COLUMN download INTEGER NOT NULL DEFAULT 1;
+         ALTER TABLE project_members ADD COLUMN added INTEGER NOT NULL DEFAULT 0;
+         UPDATE project_members SET added = 1000 * COALESCE((SELECT created FROM projects p WHERE p.id = project_members.project_id), 0);",
+    )?;
+    let teams: Vec<(i64, String, i64)> = {
+        let mut st = conn.prepare("SELECT id, name, created FROM teams ORDER BY id")?;
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<Result<_, _>>()?
+    };
+    for (team, name, created) in teams {
+        conn.execute("INSERT OR IGNORE INTO companies (name, licenses, created) VALUES (?1, 0, ?2)", params![name, created])?;
+        let company: i64 = conn.query_row("SELECT id FROM companies WHERE name = ?1", [&name], |r| r.get(0))?;
+        conn.execute("UPDATE teams SET company_id = ?1 WHERE id = ?2", params![company, team])?;
+        conn.execute(
+            "UPDATE users SET company_id = ?1, pro = 1
+             WHERE company_id IS NULL AND id IN (SELECT user_id FROM team_members WHERE team_id = ?2)",
+            params![company, team],
+        )?;
+        conn.execute(
+            "UPDATE users SET company_admin = 1
+             WHERE company_id = ?1 AND id IN (SELECT user_id FROM team_members WHERE team_id = ?2 AND role = 'manager')",
+            params![company, team],
+        )?;
+        conn.execute(
+            "UPDATE companies SET licenses = (SELECT COUNT(*) FROM users WHERE company_id = ?1 AND pro = 1) WHERE id = ?1",
+            [company],
+        )?;
+    }
+    conn.execute(
+        "INSERT OR IGNORE INTO project_members (project_id, user_id, role, added)
+         SELECT p.id, u.id, 'manager', 1000 * p.created FROM projects p, users u WHERE p.owner_team IS NOT NULL AND u.is_admin = 1",
+        [],
+    )?;
+    Ok(())
+}
 
 impl Db {
     pub fn open(path: &Path) -> anyhow::Result<Self> {
@@ -308,8 +376,11 @@ impl Db {
                     (SELECT MIN(user_id) FROM project_members m WHERE m.project_id = projects.id AND m.role = 'manager'));",
             )?;
         }
+        if !has("users", "company_id")? {
+            migrate_companies(&conn)?;
+        }
         conn.pragma_update(None, "user_version", DB_VERSION)?;
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self { conn: Mutex::new(conn), free_limit: DEFAULT_FREE_PROJECTS.into() })
     }
 
     fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {
@@ -336,7 +407,7 @@ impl Db {
             params![username, display, password_hash, is_admin as i64, now()],
         )?;
         let id = conn.last_insert_rowid();
-        Ok(UserInfo { id, username: username.to_owned(), display_name: display.to_owned(), is_admin, disabled: false, premium: false })
+        Ok(UserInfo { id, username: username.to_owned(), display_name: display.to_owned(), is_admin, disabled: false, premium: false, company: None })
     }
 
     pub fn set_email(&self, id: i64, email: Option<&str>) -> DbResult<()> {
@@ -376,7 +447,7 @@ impl Db {
         Ok(self
             .conn()
             .query_row(&format!("SELECT {USER_COLS}, password_hash FROM users WHERE username = ?1"), [username], |r| {
-                Ok((user_from_row(r)?, r.get::<_, String>(6)?))
+                Ok((user_from_row(r)?, r.get::<_, String>(7)?))
             })
             .optional()?)
     }
@@ -470,8 +541,10 @@ impl Db {
         Ok(self
             .conn()
             .query_row(
-                "SELECT u.id, u.username, u.display_name, u.is_admin, u.disabled, u.premium FROM sessions s
-                 JOIN users u ON u.id = s.user_id WHERE s.token = ?1 AND s.expires >= ?2 AND u.disabled = 0",
+                &format!(
+                    "SELECT {USER_COLS_U} FROM sessions s
+                     JOIN users u ON u.id = s.user_id WHERE s.token = ?1 AND s.expires >= ?2 AND u.disabled = 0"
+                ),
                 params![token, now()],
                 user_from_row,
             )
@@ -518,9 +591,15 @@ impl Db {
     pub fn set_member(&self, team_id: i64, user_id: i64, role: Role) -> DbResult<()> {
         self.user(user_id)?;
         let conn = self.conn();
-        let team: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM teams WHERE id = ?1)", [team_id], |r| r.get(0))?;
-        if !team {
-            return Err(DbError::NotFound);
+        let team: Option<Option<i64>> =
+            conn.query_row("SELECT company_id FROM teams WHERE id = ?1", [team_id], |r| r.get(0)).optional()?;
+        let Some(team_company) = team else { return Err(DbError::NotFound) };
+        // Nhóm của công ty: chỉ người trong công ty đó.
+        if let Some(c) = team_company {
+            let theirs: Option<i64> = conn.query_row("SELECT company_id FROM users WHERE id = ?1", [user_id], |r| r.get(0))?;
+            if theirs != Some(c) {
+                return invalid("chỉ thêm được người trong cùng công ty vào nhóm");
+            }
         }
         conn.execute(
             "INSERT INTO team_members (team_id, user_id, role) VALUES (?1, ?2, ?3)
@@ -583,6 +662,211 @@ impl Db {
         Ok(r.and_then(|r| Role::parse(&r)))
     }
 
+    // ---- Công ty ----
+
+    pub fn create_company(&self, name: &str, licenses: u32) -> DbResult<CompanyInfo> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 80 {
+            return invalid("tên công ty 1–80 ký tự");
+        }
+        let conn = self.conn();
+        let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM companies WHERE name = ?1)", [name], |r| r.get(0))?;
+        if exists {
+            return invalid("tên công ty đã có");
+        }
+        conn.execute("INSERT INTO companies (name, licenses, created) VALUES (?1, ?2, ?3)", params![name, licenses, now()])?;
+        let id = conn.last_insert_rowid();
+        drop(conn);
+        self.company(id)
+    }
+
+    const COMPANY_COLS: &str = "c.id, c.name, c.licenses,
+        (SELECT COUNT(*) FROM users u WHERE u.company_id = c.id AND u.pro = 1),
+        (SELECT COUNT(*) FROM users u WHERE u.company_id = c.id)";
+
+    fn company_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<CompanyInfo> {
+        Ok(CompanyInfo {
+            id: r.get(0)?,
+            name: r.get(1)?,
+            licenses: r.get::<_, i64>(2)?.max(0) as u32,
+            used: r.get::<_, i64>(3)? as u32,
+            members: r.get::<_, i64>(4)? as u32,
+        })
+    }
+
+    pub fn company(&self, id: i64) -> DbResult<CompanyInfo> {
+        self.conn()
+            .query_row(&format!("SELECT {} FROM companies c WHERE c.id = ?1", Self::COMPANY_COLS), [id], Self::company_row)
+            .optional()?
+            .ok_or(DbError::NotFound)
+    }
+
+    pub fn companies(&self) -> DbResult<Vec<CompanyInfo>> {
+        let conn = self.conn();
+        let mut st = conn.prepare(&format!("SELECT {} FROM companies c ORDER BY c.name COLLATE NOCASE", Self::COMPANY_COLS))?;
+        let rows = st.query_map([], Self::company_row)?.collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Đổi tên / số licence. Không giảm số licence xuống dưới số đã gán.
+    pub fn update_company(&self, id: i64, name: Option<&str>, licenses: Option<u32>) -> DbResult<CompanyInfo> {
+        let c = self.company(id)?;
+        if let Some(n) = licenses {
+            if n < c.used {
+                return invalid(format!("công ty đang gán {} licence: gỡ licence của người dùng trước khi giảm xuống {n}", c.used));
+            }
+            self.conn().execute("UPDATE companies SET licenses = ?1 WHERE id = ?2", params![n, id])?;
+        }
+        if let Some(name) = name.map(str::trim) {
+            if name.is_empty() || name.chars().count() > 80 {
+                return invalid("tên công ty 1–80 ký tự");
+            }
+            let conn = self.conn();
+            let taken: bool =
+                conn.query_row("SELECT EXISTS(SELECT 1 FROM companies WHERE name = ?1 AND id != ?2)", params![name, id], |r| r.get(0))?;
+            if taken {
+                return invalid("tên công ty đã có");
+            }
+            conn.execute("UPDATE companies SET name = ?1 WHERE id = ?2", params![name, id])?;
+        }
+        self.company(id)
+    }
+
+    /// Xoá công ty đã không còn người và nhóm.
+    pub fn delete_company(&self, id: i64) -> DbResult<()> {
+        let c = self.company(id)?;
+        let teams: i64 = self.conn().query_row("SELECT COUNT(*) FROM teams WHERE company_id = ?1", [id], |r| r.get(0))?;
+        if c.members > 0 || teams > 0 {
+            return invalid(format!("công ty còn {} người và {teams} nhóm: gỡ hết trước khi xoá", c.members));
+        }
+        self.conn().execute("DELETE FROM companies WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Công ty của một người (và có là quản trị công ty không).
+    pub fn company_of(&self, user: i64) -> DbResult<Option<CompanyRef>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT c.id, c.name, u.company_admin FROM users u JOIN companies c ON c.id = u.company_id WHERE u.id = ?1",
+                [user],
+                |r| Ok(CompanyRef { id: r.get(0)?, name: r.get(1)?, admin: r.get::<_, i64>(2)? != 0 }),
+            )
+            .optional()?)
+    }
+
+    pub fn company_members(&self, id: i64) -> DbResult<Vec<CompanyMember>> {
+        let conn = self.conn();
+        let mut st = conn.prepare(
+            "SELECT id, username, display_name, pro, company_admin FROM users WHERE company_id = ?1 ORDER BY username COLLATE NOCASE",
+        )?;
+        let rows = st
+            .query_map([id], |r| {
+                Ok(CompanyMember {
+                    user_id: r.get(0)?,
+                    username: r.get(1)?,
+                    display_name: r.get(2)?,
+                    pro: r.get::<_, i64>(3)? != 0,
+                    admin: r.get::<_, i64>(4)? != 0,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    pub fn company_teams(&self, id: i64) -> DbResult<Vec<TeamRef>> {
+        let conn = self.conn();
+        let mut st = conn.prepare("SELECT id, name FROM teams WHERE company_id = ?1 ORDER BY name COLLATE NOCASE")?;
+        let rows = st.query_map([id], |r| Ok(TeamRef { id: r.get(0)?, name: r.get(1)? }))?.collect::<Result<_, _>>()?;
+        Ok(rows)
+    }
+
+    /// Đưa một tài khoản chưa thuộc công ty nào vào công ty `id`.
+    pub fn add_company_member(&self, id: i64, user: i64, pro: bool) -> DbResult<()> {
+        self.company(id)?;
+        let current: Option<i64> = self
+            .conn()
+            .query_row("SELECT company_id FROM users WHERE id = ?1", [user], |r| r.get(0))
+            .optional()?
+            .ok_or(DbError::NotFound)?;
+        if pro {
+            self.check_free_licence(id)?;
+        }
+        match current {
+            Some(c) if c == id => {}
+            Some(_) => return invalid("tài khoản này đã thuộc một công ty khác"),
+            None => {
+                self.conn().execute("UPDATE users SET company_id = ?1, pro = 0, company_admin = 0 WHERE id = ?2", params![id, user])?;
+            }
+        }
+        if pro {
+            self.set_company_member(id, user, Some(true), None)?;
+        }
+        Ok(())
+    }
+
+    /// Lỗi nếu công ty `id` đã gán hết licence.
+    pub fn check_free_licence(&self, id: i64) -> DbResult<()> {
+        let c = self.company(id)?;
+        if c.used >= c.licenses {
+            return invalid(format!("hết licence: công ty đã gán {}/{} licence Pro", c.used, c.licenses));
+        }
+        Ok(())
+    }
+
+    /// Gán / gỡ licence Pro, quyền quản trị công ty. Gán licence thì phải còn licence trống.
+    pub fn set_company_member(&self, id: i64, user: i64, pro: Option<bool>, admin: Option<bool>) -> DbResult<()> {
+        let conn = self.conn();
+        let row: Option<(Option<i64>, i64)> =
+            conn.query_row("SELECT company_id, pro FROM users WHERE id = ?1", [user], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        let Some((company, has_pro)) = row else { return Err(DbError::NotFound) };
+        if company != Some(id) {
+            return Err(DbError::NotFound);
+        }
+        if pro == Some(true) && has_pro == 0 {
+            let (licenses, used): (i64, i64) = conn.query_row(
+                "SELECT licenses, (SELECT COUNT(*) FROM users WHERE company_id = ?1 AND pro = 1) FROM companies WHERE id = ?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            if used >= licenses {
+                return invalid(format!("hết licence: công ty đã gán {used}/{licenses} licence Pro"));
+            }
+        }
+        if let Some(p) = pro {
+            conn.execute("UPDATE users SET pro = ?1 WHERE id = ?2", params![p as i64, user])?;
+        }
+        if let Some(a) = admin {
+            conn.execute("UPDATE users SET company_admin = ?1 WHERE id = ?2", params![a as i64, user])?;
+        }
+        Ok(())
+    }
+
+    /// Đưa một người ra khỏi công ty: bỏ licence, quyền quản trị và khỏi các nhóm của công ty.
+    pub fn remove_company_member(&self, id: i64, user: i64) -> DbResult<()> {
+        let conn = self.conn();
+        let n = conn.execute(
+            "UPDATE users SET company_id = NULL, pro = 0, company_admin = 0 WHERE id = ?1 AND company_id = ?2",
+            params![user, id],
+        )?;
+        if n == 0 {
+            return Err(DbError::NotFound);
+        }
+        conn.execute(
+            "DELETE FROM team_members WHERE user_id = ?1 AND team_id IN (SELECT id FROM teams WHERE company_id = ?2)",
+            params![user, id],
+        )?;
+        Ok(())
+    }
+
+    /// Nhóm mới thuộc công ty `id`.
+    pub fn create_company_team(&self, id: i64, name: &str) -> DbResult<TeamInfo> {
+        self.company(id)?;
+        let team = self.create_team(name)?;
+        self.conn().execute("UPDATE teams SET company_id = ?1 WHERE id = ?2", params![id, team.id])?;
+        Ok(team)
+    }
+
     // ---- Dự án ----
 
     pub fn create_project(&self, name: &str, owner_user: Option<i64>, owner_team: Option<i64>) -> DbResult<ProjectRow> {
@@ -638,11 +922,88 @@ impl Db {
     /// cho chính người đó hoặc cho một nhóm người đó thuộc về (lấy quyền cao nhất). Thuộc
     /// nhóm chủ dự án thôi thì chưa đủ để thấy dự án.
     pub fn role_in(&self, user: &UserInfo, p: &ProjectRow) -> DbResult<Option<Role>> {
+        let Some(role) = self.granted_role(user, p)? else { return Ok(None) };
+        Ok(Some(if self.limited(user, p.id)? { Role::Viewer } else { role }))
+    }
+
+    /// Đặt số dự án gói Free được dùng đủ tính năng.
+    pub fn set_free_limit(&self, n: u32) {
+        self.free_limit.store(n, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Người có licence Pro (hoặc admin hệ thống): không bị giới hạn số dự án.
+    fn unlimited(user: &UserInfo) -> bool {
+        user.id < 0 || user.premium || user.is_admin
+    }
+
+    /// Gói Free: các dự án (tối đa N) tham gia sớm nhất, được dùng đủ tính năng.
+    pub fn full_projects(&self, user: i64) -> DbResult<Vec<i64>> {
+        let n = self.free_limit.load(std::sync::atomic::Ordering::Relaxed);
+        let conn = self.conn();
+        let mut st = conn.prepare_cached(
+            "SELECT pid FROM (
+                SELECT id AS pid, 1000 * created AS t FROM projects WHERE owner_user = ?1
+                UNION ALL
+                SELECT project_id, added FROM project_members
+                WHERE user_id = ?1 OR team_id IN (SELECT team_id FROM team_members WHERE user_id = ?1)
+             ) GROUP BY pid ORDER BY MIN(t), pid LIMIT ?2",
+        )?;
+        let ids = st.query_map(params![user, n], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        Ok(ids)
+    }
+
+    /// Dự án này bị hạ về Xem vì người dùng không có licence và đã tham gia quá N dự án.
+    pub fn limited(&self, user: &UserInfo, project: i64) -> DbResult<bool> {
+        if Self::unlimited(user) {
+            return Ok(false);
+        }
+        Ok(!self.full_projects(user.id)?.contains(&project))
+    }
+
+    /// Công ty của nhóm (None: nhóm cũ không thuộc công ty nào).
+    fn team_company(&self, team: Option<i64>) -> DbResult<Option<i64>> {
+        let Some(t) = team else { return Ok(None) };
+        Ok(self.conn().query_row("SELECT company_id FROM teams WHERE id = ?1", [t], |r| r.get(0)).optional()?.flatten())
+    }
+
+    /// Được tải file IFC của dự án xuống máy. Quyền ghi riêng cho người đó được ưu tiên hơn
+    /// quyền ghi cho nhóm của họ.
+    pub fn can_download(&self, user: &UserInfo, p: &ProjectRow) -> DbResult<bool> {
+        if user.id < 0 || p.owner_user == Some(user.id) {
+            return Ok(true);
+        }
+        let conn = self.conn();
+        let own: Option<i64> = conn
+            .query_row(
+                "SELECT download FROM project_members WHERE project_id = ?1 AND user_id = ?2",
+                params![p.id, user.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(d) = own {
+            return Ok(d != 0);
+        }
+        let team: Option<i64> = conn.query_row(
+            "SELECT MAX(download) FROM project_members WHERE project_id = ?1
+             AND team_id IN (SELECT team_id FROM team_members WHERE user_id = ?2)",
+            params![p.id, user.id],
+            |r| r.get(0),
+        )?;
+        Ok(team.is_none_or(|d| d != 0))
+    }
+
+    /// Quyền được cấp trong dự án (chưa xét giới hạn gói Free).
+    pub fn granted_role(&self, user: &UserInfo, p: &ProjectRow) -> DbResult<Option<Role>> {
         // Khách xem qua link chia sẻ: id âm = -(dự án được chia sẻ), chỉ được Xem.
         if user.id < 0 {
             return Ok((p.id == -user.id).then_some(Role::Viewer));
         }
-        if p.owner_user == Some(user.id) || (user.is_admin && p.owner_user.is_none()) {
+        if p.owner_user == Some(user.id) {
+            return Ok(Some(Role::Manager));
+        }
+        // Admin hệ thống: Quản lý dự án của nhóm cũ không thuộc công ty nào. Dự án của công ty
+        // thì không tự thấy (trừ khi được mời).
+        if user.is_admin && p.owner_user.is_none() && self.team_company(p.owner_team)?.is_none() {
             return Ok(Some(Role::Manager));
         }
         let conn = self.conn();
@@ -671,11 +1032,11 @@ impl Db {
         let mut out = Vec::new();
         if let Some(owner) = p.owner_user {
             let u = self.user(owner)?;
-            out.push(ProjectMember { user_id: Some(u.id), team_id: None, name: u.display_name, role: Role::Manager, fixed: true });
+            out.push(ProjectMember { user_id: Some(u.id), team_id: None, name: u.display_name, role: Role::Manager, fixed: true, download: true });
         }
         let conn = self.conn();
         let mut st = conn.prepare(
-            "SELECT m.user_id, m.team_id, COALESCE(u.display_name || ' (' || u.username || ')', t.name), m.role
+            "SELECT m.user_id, m.team_id, COALESCE(u.display_name || ' (' || u.username || ')', t.name), m.role, m.download
              FROM project_members m LEFT JOIN users u ON u.id = m.user_id LEFT JOIN teams t ON t.id = m.team_id
              WHERE m.project_id = ?1 ORDER BY m.team_id IS NOT NULL, 3 COLLATE NOCASE",
         )?;
@@ -686,6 +1047,7 @@ impl Db {
                 name: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                 role: Role::parse(&r.get::<_, String>(3)?).unwrap_or(Role::Viewer),
                 fixed: false,
+                download: r.get::<_, i64>(4)? != 0,
             })
         })?;
         for m in rows {
@@ -699,14 +1061,17 @@ impl Db {
     }
 
     /// Thêm hoặc đổi quyền một người / một nhóm trong dự án.
-    pub fn set_project_member(&self, project: i64, user: Option<i64>, team: Option<i64>, role: Role) -> DbResult<()> {
+    /// `download`: None giữ như cũ (người / nhóm mới: được tải xuống).
+    pub fn set_project_member(&self, project: i64, user: Option<i64>, team: Option<i64>, role: Role, download: Option<bool>) -> DbResult<()> {
+        let download = download.map(i64::from);
         match (user, team) {
             (Some(u), None) => {
                 self.user(u)?;
                 self.conn().execute(
-                    "INSERT INTO project_members (project_id, user_id, role) VALUES (?1, ?2, ?3)
-                     ON CONFLICT(project_id, user_id) WHERE user_id IS NOT NULL DO UPDATE SET role = excluded.role",
-                    params![project, u, role.as_str()],
+                    "INSERT INTO project_members (project_id, user_id, role, download, added) VALUES (?1, ?2, ?3, COALESCE(?4, 1), ?5)
+                     ON CONFLICT(project_id, user_id) WHERE user_id IS NOT NULL
+                     DO UPDATE SET role = excluded.role, download = COALESCE(?4, download)",
+                    params![project, u, role.as_str(), download, now_ms()],
                 )?;
             }
             (None, Some(t)) => {
@@ -716,9 +1081,10 @@ impl Db {
                     return Err(DbError::NotFound);
                 }
                 conn.execute(
-                    "INSERT INTO project_members (project_id, team_id, role) VALUES (?1, ?2, ?3)
-                     ON CONFLICT(project_id, team_id) WHERE team_id IS NOT NULL DO UPDATE SET role = excluded.role",
-                    params![project, t, role.as_str()],
+                    "INSERT INTO project_members (project_id, team_id, role, download, added) VALUES (?1, ?2, ?3, COALESCE(?4, 1), ?5)
+                     ON CONFLICT(project_id, team_id) WHERE team_id IS NOT NULL
+                     DO UPDATE SET role = excluded.role, download = COALESCE(?4, download)",
+                    params![project, t, role.as_str(), download, now_ms()],
                 )?;
             }
             _ => return invalid("chọn đúng một người hoặc một nhóm"),
@@ -838,15 +1204,40 @@ impl Db {
     }
 
     /// Mọi tài khoản đang hoạt động và mọi nhóm (chỉ tên), để chọn thành viên dự án.
-    pub fn people(&self) -> DbResult<People> {
+    /// Người và nhóm `me` được chọn khi thêm thành viên dự án: người và nhóm cùng công ty
+    /// (admin hệ thống: tất cả). Người ngoài công ty thì mời theo tên đăng nhập ([`Self::lookup_user`]).
+    pub fn people(&self, me: &UserInfo) -> DbResult<People> {
         let conn = self.conn();
-        let mut st = conn.prepare("SELECT id, username, display_name FROM users WHERE disabled = 0 ORDER BY username COLLATE NOCASE")?;
-        let users = st
-            .query_map([], |r| Ok(PersonRef { id: r.get(0)?, username: r.get(1)?, display_name: r.get(2)? }))?
-            .collect::<Result<_, _>>()?;
-        let mut st = conn.prepare("SELECT id, name FROM teams ORDER BY name COLLATE NOCASE")?;
-        let teams = st.query_map([], |r| Ok(TeamRef { id: r.get(0)?, name: r.get(1)? }))?.collect::<Result<_, _>>()?;
+        let company: Option<i64> =
+            conn.query_row("SELECT company_id FROM users WHERE id = ?1", [me.id], |r| r.get(0)).optional()?.flatten();
+        let person = |r: &rusqlite::Row<'_>| Ok(PersonRef { id: r.get(0)?, username: r.get(1)?, display_name: r.get(2)? });
+        let team = |r: &rusqlite::Row<'_>| Ok(TeamRef { id: r.get(0)?, name: r.get(1)? });
+        let (users, teams) = if me.is_admin {
+            let mut st = conn.prepare("SELECT id, username, display_name FROM users WHERE disabled = 0 ORDER BY username COLLATE NOCASE")?;
+            let users = st.query_map([], person)?.collect::<Result<_, _>>()?;
+            let mut st = conn.prepare("SELECT id, name FROM teams ORDER BY name COLLATE NOCASE")?;
+            (users, st.query_map([], team)?.collect::<Result<_, _>>()?)
+        } else if let Some(c) = company {
+            let mut st = conn.prepare(
+                "SELECT id, username, display_name FROM users WHERE disabled = 0 AND company_id = ?1 ORDER BY username COLLATE NOCASE",
+            )?;
+            let users = st.query_map([c], person)?.collect::<Result<_, _>>()?;
+            let mut st = conn.prepare("SELECT id, name FROM teams WHERE company_id = ?1 ORDER BY name COLLATE NOCASE")?;
+            (users, st.query_map([c], team)?.collect::<Result<_, _>>()?)
+        } else {
+            (Vec::new(), Vec::new())
+        };
         Ok(People { users, teams })
+    }
+
+    /// Một tài khoản đang hoạt động, đúng tên đăng nhập (không phân biệt hoa thường).
+    pub fn lookup_user(&self, username: &str) -> DbResult<Option<PersonRef>> {
+        Ok(self
+            .conn()
+            .query_row("SELECT id, username, display_name FROM users WHERE username = ?1 AND disabled = 0", [username.trim()], |r| {
+                Ok(PersonRef { id: r.get(0)?, username: r.get(1)?, display_name: r.get(2)? })
+            })
+            .optional()?)
     }
 
     /// Các dự án `user` xem được.
@@ -869,14 +1260,18 @@ impl Db {
             })?
             .collect::<Result<_, _>>()?
         };
+        let full = if Self::unlimited(user) { None } else { Some(self.full_projects(user.id)?) };
         let mut out = Vec::new();
         for (p, user_name, team_name, image_updated) in rows {
-            let Some(role) = self.role_in(user, &p)? else { continue };
+            let Some(granted) = self.granted_role(user, &p)? else { continue };
+            let limited = full.as_ref().is_some_and(|f| !f.contains(&p.id));
+            let role = if limited { Role::Viewer } else { granted };
+            let download = self.can_download(user, &p)?;
             let (kind, owner) = match (p.owner_team, team_name) {
                 (Some(_), Some(t)) => (ProjectKind::Team, t),
                 _ => (ProjectKind::Personal, user_name.unwrap_or_else(|| "?".into())),
             };
-            out.push(ProjectInfo { id: p.id, name: p.name, kind, owner, team_id: p.owner_team, role, image_updated });
+            out.push(ProjectInfo { id: p.id, name: p.name, kind, owner, team_id: p.owner_team, role, image_updated, limited, download });
         }
         Ok(out)
     }
@@ -1081,6 +1476,163 @@ mod tests {
     }
 
     #[test]
+    fn company_licences_are_counted() {
+        let db = Db::open_in_memory().unwrap();
+        let (an, binh, chi) = (user(&db, "an", false), user(&db, "binh", false), user(&db, "chi", false));
+        let c = db.create_company("Steeleom", 2).unwrap();
+        for u in [&an, &binh, &chi] {
+            db.add_company_member(c.id, u.id, false).unwrap();
+        }
+        db.set_company_member(c.id, an.id, Some(true), Some(true)).unwrap();
+        db.set_company_member(c.id, binh.id, Some(true), None).unwrap();
+        // Hết licence.
+        assert!(db.set_company_member(c.id, chi.id, Some(true), None).is_err());
+        assert_eq!(db.company(c.id).unwrap().used, 2);
+        assert!(db.user(binh.id).unwrap().premium);
+        assert_eq!(db.user(binh.id).unwrap().company.as_deref(), Some("Steeleom"));
+        assert!(!db.user(chi.id).unwrap().premium);
+        assert!(db.company_of(an.id).unwrap().unwrap().admin);
+        // Không giảm dưới số đã gán; gỡ người thì trả licence.
+        assert!(db.update_company(c.id, None, Some(1)).is_err());
+        db.remove_company_member(c.id, binh.id).unwrap();
+        assert!(!db.user(binh.id).unwrap().premium);
+        db.set_company_member(c.id, chi.id, Some(true), None).unwrap();
+        // Người đã thuộc công ty khác thì không đưa vào được.
+        let other = db.create_company("3S", 1).unwrap();
+        assert!(db.add_company_member(other.id, chi.id, false).is_err());
+        assert!(db.delete_company(c.id).is_err());
+        db.delete_company(other.id).unwrap();
+        // Nhóm của công ty chỉ nhận người trong công ty.
+        let team = db.create_company_team(c.id, "Kết cấu").unwrap();
+        assert!(db.set_member(team.id, binh.id, Role::Editor).is_err());
+        db.set_member(team.id, chi.id, Role::Editor).unwrap();
+    }
+
+    #[test]
+    fn free_plan_keeps_full_rights_on_earliest_projects() {
+        let db = Db::open_in_memory().unwrap();
+        db.set_free_limit(2);
+        let an = user(&db, "an", false);
+        let binh = user(&db, "binh", false);
+        let p1 = db.create_project("P1", Some(an.id), None).unwrap();
+        let p2 = db.create_project("P2", Some(binh.id), None).unwrap();
+        let p3 = db.create_project("P3", Some(binh.id), None).unwrap();
+        db.set_project_member(p2.id, Some(an.id), None, Role::Editor, None).unwrap();
+        db.set_project_member(p3.id, Some(an.id), None, Role::Editor, None).unwrap();
+        // Hai dự án tham gia sớm nhất: đủ quyền; dự án thứ ba chỉ Xem.
+        assert_eq!(db.role_in(&an, &p1).unwrap(), Some(Role::Manager));
+        assert_eq!(db.role_in(&an, &p2).unwrap(), Some(Role::Editor));
+        assert_eq!(db.role_in(&an, &p3).unwrap(), Some(Role::Viewer));
+        let list = db.projects_for(&an).unwrap();
+        assert!(list.iter().find(|p| p.id == p3.id).unwrap().limited);
+        assert!(!list.iter().find(|p| p.id == p2.id).unwrap().limited);
+        // Có licence Pro: hết giới hạn.
+        let c = db.create_company("Cty B", 1).unwrap();
+        db.add_company_member(c.id, an.id, true).unwrap();
+        let an = db.user(an.id).unwrap();
+        assert_eq!(db.role_in(&an, &p3).unwrap(), Some(Role::Editor));
+        // Xoá dự án sớm nhất thì dự án kế tiếp được đủ quyền.
+        db.remove_company_member(c.id, an.id).unwrap();
+        let an = db.user(an.id).unwrap();
+        db.delete_project(p1.id).unwrap();
+        assert_eq!(db.role_in(&an, &p3).unwrap(), Some(Role::Editor));
+    }
+
+    #[test]
+    fn join_order_within_one_second() {
+        let db = Db::open_in_memory().unwrap();
+        db.set_free_limit(2);
+        let host = user(&db, "host", false);
+        let nv = user(&db, "nv", false);
+        // Dự án của người khác có trước, nhưng nv tham gia sau khi đã tạo hai dự án của mình.
+        let p1 = db.create_project("P1", Some(host.id), None).unwrap();
+        let a = db.create_project("A", Some(nv.id), None).unwrap();
+        let b = db.create_project("B", Some(nv.id), None).unwrap();
+        db.set_project_member(p1.id, Some(nv.id), None, Role::Editor, None).unwrap();
+        assert_eq!(db.role_in(&nv, &a).unwrap(), Some(Role::Manager));
+        assert_eq!(db.role_in(&nv, &b).unwrap(), Some(Role::Manager));
+        assert_eq!(db.role_in(&nv, &p1).unwrap(), Some(Role::Viewer));
+        // Hết licence: không đưa người vào công ty nửa chừng.
+        let c = db.create_company("C", 0).unwrap();
+        assert!(db.add_company_member(c.id, nv.id, true).is_err());
+        assert!(db.company_of(nv.id).unwrap().is_none());
+    }
+
+    #[test]
+    fn download_flag_and_people_scope() {
+        let db = Db::open_in_memory().unwrap();
+        let (an, binh, out) = (user(&db, "an", false), user(&db, "binh", false), user(&db, "ngoai", false));
+        let c = db.create_company("Steeleom", 5).unwrap();
+        db.add_company_member(c.id, an.id, true).unwrap();
+        db.add_company_member(c.id, binh.id, true).unwrap();
+        let team = db.create_company_team(c.id, "Kết cấu").unwrap();
+        db.set_member(team.id, binh.id, Role::Editor).unwrap();
+        let p = db.create_project("Dự án", Some(an.id), None).unwrap();
+        db.set_project_member(p.id, None, Some(team.id), Role::Editor, None).unwrap();
+        assert!(db.can_download(&binh, &p).unwrap());
+        // Quyền riêng của người đó được ưu tiên hơn quyền của nhóm.
+        db.set_project_member(p.id, Some(binh.id), None, Role::Editor, Some(false)).unwrap();
+        assert!(!db.can_download(&binh, &p).unwrap());
+        // Đổi quyền mà không gửi download: giữ nguyên.
+        db.set_project_member(p.id, Some(binh.id), None, Role::Viewer, None).unwrap();
+        assert!(!db.can_download(&binh, &p).unwrap());
+        assert!(db.can_download(&an, &p).unwrap());
+        // Người ngoài công ty: không có trong danh sách chọn, nhưng tìm đúng tên đăng nhập thì có.
+        let people = db.people(&an).unwrap();
+        assert_eq!(people.users.len(), 2);
+        assert_eq!(people.teams.len(), 1);
+        assert!(db.people(&out).unwrap().users.is_empty());
+        assert_eq!(db.lookup_user("NGOAI").unwrap().unwrap().id, out.id);
+        db.set_project_member(p.id, Some(out.id), None, Role::Editor, None).unwrap();
+        assert_eq!(db.role_in(&out, &p).unwrap(), Some(Role::Editor));
+    }
+
+    #[test]
+    fn old_teams_become_companies() {
+        let dir = std::env::temp_dir().join(format!("ifc-db-mig-{}", random_token(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("app.db");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE, display_name TEXT NOT NULL,
+                    password_hash TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0, disabled INTEGER NOT NULL DEFAULT 0, created INTEGER NOT NULL,
+                    premium INTEGER NOT NULL DEFAULT 0, email TEXT, stripe_customer TEXT);
+                 CREATE TABLE teams (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created INTEGER NOT NULL);
+                 CREATE TABLE team_members (team_id INTEGER NOT NULL, user_id INTEGER NOT NULL, role TEXT NOT NULL, PRIMARY KEY (team_id, user_id));
+                 CREATE TABLE projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, folder TEXT NOT NULL UNIQUE, owner_user INTEGER, owner_team INTEGER,
+                    created INTEGER NOT NULL, created_by INTEGER);
+                 CREATE TABLE project_members (project_id INTEGER NOT NULL, user_id INTEGER, team_id INTEGER, role TEXT NOT NULL,
+                    CHECK ((user_id IS NULL) != (team_id IS NULL)));
+                 INSERT INTO users (id, username, display_name, password_hash, is_admin, created) VALUES
+                    (1, 'admin', 'Admin', 'x', 1, 1), (2, 'an', 'An', 'x', 0, 1), (3, 'binh', 'Bình', 'x', 0, 1);
+                 INSERT INTO teams VALUES (1, 'Steeleom', 1), (2, '3S', 1);
+                 INSERT INTO team_members VALUES (1, 2, 'manager'), (1, 3, 'editor');
+                 INSERT INTO projects VALUES (1, 'Leroy Merlin', '1 - Leroy Merlin', NULL, 1, 10, 2);
+                 INSERT INTO project_members VALUES (1, 3, NULL, 'editor');
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let names: Vec<String> = db.companies().unwrap().into_iter().map(|c| c.name).collect();
+        assert_eq!(names, ["3S", "Steeleom"]);
+        let an = db.user(2).unwrap();
+        assert!(an.premium);
+        assert!(db.company_of(2).unwrap().unwrap().admin);
+        assert!(!db.company_of(3).unwrap().unwrap().admin);
+        let steeleom = db.companies().unwrap().into_iter().find(|c| c.name == "Steeleom").unwrap();
+        assert_eq!((steeleom.licenses, steeleom.used, steeleom.members), (2, 2, 2));
+        // Admin giữ quyền Quản lý dự án nhóm cũ (nay là thành viên dự án); Bình giữ quyền Sửa.
+        let admin = db.user(1).unwrap();
+        let p = db.project(1).unwrap();
+        assert_eq!(db.role_in(&admin, &p).unwrap(), Some(Role::Manager));
+        assert_eq!(db.role_in(&db.user(3).unwrap(), &p).unwrap(), Some(Role::Editor));
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn roles_follow_owner_team_and_admin() {
         let db = Db::open_in_memory().unwrap();
         let admin = user(&db, "admin", true);
@@ -1102,11 +1654,11 @@ mod tests {
         assert_eq!(db.role_in(&admin, &personal).unwrap(), None);
         // Thuộc nhóm thôi thì chưa thấy dự án nhóm: phải là thành viên dự án.
         assert_eq!(db.role_in(&binh, &shared).unwrap(), None);
-        db.set_project_member(shared.id, Some(binh.id), None, Role::Manager).unwrap();
+        db.set_project_member(shared.id, Some(binh.id), None, Role::Manager, None).unwrap();
         assert_eq!(db.role_in(&binh, &shared).unwrap(), Some(Role::Manager));
         assert_eq!(db.role_in(&chi, &shared).unwrap(), None);
         // Thêm cả nhóm: mọi thành viên nhóm có quyền đó; quyền riêng cao hơn vẫn giữ.
-        db.set_project_member(shared.id, None, Some(team.id), Role::Viewer).unwrap();
+        db.set_project_member(shared.id, None, Some(team.id), Role::Viewer, None).unwrap();
         assert_eq!(db.role_in(&chi, &shared).unwrap(), Some(Role::Viewer));
         assert_eq!(db.role_in(&binh, &shared).unwrap(), Some(Role::Manager));
         assert_eq!(db.role_in(&an, &shared).unwrap(), None);
@@ -1118,7 +1670,7 @@ mod tests {
         assert_eq!(names(&an), ["Nhà An"]);
         assert_eq!(names(&chi), ["Cầu X"]);
         assert_eq!(names(&admin), ["Cầu X"]);
-        db.set_project_member(personal.id, Some(admin.id), None, Role::Viewer).unwrap();
+        db.set_project_member(personal.id, Some(admin.id), None, Role::Viewer, None).unwrap();
         assert_eq!(db.role_in(&admin, &personal).unwrap(), Some(Role::Viewer));
 
         db.remove_project_member(shared.id, None, Some(team.id)).unwrap();

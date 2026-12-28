@@ -57,6 +57,7 @@ pub fn show(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
     });
     rename_project_window(app, &ctx);
     crate::admin::admin_window(app, &ctx);
+    crate::company::company_window(app, &ctx);
     crate::account::account_window(app, &ctx);
     crate::members::teams_window(app, &ctx);
     crate::ui::confirm_delete_window(app, &ctx);
@@ -294,6 +295,16 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                 if me.user.is_admin && ui.button(crate::icons::rich(tr("⚙ Quản trị hệ thống"))).on_hover_text(tr("Tài khoản và nhóm (chỉ admin)")).clicked() {
                     app.open_admin();
                 }
+                if let Some(c) = &me.company {
+                    let text = format!("{} {}", egui_phosphor::fill::BUILDINGS, c.name);
+                    if c.admin {
+                        if ui.button(text).on_hover_text(tr("Công ty: thêm người, gán licence Pro, tạo nhóm")).clicked() {
+                            app.open_company(c.id);
+                        }
+                    } else {
+                        ui.weak(text);
+                    }
+                }
                 if ui.button(format!("\u{E4C2} {}", me.user.display_name)).on_hover_text(tr("Tài khoản: tên hiển thị, mật khẩu, tuỳ chỉnh")).clicked() {
                     app.open_account();
                 }
@@ -316,7 +327,7 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                         app.server.show_new_project = !app.server.show_new_project;
                     }
                     if ui.button("\u{E094}").on_hover_text(tr("Làm mới")).clicked() {
-                        // Lấy lại cả gói (vừa thanh toán Premium xong).
+                        // Lấy lại cả gói (vừa thanh toán Pro xong).
                         app.io.fetch_me(&app.server.settings);
                     }
                 }); }
@@ -379,6 +390,17 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
                             ui.painter().text(pos, egui::Align2::CENTER_CENTER, "\u{E29E}", egui::FontId::proportional(13.0), Color32::WHITE);
                         }
                         let r = if stored > 0 { r.on_hover_text(trf!("{n} file có bản trong máy (mở được khi offline)"; n = stored)) } else { r };
+                        // Gói Free: ngoài 5 dự án tham gia sớm nhất thì chỉ xem và tải xuống.
+                        let r = if p.limited {
+                            let pos = r.rect.left_top() + Vec2::new(10.0, 10.0);
+                            let galley = ui.painter().layout_no_wrap(tr("Chỉ xem · Free").to_owned(), egui::FontId::proportional(12.0), Color32::WHITE);
+                            let bg = egui::Rect::from_min_size(pos, galley.size() + Vec2::new(12.0, 6.0));
+                            ui.painter().rect_filled(bg, 6.0, Color32::from_rgb(200, 120, 0));
+                            ui.painter().galley(pos + Vec2::new(6.0, 3.0), galley, Color32::WHITE);
+                            r.on_hover_text(tr("Bạn chưa có licence Pro và đã tham gia hơn 5 dự án: dự án này chỉ xem và tải xuống. Licence do quản trị công ty gán, hoặc tự mua Pro."))
+                        } else {
+                            r
+                        };
                         if r.clicked() {
                             open = Some(p.id);
                         }
@@ -502,17 +524,19 @@ fn plan_bar(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) {
                 let c = if full { Color32::from_rgb(200, 120, 0) } else { ui.visuals().weak_text_color() };
                 ui.colored_label(c, trf!("Gói miễn phí: {used} / {max} dự án (trên server và trong máy)"; used = used, max = max));
                 if me.plan.upgrade_available {
-                    let b = egui::Button::new(egui::RichText::new(format!("\u{E46A} {}", tr("Nâng cấp Premium"))).color(Color32::WHITE))
+                    let b = egui::Button::new(egui::RichText::new(format!("\u{E46A} {}", tr("Nâng cấp Pro"))).color(Color32::WHITE))
                         .fill(Color32::from_rgb(214, 150, 20));
                     if ui.add(b).on_hover_text(tr("Không giới hạn số dự án")).clicked() {
                         app.io.upgrade(&app.server.settings);
                     }
+                } else if me.company.is_some() {
+                    ui.weak(tr("Muốn thêm dự án: nhờ quản trị công ty gán licence Pro."));
                 } else {
-                    ui.weak(tr("Muốn thêm dự án: liên hệ quản trị viên để nâng cấp Premium."));
+                    ui.weak(tr("Muốn thêm dự án: liên hệ quản trị viên để nâng cấp Pro."));
                 }
             }
             None if me.plan.premium => {
-                ui.colored_label(Color32::from_rgb(214, 150, 20), format!("\u{E614} {}", tr("Premium: không giới hạn dự án")));
+                ui.colored_label(Color32::from_rgb(214, 150, 20), format!("\u{E614} {}", tr("Pro: không giới hạn dự án")));
             }
             None => {}
         }
@@ -546,6 +570,8 @@ fn local_projects_ui(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me)
                 team_id: None,
                 role: Role::Manager,
                 image_updated: None,
+                limited: false,
+                download: true,
             };
             let r = project_card(ui, &info, None);
             let pos = r.rect.right_top() + Vec2::new(-14.0, 14.0);
@@ -694,7 +720,7 @@ fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) 
         ui.weak(tr("Dự án của nhóm cần quyền Quản lý trong nhóm (quản trị viên cấp)."));
     }
     if full {
-        ui.colored_label(Color32::from_rgb(200, 120, 0), trf!("Đã dùng hết {max} dự án của gói miễn phí: nâng cấp Premium hoặc xoá bớt dự án."; max = max.unwrap_or(0)));
+        ui.colored_label(Color32::from_rgb(200, 120, 0), trf!("Đã dùng hết {max} dự án của gói miễn phí: nâng cấp Pro hoặc xoá bớt dự án."; max = max.unwrap_or(0)));
     }
     ui.add_space(6.0);
     ui.horizontal(|ui| {

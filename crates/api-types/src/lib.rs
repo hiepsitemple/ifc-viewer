@@ -171,9 +171,12 @@ pub struct UserInfo {
     pub is_admin: bool,
     #[serde(default)]
     pub disabled: bool,
-    /// Gói Premium: không giới hạn số dự án.
+    /// Có licence Pro (mua riêng, hoặc công ty gán): không giới hạn dự án.
     #[serde(default)]
     pub premium: bool,
+    /// Công ty của tài khoản (None: người dùng cá nhân).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub company: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -206,6 +209,98 @@ pub struct Me {
     /// Có giá trị khi đang xem qua link chia sẻ chỉ đọc (không có tài khoản).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share: Option<ShareScope>,
+    /// Công ty của người dùng (và có là quản trị công ty không).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub company: Option<CompanyRef>,
+}
+
+/// Công ty của người đang đăng nhập.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompanyRef {
+    pub id: i64,
+    pub name: String,
+    /// Quản trị công ty: mời / gỡ người, gán licence, tạo nhóm.
+    #[serde(default)]
+    pub admin: bool,
+}
+
+/// `GET` (admin hệ thống) → [`CompanyList`], `POST` [`NewCompany`] → [`CompanyInfo`].
+pub const API_ADMIN_COMPANIES: &str = "/api/admin/companies";
+/// `GET {id}` → [`CompanyDetail`] (quản trị công ty hoặc admin hệ thống).
+/// `POST {id}/members` [`AddCompanyMember`], `PATCH|DELETE {id}/members/{user}` [`SetCompanyMember`],
+/// `POST {id}/teams` [`NewTeam`].
+pub const API_COMPANIES: &str = "/api/companies";
+/// `GET ?username=` → [`PersonRef`]: tìm đúng một tài khoản theo tên đăng nhập (để mời người
+/// công ty khác vào dự án mà không lộ danh sách người dùng).
+pub const API_PEOPLE_LOOKUP: &str = "/api/people/lookup";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompanyInfo {
+    pub id: i64,
+    pub name: String,
+    /// Số licence Pro đã mua.
+    pub licenses: u32,
+    /// Số licence đã gán.
+    pub used: u32,
+    /// Số người trong công ty.
+    pub members: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CompanyList {
+    pub companies: Vec<CompanyInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewCompany {
+    pub name: String,
+    pub licenses: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UpdateCompany {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub licenses: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CompanyMember {
+    pub user_id: i64,
+    pub username: String,
+    pub display_name: String,
+    /// Được gán licence Pro.
+    pub pro: bool,
+    pub admin: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CompanyDetail {
+    pub company: CompanyInfo,
+    pub members: Vec<CompanyMember>,
+    pub teams: Vec<TeamRef>,
+}
+
+/// Thêm người vào công ty: có `password` thì tạo tài khoản mới, không thì đưa một tài khoản
+/// đã có (chưa thuộc công ty nào) vào công ty.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AddCompanyMember {
+    pub username: String,
+    #[serde(default)]
+    pub display_name: String,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub pro: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SetCompanyMember {
+    #[serde(default)]
+    pub pro: Option<bool>,
+    #[serde(default)]
+    pub admin: Option<bool>,
 }
 
 /// Phạm vi của một link chia sẻ: một dự án, chỉ đọc, có hạn dùng.
@@ -293,6 +388,16 @@ pub struct ProjectInfo {
     /// Thời điểm cập nhật ảnh đại diện (lấy từ một view), None khi chưa có ảnh.
     #[serde(default)]
     pub image_updated: Option<i64>,
+    /// Gói Free: dự án ngoài 5 dự án tham gia sớm nhất, chỉ xem và tải xuống (`role` đã hạ về Xem).
+    #[serde(default)]
+    pub limited: bool,
+    /// Được tải file IFC xuống máy.
+    #[serde(default = "yes")]
+    pub download: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Thành viên của một dự án: một người hoặc cả một nhóm (đúng một trong hai id).
@@ -308,6 +413,9 @@ pub struct ProjectMember {
     /// Chủ dự án cá nhân: luôn là Quản lý, không bỏ được.
     #[serde(default)]
     pub fixed: bool,
+    /// Được tải file IFC xuống máy.
+    #[serde(default = "yes")]
+    pub download: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -323,6 +431,9 @@ pub struct SetProjectMember {
     #[serde(default)]
     pub team_id: Option<i64>,
     pub role: Role,
+    /// Cho tải file xuống (None: giữ như cũ; người mới: có).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub download: Option<bool>,
 }
 
 /// Người / nhóm để chọn khi thêm thành viên dự án.

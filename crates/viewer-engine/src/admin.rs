@@ -1,7 +1,7 @@
 //! Cửa sổ quản trị (chỉ admin): tài khoản và nhóm.
 
 use crate::i18n::tr;
-use api_types::{NewUser, Role, TeamInfo, UpdateUser, UserInfo};
+use api_types::{CompanyInfo, NewCompany, NewUser, Role, TeamInfo, UpdateCompany, UpdateUser, UserInfo};
 
 use crate::app::ViewerApp;
 
@@ -24,6 +24,11 @@ pub struct AdminState {
     pub reset: Option<(i64, String)>,
     /// Người được chọn để thêm vào từng nhóm: team id -> (user id, quyền).
     pub add_member: std::collections::HashMap<i64, (Option<i64>, Role)>,
+    pub companies: Vec<CompanyInfo>,
+    /// Ô "Công ty mới": tên, số licence.
+    pub new_company: (String, u32),
+    /// Số licence đang sửa của từng công ty.
+    pub licenses: std::collections::HashMap<i64, u32>,
 }
 
 impl ViewerApp {
@@ -31,6 +36,7 @@ impl ViewerApp {
         self.server.admin.open = true;
         self.io.admin_users(&self.server.settings);
         self.io.admin_teams(&self.server.settings);
+        self.io.admin_companies(&self.server.settings);
     }
 }
 
@@ -41,6 +47,8 @@ pub fn admin_window(app: &mut ViewerApp, ctx: &egui::Context) {
     let mut open = true;
     egui::Window::new(tr("⚙ Quản trị tài khoản")).open(&mut open).default_width(520.0).default_height(520.0).show(ctx, |ui| {
         egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
+            companies_ui(app, ui);
+            ui.separator();
             users_ui(app, ui);
             ui.separator();
             teams_ui(app, ui);
@@ -48,6 +56,61 @@ pub fn admin_window(app: &mut ViewerApp, ctx: &egui::Context) {
     });
     if !open {
         app.server.admin.open = false;
+    }
+}
+
+fn companies_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
+    ui.heading(tr("Công ty"));
+    ui.weak(tr("Mỗi công ty mua một số licence Pro; quản trị công ty tự thêm người và gán licence. Admin hệ thống không thấy dự án của công ty."));
+    let s = app.server.settings.clone();
+    let mut open = None;
+    let mut delete = None;
+    let mut save: Option<(i64, u32)> = None;
+    egui::Grid::new("admin-companies").striped(true).num_columns(4).spacing([14.0, 6.0]).show(ui, |ui| {
+        for c in &app.server.admin.companies {
+            ui.label(egui::RichText::new(format!("{} {}", egui_phosphor::fill::BUILDINGS, c.name)).strong());
+            ui.label(trf!("{n} người · licence {used}/{total}"; n = c.members, used = c.used, total = c.licenses));
+            let n = app.server.admin.licenses.entry(c.id).or_insert(c.licenses);
+            ui.horizontal(|ui| {
+                ui.add(egui::DragValue::new(n).range(0..=100_000).suffix(tr(" licence")));
+                if *n != c.licenses && ui.small_button(tr("Lưu")).clicked() {
+                    save = Some((c.id, *n));
+                }
+            });
+            ui.horizontal(|ui| {
+                if ui.small_button(tr("Quản lý người…")).clicked() {
+                    open = Some(c.id);
+                }
+                if ui.small_button("\u{E4F8}").on_hover_text(tr("Xoá công ty (chỉ khi không còn người và nhóm)")).clicked() {
+                    delete = Some(c.id);
+                }
+            });
+            ui.end_row();
+        }
+    });
+    if app.server.admin.companies.is_empty() {
+        ui.weak(tr("Chưa có công ty."));
+    }
+    ui.horizontal(|ui| {
+        let (name, n) = &mut app.server.admin.new_company;
+        ui.label(tr("Công ty mới"));
+        ui.add(egui::TextEdit::singleline(name).desired_width(160.0));
+        ui.add(egui::DragValue::new(n).range(0..=100_000).suffix(tr(" licence")));
+        if ui.add_enabled(!name.trim().is_empty(), egui::Button::new(crate::icons::rich(tr("➕ Tạo")))).clicked() {
+            let c = NewCompany { name: name.trim().to_owned(), licenses: *n };
+            app.io.admin_create_company(&s, &c);
+            *name = String::new();
+        }
+    });
+    if let Some((id, n)) = save {
+        app.server.admin.licenses.remove(&id);
+        app.io.admin_update_company(&s, id, &UpdateCompany { name: None, licenses: Some(n) });
+    }
+    if let Some(id) = delete {
+        app.io.admin_delete_company(&s, id);
+    }
+    if let Some(id) = open {
+        app.open_company(id);
     }
 }
 
@@ -64,9 +127,15 @@ fn users_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
             ui.label(name);
             ui.horizontal(|ui| {
                 ui.label(if u.is_admin { "Admin" } else { tr("Thành viên") });
-                let mut premium = u.premium;
-                if ui.checkbox(&mut premium, "Premium").on_hover_text(tr("Không giới hạn số dự án")).changed() {
-                    update = Some((u.id, UpdateUser { premium: Some(premium), ..Default::default() }));
+                if let Some(c) = &u.company {
+                    // Licence của công ty: quản trị công ty gán, không sửa ở đây.
+                    ui.weak(format!("{} {c}", egui_phosphor::fill::BUILDINGS));
+                    crate::company::plan_badge(ui, u.premium);
+                } else {
+                    let mut premium = u.premium;
+                    if ui.checkbox(&mut premium, "Pro").on_hover_text(tr("Licence Pro cá nhân: không giới hạn dự án")).changed() {
+                        update = Some((u.id, UpdateUser { premium: Some(premium), ..Default::default() }));
+                    }
                 }
             });
             if Some(u.id) != me {

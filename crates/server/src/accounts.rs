@@ -12,6 +12,7 @@ use api_types::{
     ChangePassword, LoginRequest, LoginResponse, Me, NewProject, PlanInfo, RenameProject, SignupRequest, UpgradeLink, NewTeam, NewUser, People, ProjectInfo, ProjectKind, ProjectList,
     ProjectMembers, Role, SetMember, SetProjectMember, TeamList, UpdateMe, UpdateUser, UserInfo, UserList, SESSION_COOKIE,
 };
+use api_types::{AddCompanyMember, CompanyDetail, CompanyInfo, CompanyList, NewCompany, PersonRef, SetCompanyMember, UpdateCompany};
 use api_types::{NewSharedItem, NoteReply, NoteReplyRequest, ProjectLayout, SharedItem, SharedItems, UpdateSharedItem};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Path as UrlPath, Query, Request, State};
@@ -176,10 +177,11 @@ fn is_https(headers: &HeaderMap) -> bool {
 fn me(app: &AppState, db: &Db, user: UserInfo) -> Result<Me, AppError> {
     let teams = db.teams_of(user.id)?;
     let plan = plan(app, db, &user)?;
-    Ok(Me { user, teams, plan, share: None })
+    let company = db.company_of(user.id)?;
+    Ok(Me { user, teams, plan, share: None, company })
 }
 
-/// Gói và hạn mức dự án của một tài khoản. Admin và Premium không giới hạn.
+/// Gói và hạn mức dự án của một tài khoản. Admin và Pro không giới hạn.
 fn plan(app: &AppState, db: &Db, user: &UserInfo) -> Result<PlanInfo, AppError> {
     let unlimited = user.premium || user.is_admin;
     Ok(PlanInfo {
@@ -191,7 +193,7 @@ fn plan(app: &AppState, db: &Db, user: &UserInfo) -> Result<PlanInfo, AppError> 
 }
 
 // ---------------------------------------------------------------------------
-// Tự tạo tài khoản, nâng cấp Premium
+// Tự tạo tài khoản, nâng cấp Pro
 // ---------------------------------------------------------------------------
 
 /// Số tài khoản tối đa một IP tự tạo trong cửa sổ 15 phút (chống spam).
@@ -295,7 +297,7 @@ fn hex_decode(s: &str) -> Option<Vec<u8>> {
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
 }
 
-/// Webhook Stripe: thanh toán xong → bật Premium; gói bị huỷ / hết hạn → tắt.
+/// Webhook Stripe: thanh toán xong → bật Pro; gói bị huỷ / hết hạn → tắt.
 pub async fn stripe_webhook(State(app): State<AppState>, headers: HeaderMap, body: axum::body::Bytes) -> Result<StatusCode, AppError> {
     let db = db(&app)?;
     let Some(secret) = app.cfg.stripe_webhook_secret.as_deref() else {
@@ -315,13 +317,13 @@ pub async fn stripe_webhook(State(app): State<AppState>, headers: HeaderMap, bod
             let user = obj["client_reference_id"].as_str().and_then(|s| s.parse::<i64>().ok());
             if let (true, Some(id)) = (paid, user) {
                 db.set_premium(id, true, customer)?;
-                tracing::info!(user = id, "Premium: đã thanh toán");
+                tracing::info!(user = id, "Pro: đã thanh toán");
             }
         }
         "customer.subscription.deleted" => {
             if let Some(id) = customer.map(|c| db.user_by_customer(c)).transpose()?.flatten() {
                 db.set_premium(id, false, None)?;
-                tracing::info!(user = id, "Premium: gói đã huỷ");
+                tracing::info!(user = id, "Pro: gói đã huỷ");
             }
         }
         _ => {}
@@ -402,7 +404,7 @@ pub async fn logout(State(app): State<AppState>, Extension(u): Extension<Current
 
 pub async fn get_me(State(app): State<AppState>, Extension(u): Extension<CurrentUser>) -> Result<Json<Me>, AppError> {
     if let AuthKind::Share(scope) = u.kind {
-        return Ok(Json(Me { user: u.info, teams: Vec::new(), plan: PlanInfo::default(), share: Some(scope) }));
+        return Ok(Json(Me { user: u.info, teams: Vec::new(), plan: PlanInfo::default(), share: Some(scope), company: None }));
     }
     Ok(Json(me(&app, db(&app)?, u.info)?))
 }
@@ -492,14 +494,14 @@ pub async fn create_project(
         if limits.used_projects + body.local_projects >= max {
             return Err(AppError::new(
                 StatusCode::PAYMENT_REQUIRED,
-                format!("gói miễn phí chỉ tạo được tối đa {max} dự án: nâng cấp Premium để tạo thêm"),
+                format!("gói miễn phí chỉ tạo được tối đa {max} dự án: nâng cấp Pro để tạo thêm"),
             ));
         }
     }
     let p = db.create_project_by(&body.name, owner_user, owner_team, Some(u.info.id))?;
     // Dự án nhóm: người tạo là Quản lý; các thành viên khác do Quản lý dự án thêm vào.
     if owner_team.is_some() {
-        db.set_project_member(p.id, Some(u.info.id), None, Role::Manager)?;
+        db.set_project_member(p.id, Some(u.info.id), None, Role::Manager, None)?;
     }
     let dir = projects_root(&app).join(&p.folder);
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {
@@ -507,7 +509,7 @@ pub async fn create_project(
         return Err(e.into());
     }
     tracing::info!(user = %u.info.username, project = %p.name, "tạo dự án");
-    Ok((StatusCode::CREATED, Json(ProjectInfo { id: p.id, name: p.name, kind, owner, team_id: owner_team, role: Role::Manager, image_updated: None })))
+    Ok((StatusCode::CREATED, Json(ProjectInfo { id: p.id, name: p.name, kind, owner, team_id: owner_team, role: Role::Manager, image_updated: None, limited: false, download: true })))
 }
 
 /// Đổi tên dự án: người Quản lý dự án.
@@ -531,8 +533,12 @@ pub async fn delete_project(
     Extension(u): Extension<CurrentUser>,
     UrlPath(id): UrlPath<i64>,
 ) -> Result<StatusCode, AppError> {
-    let dir = project_dir(&app, &u.info, id, Role::Manager)?;
     let db = db(&app)?;
+    // Chủ dự án luôn xoá được dự án của mình (kể cả khi gói Free đang hạn chế dự án này).
+    let dir = match db.project(id) {
+        Ok(p) if p.owner_user == Some(u.info.id) => projects_root(&app).join(&p.folder),
+        _ => project_dir(&app, &u.info, id, Role::Manager)?,
+    };
     let p = db.project(id)?;
     if tokio::fs::try_exists(&dir).await.unwrap_or(false) {
         let trash = projects_root(&app).join("_deleted");
@@ -560,6 +566,13 @@ pub async fn get_project_file(
     req: Request,
 ) -> Result<Response, AppError> {
     let dir = project_dir(&app, &u.info, id, Role::Viewer)?;
+    // Script (token API): chỉ khi được tải xuống. Viewer thì vẫn phải nhận file để hiển thị.
+    if u.kind == AuthKind::Api {
+        let db = db(&app)?;
+        if !db.can_download(&u.info, &db.project(id)?)? {
+            return Err(AppError::new(StatusCode::FORBIDDEN, "dự án không cho tải file xuống"));
+        }
+    }
     api::serve_in(&app, &dir, &rel, req).await
 }
 
@@ -870,7 +883,9 @@ pub async fn set_project_member(
         return Err(AppError::new(StatusCode::BAD_REQUEST, "không tự hạ quyền Quản lý của mình được"));
     }
     let db = db(&app)?;
-    db.set_project_member(id, body.user_id, body.team_id, body.role)?;
+    // Chỉ Quản lý đổi được quyền tải xuống (người Sửa thêm người mới: mặc định được tải).
+    let download = if my == Role::Manager { body.download } else { None };
+    db.set_project_member(id, body.user_id, body.team_id, body.role, download)?;
     tracing::info!(by = %u.info.username, project = id, "đổi thành viên dự án");
     Ok(Json(ProjectMembers { members: db.project_members(&p)? }))
 }
@@ -899,9 +914,167 @@ pub async fn remove_project_member(
     Ok(Json(ProjectMembers { members: db.project_members(&p)? }))
 }
 
-/// Tên mọi tài khoản và nhóm (để Quản lý dự án chọn người thêm vào).
-pub async fn people(State(app): State<AppState>, Extension(_u): Extension<CurrentUser>) -> Result<Json<People>, AppError> {
-    Ok(Json(db(&app)?.people()?))
+/// Người và nhóm cùng công ty (để chọn khi thêm thành viên dự án).
+pub async fn people(State(app): State<AppState>, Extension(u): Extension<CurrentUser>) -> Result<Json<People>, AppError> {
+    Ok(Json(db(&app)?.people(&u.info)?))
+}
+
+#[derive(serde::Deserialize)]
+pub struct LookupQuery {
+    username: String,
+}
+
+/// Tìm đúng một tài khoản theo tên đăng nhập (mời người công ty khác vào dự án).
+pub async fn lookup_person(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    Query(q): Query<LookupQuery>,
+) -> Result<Json<PersonRef>, AppError> {
+    if u.info.id < 0 || u.kind != AuthKind::Session {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "cần đăng nhập"));
+    }
+    db(&app)?.lookup_user(&q.username)?.map(Json).ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "không có tài khoản với tên đăng nhập này"))
+}
+
+// ---------------------------------------------------------------------------
+// Công ty: admin hệ thống tạo công ty, đặt số licence; quản trị công ty quản lý người
+// ---------------------------------------------------------------------------
+
+pub async fn admin_companies(State(app): State<AppState>, Extension(u): Extension<CurrentUser>) -> Result<Json<CompanyList>, AppError> {
+    require_admin(&u)?;
+    Ok(Json(CompanyList { companies: db(&app)?.companies()? }))
+}
+
+pub async fn admin_create_company(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    Json(body): Json<NewCompany>,
+) -> Result<(StatusCode, Json<CompanyInfo>), AppError> {
+    require_admin(&u)?;
+    let c = db(&app)?.create_company(&body.name, body.licenses)?;
+    tracing::info!(by = %u.info.username, company = %c.name, licenses = c.licenses, "tạo công ty");
+    Ok((StatusCode::CREATED, Json(c)))
+}
+
+pub async fn admin_update_company(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<UpdateCompany>,
+) -> Result<Json<CompanyInfo>, AppError> {
+    require_admin(&u)?;
+    let c = db(&app)?.update_company(id, body.name.as_deref(), body.licenses)?;
+    tracing::info!(by = %u.info.username, company = %c.name, licenses = c.licenses, "sửa công ty");
+    Ok(Json(c))
+}
+
+pub async fn admin_delete_company(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<StatusCode, AppError> {
+    require_admin(&u)?;
+    db(&app)?.delete_company(id)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Quản trị công ty `id` (hoặc admin hệ thống).
+fn require_company_admin(app: &AppState, u: &CurrentUser, id: i64) -> Result<(), AppError> {
+    if u.kind != AuthKind::Session {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "cần đăng nhập"));
+    }
+    if u.info.is_admin {
+        return Ok(());
+    }
+    match db(app)?.company_of(u.info.id)? {
+        Some(c) if c.id == id && c.admin => Ok(()),
+        _ => Err(AppError::new(StatusCode::FORBIDDEN, "chỉ quản trị của công ty mới làm được")),
+    }
+}
+
+fn company_detail(db: &Db, id: i64) -> Result<CompanyDetail, AppError> {
+    Ok(CompanyDetail { company: db.company(id)?, members: db.company_members(id)?, teams: db.company_teams(id)? })
+}
+
+pub async fn get_company(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<Json<CompanyDetail>, AppError> {
+    require_company_admin(&app, &u, id)?;
+    Ok(Json(company_detail(db(&app)?, id)?))
+}
+
+/// Thêm người vào công ty: tạo tài khoản mới (có mật khẩu) hoặc đưa tài khoản đã có, chưa
+/// thuộc công ty nào, vào công ty.
+pub async fn add_company_member(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<AddCompanyMember>,
+) -> Result<Json<CompanyDetail>, AppError> {
+    require_company_admin(&app, &u, id)?;
+    let db = db(&app)?;
+    // Kiểm tra trước để không tạo tài khoản dở dang khi đã hết licence.
+    if body.pro {
+        db.check_free_licence(id)?;
+    }
+    let username = body.username.trim().to_owned();
+    let user = match body.password {
+        Some(password) => {
+            db::check_username(&username)?;
+            db::check_password(&password)?;
+            let hash = blocking(move || db::hash_password(&password)).await??;
+            db.create_user(&username, &body.display_name, &hash, false)?.id
+        }
+        None => db.lookup_user(&username)?.ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "không có tài khoản với tên đăng nhập này"))?.id,
+    };
+    db.add_company_member(id, user, body.pro)?;
+    tracing::info!(by = %u.info.username, company = id, user = %username, "thêm người vào công ty");
+    Ok(Json(company_detail(db, id)?))
+}
+
+pub async fn set_company_member(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((id, user)): UrlPath<(i64, i64)>,
+    Json(body): Json<SetCompanyMember>,
+) -> Result<Json<CompanyDetail>, AppError> {
+    require_company_admin(&app, &u, id)?;
+    if user == u.info.id && body.admin == Some(false) && !u.info.is_admin {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "không tự bỏ quyền quản trị công ty của mình được"));
+    }
+    let db = db(&app)?;
+    db.set_company_member(id, user, body.pro, body.admin)?;
+    tracing::info!(by = %u.info.username, company = id, user, pro = ?body.pro, admin = ?body.admin, "licence / quản trị công ty");
+    Ok(Json(company_detail(db, id)?))
+}
+
+pub async fn remove_company_member(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath((id, user)): UrlPath<(i64, i64)>,
+) -> Result<Json<CompanyDetail>, AppError> {
+    require_company_admin(&app, &u, id)?;
+    if user == u.info.id && !u.info.is_admin {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "không tự bỏ mình khỏi công ty được"));
+    }
+    let db = db(&app)?;
+    db.remove_company_member(id, user)?;
+    tracing::info!(by = %u.info.username, company = id, user, "bỏ người khỏi công ty");
+    Ok(Json(company_detail(db, id)?))
+}
+
+pub async fn create_company_team(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<NewTeam>,
+) -> Result<Json<CompanyDetail>, AppError> {
+    require_company_admin(&app, &u, id)?;
+    let db = db(&app)?;
+    db.create_company_team(id, &body.name)?;
+    Ok(Json(company_detail(db, id)?))
 }
 
 // ---------------------------------------------------------------------------
@@ -1070,5 +1243,6 @@ pub fn open_accounts(cfg: &crate::config::Config) -> anyhow::Result<Option<Db>> 
     if db.user_count()? == 0 {
         anyhow::bail!("chưa có tài khoản nào: đặt IFC_ADMIN_USER và IFC_ADMIN_PASSWORD");
     }
+    db.set_free_limit(cfg.free_projects);
     Ok(Some(db))
 }
