@@ -196,6 +196,20 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
                     && s.in_project
                     && s.local_project.is_none()
                     && s.projects.iter().find(|p| p.id == s.settings.project).is_some_and(|p| !p.download);
+                // Quyền theo thư mục (dự án trên server, không phải khách / dự án trong máy).
+                let server_project = s.settings.accounts && s.in_project && s.local_project.is_none();
+                app.dir.access = server_project.then(|| crate::directory::DirAccess { roles: s.folder_roles.clone(), base: s.role() });
+                let manager = server_project && !s.is_guest() && !s.offline && s.role() == Some(api_types::Role::Manager);
+                app.dir.can_manage_access = manager;
+                let p = s.settings.project;
+                if manager && app.folder_access.project != p {
+                    app.refresh_folder_grants(p);
+                }
+                app.dir.locked = if manager && app.folder_access.project == p {
+                    app.folder_access.grants.iter().map(|g| g.folder).collect()
+                } else {
+                    Default::default()
+                };
                 let actions = crate::directory::directory_ui(ui, &mut app.dir, &root, loading, can_delete);
                 app.dir_actions.extend(actions);
             }

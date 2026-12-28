@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use api_types::{
-    ApiToken, CompanyInfo, CompanyMember, CompanyRef, CreatedApiToken, ErectionMark, ShareLink, ShareScope, Stage,
+    ApiToken, CompanyInfo, CompanyMember, CompanyRef, CreatedApiToken, ErectionMark, FolderGrant, FolderRole, ShareLink, ShareScope, Stage,
     People, PersonRef, ProjectInfo, ProjectKind, ProjectLayout, ProjectMember, Role, SharedItem, TeamInfo, TeamMember, TeamRef, UserInfo,
 };
 use argon2::password_hash::phc::PasswordHash;
@@ -91,6 +91,17 @@ CREATE TABLE IF NOT EXISTS project_layouts (
     updated    INTEGER NOT NULL,
     updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
+-- Quyền đặt riêng trên một thư mục của Directory (folder 0 = thư mục gốc).
+CREATE TABLE IF NOT EXISTS folder_access (
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    folder     INTEGER NOT NULL,
+    user_id    INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    team_id    INTEGER REFERENCES teams(id) ON DELETE CASCADE,
+    role       TEXT NOT NULL,
+    CHECK ((user_id IS NULL) != (team_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS folder_access_user ON folder_access(project_id, folder, user_id) WHERE user_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS folder_access_team ON folder_access(project_id, folder, team_id) WHERE team_id IS NOT NULL;
 -- Ảnh đại diện của dự án (PNG, chụp từ một view đã lưu).
 CREATE TABLE IF NOT EXISTS project_images (
     project_id INTEGER PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
@@ -1095,10 +1106,81 @@ impl Db {
     pub fn remove_project_member(&self, project: i64, user: Option<i64>, team: Option<i64>) -> DbResult<()> {
         let conn = self.conn();
         match (user, team) {
-            (Some(u), None) => conn.execute("DELETE FROM project_members WHERE project_id = ?1 AND user_id = ?2", params![project, u])?,
-            (None, Some(t)) => conn.execute("DELETE FROM project_members WHERE project_id = ?1 AND team_id = ?2", params![project, t])?,
+            (Some(u), None) => {
+                conn.execute("DELETE FROM project_members WHERE project_id = ?1 AND user_id = ?2", params![project, u])?;
+                conn.execute("DELETE FROM folder_access WHERE project_id = ?1 AND user_id = ?2", params![project, u])?
+            }
+            (None, Some(t)) => {
+                conn.execute("DELETE FROM project_members WHERE project_id = ?1 AND team_id = ?2", params![project, t])?;
+                conn.execute("DELETE FROM folder_access WHERE project_id = ?1 AND team_id = ?2", params![project, t])?
+            }
             _ => return invalid("chọn đúng một người hoặc một nhóm"),
         };
+        Ok(())
+    }
+
+    // ---- Quyền theo thư mục ----
+
+    /// Mọi quyền thư mục của dự án.
+    pub fn folder_grants(&self, project: i64) -> DbResult<Vec<FolderGrant>> {
+        let conn = self.conn();
+        let mut st = conn.prepare_cached("SELECT folder, user_id, team_id, role FROM folder_access WHERE project_id = ?1 ORDER BY folder, user_id, team_id")?;
+        let rows = st.query_map([project], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, Option<i64>>(2)?, r.get::<_, String>(3)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (folder, user_id, team_id, role) = row?;
+            if let Some(role) = FolderRole::parse(&role) {
+                out.push(FolderGrant { folder: folder as u64, user_id, team_id, role: Some(role) });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Quyền thư mục áp cho `user`: quyền đặt cho chính người đó thắng quyền của nhóm;
+    /// nhiều nhóm thì lấy quyền cao nhất.
+    pub fn grants_for(&self, user: &UserInfo, project: i64) -> DbResult<std::collections::HashMap<u64, FolderRole>> {
+        use std::collections::HashMap;
+        let mut own: HashMap<u64, FolderRole> = HashMap::new();
+        let mut team: HashMap<u64, FolderRole> = HashMap::new();
+        if user.id < 0 {
+            return Ok(own);
+        }
+        let conn = self.conn();
+        let mut st = conn.prepare_cached(
+            "SELECT folder, user_id IS NOT NULL, role FROM folder_access WHERE project_id = ?1
+             AND (user_id = ?2 OR team_id IN (SELECT team_id FROM team_members WHERE user_id = ?2))",
+        )?;
+        let rows = st.query_map(params![project, user.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?, r.get::<_, String>(2)?)))?;
+        for row in rows {
+            let (folder, mine, role) = row?;
+            let Some(role) = FolderRole::parse(&role) else { continue };
+            let slot = if mine { own.entry(folder as u64) } else { team.entry(folder as u64) };
+            slot.and_modify(|r| *r = (*r).max(role)).or_insert(role);
+        }
+        for (f, r) in team {
+            own.entry(f).or_insert(r);
+        }
+        Ok(own)
+    }
+
+    /// Đặt (`role: Some`) hoặc bỏ (`None`) quyền của một người / nhóm trên một thư mục.
+    pub fn set_folder_grant(&self, project: i64, g: &FolderGrant) -> DbResult<()> {
+        let conn = self.conn();
+        let folder = g.folder as i64;
+        let (col, who) = match (g.user_id, g.team_id) {
+            (Some(u), None) => ("user_id", u),
+            (None, Some(t)) => ("team_id", t),
+            _ => return invalid("chọn đúng một người hoặc một nhóm"),
+        };
+        conn.execute(&format!("DELETE FROM folder_access WHERE project_id = ?1 AND folder = ?2 AND {col} = ?3"), params![project, folder, who])?;
+        if let Some(role) = g.role {
+            conn.execute(
+                &format!("INSERT INTO folder_access (project_id, folder, {col}, role) VALUES (?1, ?2, ?3, ?4)"),
+                params![project, folder, who, role.as_str()],
+            )?;
+        }
         Ok(())
     }
 
@@ -1168,7 +1250,7 @@ impl Db {
             )
             .optional()?;
         Ok(match row {
-            Some((data, updated, updated_by)) => ProjectLayout { data: serde_json::from_str(&data).ok(), updated, updated_by },
+            Some((data, updated, updated_by)) => ProjectLayout { data: serde_json::from_str(&data).ok(), updated, updated_by, roles: Default::default() },
             None => ProjectLayout::default(),
         })
     }

@@ -243,12 +243,6 @@ pub struct UploadQuery {
     overwrite: bool,
 }
 
-impl UploadQuery {
-    pub fn overwrite(&self) -> bool {
-        self.overwrite
-    }
-}
-
 /// `PUT /api/files/{path}`: body là nội dung file thô (stream, không đệm cả file vào RAM).
 /// Ghi vào file tạm cùng thư mục rồi `rename` để không bao giờ để lại file dở dang.
 pub async fn put_file(

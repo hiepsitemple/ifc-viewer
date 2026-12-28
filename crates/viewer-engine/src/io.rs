@@ -46,6 +46,8 @@ pub enum IoEvent {
     AdminUser(Result<UserInfo, String>),
     /// Thành viên dự án `0` (sau khi tải hoặc sửa).
     Members(i64, Result<api_types::ProjectMembers, String>),
+    /// Quyền theo thư mục của dự án.
+    FolderGrants(i64, Result<api_types::FolderGrants, String>),
     People(Result<api_types::People, String>),
     /// Tìm tài khoản theo tên đăng nhập để mời vào dự án `0`.
     Lookup(i64, Result<api_types::PersonRef, String>),
@@ -429,11 +431,20 @@ impl Io {
         });
     }
 
-    pub fn upload(&self, s: &ServerSettings, path: &str, bytes: Vec<u8>, overwrite: bool) {
+    /// Tải file lên. `folder`: thư mục Directory nhận file mới (dự án trên server; `None` = gốc).
+    pub fn upload(&self, s: &ServerSettings, path: &str, bytes: Vec<u8>, overwrite: bool, folder: Option<Option<u64>>) {
         let io = self.clone();
         let mut url_path = s.file_path(path);
+        let mut q = Vec::new();
         if overwrite {
-            url_path.push_str("?overwrite=true");
+            q.push("overwrite=true".to_owned());
+        }
+        if let (true, Some(f)) = (s.accounts, folder) {
+            q.push(format!("folder={}", f.unwrap_or(api_types::ROOT_FOLDER)));
+        }
+        if !q.is_empty() {
+            url_path.push('?');
+            url_path.push_str(&q.join("&"));
         }
         ehttp::fetch(s.request("PUT", &url_path, bytes), move |r| {
             io.send(IoEvent::Uploaded(parse_json(r)));
@@ -699,6 +710,19 @@ impl Io {
         };
         let path = format!("{}/{project}/members?{q}", api_types::API_PROJECTS);
         ehttp::fetch(s.request("DELETE", &path, Vec::new()), move |r| io.send(IoEvent::Members(project, parse_json(r))));
+    }
+
+    /// Quyền theo thư mục (Quản lý dự án).
+    pub fn folder_grants(&self, s: &ServerSettings, project: i64) {
+        let io = self.clone();
+        let path = format!("{}/{project}/access", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| io.send(IoEvent::FolderGrants(project, parse_json(r))));
+    }
+
+    pub fn set_folder_grant(&self, s: &ServerSettings, project: i64, g: &api_types::FolderGrant) {
+        let io = self.clone();
+        let path = format!("{}/{project}/access", api_types::API_PROJECTS);
+        ehttp::fetch(s.json(ehttp::Method::PUT, &path, g), move |r| io.send(IoEvent::FolderGrants(project, parse_json(r))));
     }
 
     pub fn people(&self, s: &ServerSettings) {

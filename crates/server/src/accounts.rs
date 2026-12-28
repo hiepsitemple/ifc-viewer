@@ -13,7 +13,8 @@ use api_types::{
     ProjectMembers, Role, SetMember, SetProjectMember, TeamList, UpdateMe, UpdateUser, UserInfo, UserList, SESSION_COOKIE,
 };
 use api_types::{AddCompanyMember, CompanyDetail, CompanyInfo, CompanyList, NewCompany, PersonRef, SetCompanyMember, UpdateCompany};
-use api_types::{NewSharedItem, NoteReply, NoteReplyRequest, ProjectLayout, SharedItem, SharedItems, UpdateSharedItem};
+use api_types::{FolderGrant, FolderGrants, NewSharedItem, NoteReply, NoteReplyRequest, ProjectLayout, SharedItem, SharedItems, UpdateSharedItem, ROOT_FOLDER};
+use crate::access::{Access, Tree};
 use axum::body::Body;
 use axum::extract::{ConnectInfo, Path as UrlPath, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -21,7 +22,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 
-use crate::api::{self, AppError, AppState, UploadQuery, PROJECTS_DIR};
+use crate::api::{self, AppError, AppState, PROJECTS_DIR};
 use crate::db::{self, AuthKind, CurrentUser, Db};
 
 // ---------------------------------------------------------------------------
@@ -467,6 +468,29 @@ pub(crate) fn project_dir(app: &AppState, user: &UserInfo, id: i64, need: Role) 
     Ok(projects_root(app).join(db.project(id)?.folder))
 }
 
+/// Thư mục file của dự án và quyền theo thư mục của người dùng (404 nếu không thuộc dự án).
+pub(crate) fn project_access(app: &AppState, user: &UserInfo, id: i64) -> Result<(PathBuf, Access), AppError> {
+    let db = db(app)?;
+    let p = db.project(id)?;
+    let base = db.role_in(user, &p)?.ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "không tìm thấy dự án"))?;
+    let layout = db.project_layout(id)?.data;
+    let access = Access::new(base, Tree::parse(id, layout.as_ref()), db.grants_for(user, id)?, db.limited(user, id)?);
+    Ok((projects_root(app).join(p.folder), access))
+}
+
+fn not_found_file() -> AppError {
+    AppError::new(StatusCode::NOT_FOUND, "không tìm thấy file")
+}
+
+/// Lỗi nếu không thấy file `rel` (`need` = Viewer) hoặc không được sửa nó (`need` = Editor).
+pub(crate) fn check_file(access: &Access, rel: &str, need: Role) -> Result<(), AppError> {
+    match access.file_role(rel) {
+        None => Err(not_found_file()),
+        Some(r) if r < need => Err(AppError::new(StatusCode::FORBIDDEN, format!("cần quyền \"{}\" trong thư mục chứa file", need.label()))),
+        Some(_) => Ok(()),
+    }
+}
+
 pub async fn list_projects(State(app): State<AppState>, Extension(u): Extension<CurrentUser>) -> Result<Json<ProjectList>, AppError> {
     Ok(Json(ProjectList { projects: db(&app)?.projects_for(&u.info)? }))
 }
@@ -555,8 +579,10 @@ pub async fn project_files(
     Extension(u): Extension<CurrentUser>,
     UrlPath(id): UrlPath<i64>,
 ) -> Result<Json<api_types::FileList>, AppError> {
-    let dir = project_dir(&app, &u.info, id, Role::Viewer)?;
-    api::list_in(dir).await
+    let (dir, access) = project_access(&app, &u.info, id)?;
+    let Json(mut list) = api::list_in(dir).await?;
+    list.files.retain(|f| access.file_role(&f.path).is_some());
+    Ok(Json(list))
 }
 
 pub async fn get_project_file(
@@ -565,7 +591,8 @@ pub async fn get_project_file(
     UrlPath((id, rel)): UrlPath<(i64, String)>,
     req: Request,
 ) -> Result<Response, AppError> {
-    let dir = project_dir(&app, &u.info, id, Role::Viewer)?;
+    let (dir, access) = project_access(&app, &u.info, id)?;
+    check_file(&access, &rel, Role::Viewer)?;
     // Script (token API): chỉ khi được tải xuống. Viewer thì vẫn phải nhận file để hiển thị.
     if u.kind == AuthKind::Api {
         let db = db(&app)?;
@@ -580,13 +607,45 @@ pub async fn put_project_file(
     State(app): State<AppState>,
     Extension(u): Extension<CurrentUser>,
     UrlPath((id, rel)): UrlPath<(i64, String)>,
-    Query(q): Query<UploadQuery>,
+    Query(q): Query<ProjectUploadQuery>,
     body: Body,
 ) -> Result<Response, AppError> {
-    let dir = project_dir(&app, &u.info, id, Role::Editor)?;
-    let r = api::put_in(&app, &dir, rel, q.overwrite(), body).await?;
+    let (dir, access) = project_access(&app, &u.info, id)?;
+    let existing = crate::paths::resolve_existing(&dir, &rel).is_ok();
+    // File đã có: theo thư mục đang chứa nó. File mới: thư mục được chọn khi tải lên.
+    let target = match q.folder {
+        Some(f) if !existing && (f == ROOT_FOLDER || access.tree.folders().any(|x| x == f)) => f,
+        _ => access.tree.folder_of(&rel),
+    };
+    if existing {
+        check_file(&access, &rel, Role::Editor)?;
+    } else if !access.can_edit_folder(target) {
+        return Err(AppError::new(StatusCode::FORBIDDEN, "cần quyền \"Sửa\" trong thư mục này để thêm file"));
+    }
+    let r = api::put_in(&app, &dir, rel.clone(), q.overwrite, body).await?;
+    if !existing && q.folder.is_some() {
+        // Ghi luôn file vào thư mục đã chọn: người chỉ được sửa một thư mục vẫn thấy file mình vừa thêm.
+        let app2 = app.clone();
+        let user = u.info.id;
+        blocking(move || -> Result<(), AppError> {
+            let db = db(&app2)?;
+            let layout = crate::access::place_file(id, db.project_layout(id)?.data, &rel, target);
+            db.set_project_layout(id, user, &layout)?;
+            Ok(())
+        })
+        .await??;
+    }
     tracing::info!(user = %u.info.username, project = id, "upload");
     Ok(r.into_response())
+}
+
+#[derive(serde::Deserialize)]
+pub struct ProjectUploadQuery {
+    #[serde(default)]
+    overwrite: bool,
+    /// Thư mục Directory nhận file mới (`0` = gốc).
+    #[serde(default)]
+    folder: Option<u64>,
 }
 
 pub async fn delete_project_file(
@@ -594,7 +653,8 @@ pub async fn delete_project_file(
     Extension(u): Extension<CurrentUser>,
     UrlPath((id, rel)): UrlPath<(i64, String)>,
 ) -> Result<StatusCode, AppError> {
-    let dir = project_dir(&app, &u.info, id, Role::Editor)?;
+    let (dir, access) = project_access(&app, &u.info, id)?;
+    check_file(&access, &rel, Role::Editor)?;
     tracing::info!(user = %u.info.username, project = id, file = %rel, "xoá file");
     api::delete_in(&app, &dir, &rel).await
 }
@@ -605,7 +665,8 @@ pub async fn project_versions(
     UrlPath(id): UrlPath<i64>,
     Query(q): Query<api::PathQuery>,
 ) -> Result<Json<api_types::VersionList>, AppError> {
-    let dir = project_dir(&app, &u.info, id, Role::Viewer)?;
+    let (dir, access) = project_access(&app, &u.info, id)?;
+    check_file(&access, &q.path, Role::Viewer)?;
     api::versions_in(dir, q.path).await
 }
 
@@ -616,7 +677,8 @@ pub async fn get_project_version(
     Query(q): Query<api::PathQuery>,
     req: Request,
 ) -> Result<Response, AppError> {
-    let dir = project_dir(&app, &u.info, id, Role::Viewer)?;
+    let (dir, access) = project_access(&app, &u.info, id)?;
+    check_file(&access, &q.path, Role::Viewer)?;
     api::serve_version_in(&dir, &q.path, &ver, req).await
 }
 
@@ -626,7 +688,8 @@ pub async fn restore_project_version(
     UrlPath((id, ver)): UrlPath<(i64, String)>,
     Query(q): Query<api::PathQuery>,
 ) -> Result<Json<api_types::UploadResult>, AppError> {
-    let dir = project_dir(&app, &u.info, id, Role::Editor)?;
+    let (dir, access) = project_access(&app, &u.info, id)?;
+    check_file(&access, &q.path, Role::Editor)?;
     tracing::info!(user = %u.info.username, project = id, file = %q.path, version = %ver, "khôi phục bản cũ");
     api::restore_version_in(&app, &dir, q.path, ver).await
 }
@@ -656,8 +719,19 @@ pub async fn shared_items(
     Extension(u): Extension<CurrentUser>,
     UrlPath(id): UrlPath<i64>,
 ) -> Result<Json<SharedItems>, AppError> {
-    project_role(&app, &u, id)?;
-    Ok(Json(SharedItems { items: db(&app)?.shared_items(id)? }))
+    let (dir, access) = project_access(&app, &u.info, id)?;
+    let mut items = db(&app)?.shared_items(id)?;
+    if access.restricted() {
+        // Ẩn ghi chú / view của tập file có file người này không được thấy.
+        let Json(list) = api::list_in(dir).await?;
+        let mut visible = std::collections::HashSet::new();
+        let mut hidden = std::collections::HashSet::new();
+        for f in &list.files {
+            if access.file_role(&f.path).is_some() { visible.insert(f.name.clone()) } else { hidden.insert(f.name.clone()) };
+        }
+        items.retain(|it| !crate::access::scope_names(&it.scope).any(|n| hidden.contains(n) && !visible.contains(n)));
+    }
+    Ok(Json(SharedItems { items }))
 }
 
 /// Thêm ghi chú / view (mọi thành viên, kể cả người Xem).
@@ -757,8 +831,15 @@ pub async fn get_layout(
     Extension(u): Extension<CurrentUser>,
     UrlPath(id): UrlPath<i64>,
 ) -> Result<Json<ProjectLayout>, AppError> {
-    project_role(&app, &u, id)?;
-    Ok(Json(db(&app)?.project_layout(id)?))
+    let (_, access) = project_access(&app, &u.info, id)?;
+    Ok(Json(layout_for(&access, id, db(&app)?.project_layout(id)?)))
+}
+
+/// Layout gửi cho một người: chỉ phần thấy được, kèm quyền trên từng thư mục.
+fn layout_for(access: &Access, id: i64, mut l: ProjectLayout) -> ProjectLayout {
+    l.data = l.data.map(|d| access.filter_layout(id, &d));
+    l.roles = access.roles();
+    l
 }
 
 /// Lưu cây thư mục dùng chung: người Sửa trở lên.
@@ -768,11 +849,49 @@ pub async fn put_layout(
     UrlPath(id): UrlPath<i64>,
     Json(body): Json<serde_json::Value>,
 ) -> Result<Json<ProjectLayout>, AppError> {
-    if project_role(&app, &u, id)? < Role::Editor {
+    let (_, access) = project_access(&app, &u.info, id)?;
+    if !access.edits_somewhere() {
         return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ người Sửa trở lên mới lưu được cách xếp thư mục"));
     }
     check_size(&body)?;
-    Ok(Json(db(&app)?.set_project_layout(id, u.info.id, &body)?))
+    let db = db(&app)?;
+    let stored = db.project_layout(id)?.data.unwrap_or_else(|| serde_json::json!({}));
+    let merged = access.merge_layout(id, &stored, &body);
+    let saved = db.set_project_layout(id, u.info.id, &merged)?;
+    // Tính lại quyền theo cây mới (thư mục mới thêm).
+    let (_, access) = project_access(&app, &u.info, id)?;
+    Ok(Json(layout_for(&access, id, saved)))
+}
+
+/// Quyền theo thư mục của dự án: chỉ Quản lý dự án.
+pub async fn folder_access(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+) -> Result<Json<FolderGrants>, AppError> {
+    require_project_manager(&app, &u, id)?;
+    Ok(Json(FolderGrants { grants: db(&app)?.folder_grants(id)? }))
+}
+
+/// Đặt / bỏ quyền của một thành viên (người hoặc nhóm) trên một thư mục.
+pub async fn set_folder_access(
+    State(app): State<AppState>,
+    Extension(u): Extension<CurrentUser>,
+    UrlPath(id): UrlPath<i64>,
+    Json(body): Json<FolderGrant>,
+) -> Result<Json<FolderGrants>, AppError> {
+    require_project_manager(&app, &u, id)?;
+    let db = db(&app)?;
+    let member = db.project_members(&db.project(id)?)?.into_iter().any(|m| match (body.user_id, body.team_id) {
+        (Some(u), None) => m.user_id == Some(u),
+        (None, Some(t)) => m.team_id == Some(t),
+        _ => false,
+    });
+    if !member {
+        return Err(AppError::new(StatusCode::BAD_REQUEST, "chỉ đặt quyền thư mục cho thành viên của dự án"));
+    }
+    db.set_folder_grant(id, &body)?;
+    Ok(Json(FolderGrants { grants: db.folder_grants(id)? }))
 }
 
 /// Ảnh đại diện của dự án (mọi thành viên xem được).

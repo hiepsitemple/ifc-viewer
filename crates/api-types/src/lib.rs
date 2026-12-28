@@ -611,6 +611,63 @@ pub struct ProjectLayout {
     pub updated: i64,
     #[serde(default)]
     pub updated_by: Option<String>,
+    /// Quyền của người đang xem trên từng thư mục thấy được (`0` = thư mục gốc). Trống:
+    /// dùng quyền trong dự án (server cũ).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub roles: std::collections::BTreeMap<u64, Role>,
+}
+
+// ---------------------------------------------------------------------------
+// Quyền theo thư mục (Directory)
+// ---------------------------------------------------------------------------
+
+/// Thư mục gốc của dự án trong quyền theo thư mục.
+pub const ROOT_FOLDER: u64 = 0;
+
+/// Quyền đặt riêng cho một thư mục (thư mục con kế thừa nếu không đặt riêng).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderRole {
+    /// Không thấy thư mục và file bên trong.
+    None,
+    Viewer,
+    Editor,
+}
+
+impl FolderRole {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FolderRole::None => "none",
+            FolderRole::Viewer => "viewer",
+            FolderRole::Editor => "editor",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "none" => Some(FolderRole::None),
+            "viewer" => Some(FolderRole::Viewer),
+            "editor" => Some(FolderRole::Editor),
+            _ => None,
+        }
+    }
+}
+
+/// Một quyền thư mục cho một người (`user_id`) hoặc một nhóm (`team_id`).
+/// Gửi `role: null` để bỏ (kế thừa lại thư mục cha).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderGrant {
+    pub folder: u64,
+    #[serde(default)]
+    pub user_id: Option<i64>,
+    #[serde(default)]
+    pub team_id: Option<i64>,
+    pub role: Option<FolderRole>,
+}
+
+/// `GET /api/projects/{id}/access`: mọi quyền thư mục của dự án (chỉ Quản lý dự án).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct FolderGrants {
+    pub grants: Vec<FolderGrant>,
 }
 
 

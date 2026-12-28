@@ -132,6 +132,50 @@ pub struct Directory {
     folder_rects: Vec<(u64, Rect)>,
     /// Dự án đang mở không cho tải file xuống (ẩn lệnh "Tải file IFC xuống").
     pub no_download: bool,
+    /// Quyền theo thư mục trong dự án trên server (`None`: không giới hạn).
+    pub access: Option<DirAccess>,
+    /// Quản lý dự án: được đặt quyền thư mục.
+    pub can_manage_access: bool,
+    /// Thư mục có quyền đặt riêng (`0` = thư mục gốc), hiện biểu tượng khoá cho Quản lý dự án.
+    pub locked: std::collections::HashSet<u64>,
+}
+
+/// Quyền của người đang xem trong dự án trên server.
+#[derive(Clone, Default, Debug)]
+pub struct DirAccess {
+    /// Quyền trên từng thư mục thấy được (`0` = gốc), do server tính.
+    pub roles: BTreeMap<u64, api_types::Role>,
+    /// Quyền trong dự án (dùng khi server chưa gửi quyền theo thư mục).
+    pub base: Option<api_types::Role>,
+}
+
+impl Directory {
+    /// Quyền trên thư mục `f` (`None` = gốc). `None`: không được thấy.
+    pub fn folder_role(&self, f: Option<u64>) -> Option<api_types::Role> {
+        let Some(a) = &self.access else { return Some(api_types::Role::Manager) };
+        if a.roles.is_empty() {
+            return a.base;
+        }
+        let mut cur = f;
+        for _ in 0..64 {
+            match cur {
+                None => return a.roles.get(&api_types::ROOT_FOLDER).copied(),
+                Some(id) => {
+                    if let Some(r) = a.roles.get(&id) {
+                        return Some(*r);
+                    }
+                    // Thư mục vừa tạo trong máy (server chưa biết): theo thư mục cha.
+                    cur = self.folder(id).and_then(|x| x.parent).filter(|p| *p != id);
+                }
+            }
+        }
+        None
+    }
+
+    /// Được thêm / xoá / chuyển file và thư mục trong thư mục `f`.
+    pub fn can_edit_in(&self, f: Option<u64>) -> bool {
+        self.folder_role(f).is_some_and(|r| r >= api_types::Role::Editor)
+    }
 }
 
 /// Thao tác app thực hiện sau khi vẽ tab (cần GPU / cảnh).
@@ -140,6 +184,10 @@ pub enum DirAction {
     VisibilityChanged,
     /// Lưu file IFC ra máy (tải xuống).
     SaveAs(u64),
+    /// Mở cửa sổ quyền truy cập của thư mục (`None` = gốc) và tên của nó.
+    Access(Option<u64>, String),
+    /// Thao tác bị chặn vì không có quyền Sửa trong thư mục.
+    NoRight,
     /// Đổi màu / độ trong suốt file, thư mục.
     ColorsChanged,
     /// Chọn file trên máy để thêm vào thư mục (None = ngoài cùng).
@@ -573,12 +621,19 @@ fn root_block(
                 cmds.push(Cmd::Action(DirAction::RenameProject(pid, name, local)));
             }
         }
+        if dir.can_manage_access && dir.locked.contains(&api_types::ROOT_FOLDER) {
+            ui.label(egui_phosphor::fill::LOCK_SIMPLE).on_hover_text(tr("Có quyền truy cập đặt riêng"));
+        }
         r.context_menu(|ui| {
-            if ui.button(crate::icons::rich(tr("➕ Thêm file…"))).clicked() {
+            if dir.can_manage_access && ui.button(format!("{} {}", egui_phosphor::fill::LOCK_SIMPLE, tr("Quyền truy cập…"))).clicked() {
+                cmds.push(Cmd::Action(DirAction::Access(None, root.name.clone())));
+                ui.close();
+            }
+            if dir.can_edit_in(None) && ui.button(crate::icons::rich(tr("➕ Thêm file…"))).clicked() {
                 cmds.push(Cmd::Action(DirAction::AddFiles(None)));
                 ui.close();
             }
-            if ui.button(crate::icons::rich(tr("📁 Thư mục mới"))).clicked() {
+            if dir.can_edit_in(None) && ui.button(crate::icons::rich(tr("📁 Thư mục mới"))).clicked() {
                 cmds.push(Cmd::NewFolder(None));
                 ui.close();
             }
@@ -665,6 +720,9 @@ fn folder_block(
             .add(egui::Label::new(text).selectable(false).sense(Sense::click_and_drag()))
             .on_hover_text(tr("Bấm: chọn làm nơi thêm file · bấm đúp: đổi tên · kéo: chuyển vào thư mục khác"));
         r.dnd_set_drag_payload(Item::Folder(folder.id));
+        if dir.can_manage_access && dir.locked.contains(&folder.id) {
+            ui.label(egui_phosphor::fill::LOCK_SIMPLE).on_hover_text(tr("Có quyền truy cập đặt riêng"));
+        }
         if r.clicked() {
             cmds.push(Cmd::SetActive(if active { None } else { Some(folder.id) }));
         }
@@ -693,6 +751,14 @@ fn folder_block(
 }
 
 fn folder_menu(ui: &mut egui::Ui, dir: &Directory, folder: &Folder, cmds: &mut Vec<Cmd>) {
+    if dir.can_manage_access && ui.button(format!("{} {}", egui_phosphor::fill::LOCK_SIMPLE, tr("Quyền truy cập…"))).clicked() {
+        cmds.push(Cmd::Action(DirAction::Access(Some(folder.id), folder.name.clone())));
+        ui.close();
+    }
+    if !dir.can_edit_in(Some(folder.id)) {
+        ui.weak(tr("Chỉ xem: không có quyền Sửa trong thư mục này"));
+        return;
+    }
     if ui.button(crate::icons::rich(tr("➕ Thêm file vào thư mục này…"))).clicked() {
         cmds.push(Cmd::Action(DirAction::AddFiles(Some(folder.id))));
         ui.close();
@@ -860,7 +926,7 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, can_delete_remot
     }
     let red = |t: &str| RichText::new(t).color(Color32::from_rgb(190, 40, 40));
     if f.remote.is_some() {
-        if can_delete_remote && ui.button(red(tr("🗑 Xoá file khỏi dự án (trên NAS)…"))).clicked() {
+        if can_delete_remote && dir.can_edit_in(f.folder) && ui.button(red(tr("🗑 Xoá file khỏi dự án (trên NAS)…"))).clicked() {
             cmds.push(Cmd::Action(DirAction::DeleteRemote(f.id)));
             ui.close();
         }
@@ -1012,6 +1078,14 @@ fn apply(dir: &mut Directory, cmds: Vec<Cmd>) -> Vec<DirAction> {
                 out.push(DirAction::VisibilityChanged);
             }
             Cmd::StartRename(item) => {
+                let allowed = match item {
+                    Item::File(id) => dir.file(id).is_some_and(|f| f.remote.is_none() || dir.can_edit_in(f.folder)),
+                    Item::Folder(id) => dir.can_edit_in(Some(id)),
+                };
+                if !allowed {
+                    out.push(DirAction::NoRight);
+                    continue;
+                }
                 let name = match item {
                     Item::File(id) => dir.file(id).map(|f| f.display().to_owned()),
                     Item::Folder(id) => dir.folder(id).map(|f| f.name.clone()),
@@ -1054,10 +1128,20 @@ fn apply(dir: &mut Directory, cmds: Vec<Cmd>) -> Vec<DirAction> {
             Cmd::Move(Item::File(id), target) => {
                 // Kéo một file đang nằm trong lựa chọn: chuyển cả các file đang chọn.
                 let ids = if dir.selected_files.contains(&id) { dir.selected_files.clone() } else { vec![id] };
+                let mut denied = false;
                 for id in ids {
+                    // File của dự án: chỉ chuyển giữa hai thư mục mình được sửa.
+                    let ok = dir.file(id).is_some_and(|f| f.remote.is_none() || (dir.can_edit_in(f.folder) && dir.can_edit_in(target)));
+                    if !ok {
+                        denied = true;
+                        continue;
+                    }
                     if let Some(f) = dir.file_mut(id) {
                         f.folder = target;
                     }
+                }
+                if denied {
+                    out.push(DirAction::NoRight);
                 }
                 out.push(DirAction::VisibilityChanged);
                 out.push(DirAction::ColorsChanged);
@@ -1065,6 +1149,11 @@ fn apply(dir: &mut Directory, cmds: Vec<Cmd>) -> Vec<DirAction> {
             Cmd::Move(Item::Folder(id), target) => {
                 // Không cho thả thư mục vào chính nó hoặc thư mục con của nó.
                 if target.is_some_and(|t| dir.is_within(t, id)) {
+                    continue;
+                }
+                let old = dir.folder(id).and_then(|f| f.parent);
+                if !(dir.can_edit_in(Some(id)) && dir.can_edit_in(old) && dir.can_edit_in(target)) {
+                    out.push(DirAction::NoRight);
                     continue;
                 }
                 if let Some(f) = dir.folders.iter_mut().find(|f| f.id == id) {
@@ -1075,10 +1164,17 @@ fn apply(dir: &mut Directory, cmds: Vec<Cmd>) -> Vec<DirAction> {
             }
             Cmd::SetActive(a) => dir.active_folder = a,
             Cmd::NewFolder(parent) => {
+                if !dir.can_edit_in(parent) {
+                    out.push(DirAction::NoRight);
+                    continue;
+                }
                 let id = dir.new_id();
                 let name = (1..).map(|k| trf!("Thư mục {k}"; k = k)).find(|n| !dir.folders.iter().any(|f| &f.name == n)).unwrap();
                 dir.folders.push(Folder { id, name: name.clone(), visible: true, parent, color: None, transparency: None });
                 dir.renaming = Some((Item::Folder(id), name));
+            }
+            Cmd::DeleteFolder(id) if !(dir.can_edit_in(Some(id)) && dir.can_edit_in(dir.folder(id).and_then(|f| f.parent))) => {
+                out.push(DirAction::NoRight);
             }
             Cmd::DeleteFolder(id) => {
                 let gone = dir.subtree(id);

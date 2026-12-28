@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use serde::{Deserialize, Serialize};
 
-use crate::accounts::{db, project_dir, project_with_role};
+use crate::accounts::{db, project_with_role};
 use crate::api::{AppError, AppState};
 use crate::db::{AuthKind, CurrentUser};
 
@@ -214,7 +214,7 @@ pub async fn data_index(
     Extension(u): Extension<CurrentUser>,
     UrlPath(id): UrlPath<i64>,
 ) -> Result<Json<DataIndex>, AppError> {
-    let dir = project_dir(&app, &u.info, id, Role::Viewer)?;
+    let (dir, access) = crate::accounts::project_access(&app, &u.info, id)?;
     let tdir = tables_dir(&app, id);
     let tables = tokio::task::spawn_blocking(move || {
         let mut out = Vec::new();
@@ -223,7 +223,7 @@ pub async fn data_index(
             if !p.to_string_lossy().ends_with(".meta") {
                 continue;
             }
-            if let Some(m) = read_meta(&p) {
+            if let Some(m) = read_meta(&p).filter(|m| access.file_role(&m.file).is_some()) {
                 let st = stale(&dir, &m);
                 out.push(DataEntry { file: m.file, size: m.size, modified: m.modified, rows: m.rows, uploaded: m.uploaded, stale: st });
             }
@@ -244,7 +244,8 @@ pub async fn get_data(
     Query(q): Query<TableQuery>,
     req: Request,
 ) -> Result<Response, AppError> {
-    project_dir(&app, &u.info, id, Role::Viewer)?;
+    let (_, access) = crate::accounts::project_access(&app, &u.info, id)?;
+    crate::accounts::check_file(&access, &rel, Role::Viewer)?;
     let fmt = Format::parse(q.format.as_deref())?;
     let path = tables_dir(&app, id).join(format!("{}.{}.gz", table_key(&rel), fmt.ext()));
     let gzip_ok = req.headers().get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains("gzip"));
@@ -272,9 +273,10 @@ pub async fn put_data(
     Query(q): Query<TableQuery>,
     body: Body,
 ) -> Result<StatusCode, AppError> {
-    let dir = project_dir(&app, &u.info, id, Role::Editor)?;
+    let (dir, access) = crate::accounts::project_access(&app, &u.info, id)?;
     let fmt = Format::parse(q.format.as_deref())?;
     let rel = rel.trim_start_matches('/').to_owned();
+    crate::accounts::check_file(&access, &rel, Role::Editor)?;
     // File IFC phải có trong dự án.
     crate::paths::resolve_existing(&dir, &rel)?;
     let (Some(size), Some(rows)) = (q.size, q.rows) else {

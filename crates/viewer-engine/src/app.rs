@@ -168,6 +168,8 @@ pub struct ServerState {
     pub admin: crate::admin::AdminState,
     /// Cửa sổ công ty (quản trị công ty / admin hệ thống).
     pub company: crate::company::CompanyState,
+    /// Quyền trên từng thư mục của dự án đang mở (server gửi kèm cây thư mục).
+    pub folder_roles: std::collections::BTreeMap<u64, api_types::Role>,
     /// Cửa sổ thành viên dự án (Quản lý dự án).
     pub members: crate::members::MembersState,
     pub teams: crate::members::TeamsState,
@@ -230,7 +232,7 @@ impl ServerState {
             && self.local_project.is_none()
             && !self.is_guest()
             && (self.offline || self.info.as_ref().is_some_and(|i| i.upload_enabled))
-            && self.can_edit()
+            && (self.can_edit() || self.folder_roles.values().any(|r| *r >= api_types::Role::Editor))
     }
 
     pub fn is_admin(&self) -> bool {
@@ -322,6 +324,8 @@ pub struct ViewerApp {
     pub(crate) compare: Option<crate::compare::Compare>,
     /// Cửa sổ lịch sử phiên bản đang mở.
     pub(crate) history: Option<crate::history::History>,
+    /// Cửa sổ quyền truy cập thư mục (Quản lý dự án).
+    pub(crate) folder_access: crate::folder_access::FolderAccessState,
     /// Đang tải bản cũ để so sánh: (tên bản cũ trong Directory, file hiện tại).
     pub(crate) pending_compare: Option<(String, u64)>,
     pub(crate) account: crate::account::AccountState,
@@ -474,6 +478,7 @@ impl ViewerApp {
             shared: Default::default(),
             compare: None,
             history: None,
+            folder_access: Default::default(),
             pending_compare: None,
             account: Default::default(),
             quantity: Default::default(),
@@ -685,6 +690,10 @@ impl ViewerApp {
                 }
                 IoEvent::UploadPicked { name, bytes, folder } => {
                     let folder = folder.or(self.dir.active_folder);
+                    if !self.dir.can_edit_in(folder) {
+                        self.notify(trf!("Không có quyền Sửa trong thư mục \"{}\": chưa thêm {name}", self.dir.folder_name(folder); name = name), true);
+                        continue;
+                    }
                     let path = join_remote(&self.server.upload_dir, &name);
                     if self.server.offline {
                         // Không có mạng: giữ trong kho, tải lên NAS khi kết nối lại.
@@ -703,7 +712,7 @@ impl ViewerApp {
                     // Import: vừa tải lên NAS vừa mở luôn trong khung xem.
                     let remote = crate::io::remote_key(&self.server.settings, &path);
                     self.open_bytes(name, bytes.clone(), Some(remote), true, folder, ctx);
-                    self.start_upload(path, bytes);
+                    self.start_upload(path, bytes, folder);
                 }
                 IoEvent::ServerInfo(r) => match r {
                     Ok(info) => {
@@ -907,6 +916,14 @@ impl ViewerApp {
                     Ok(_) => {}
                     Err(e) => self.notify(e, true),
                 },
+                IoEvent::FolderGrants(project, r) => match r {
+                    Ok(g) if project == self.folder_access.project => {
+                        self.folder_access.grants = g.grants;
+                        self.folder_access.loaded = true;
+                    }
+                    Ok(_) => {}
+                    Err(e) => self.notify(trf!("Quyền thư mục: {e}"; e = e), true),
+                },
                 IoEvent::People(r) => match r {
                     Ok(p) => self.server.members.people = p,
                     Err(e) => self.notify(e, true),
@@ -1085,10 +1102,10 @@ impl ViewerApp {
         }
     }
 
-    pub(crate) fn start_upload(&mut self, path: String, bytes: Vec<u8>) {
+    pub(crate) fn start_upload(&mut self, path: String, bytes: Vec<u8>, folder: Option<u64>) {
         self.server.busy = true;
         self.server.status = trf!("Đang tải lên {path} ({:.1} MB)…", bytes.len() as f64 / 1e6; path = path);
-        self.io.upload(&self.server.settings, &path, bytes, self.server.overwrite);
+        self.io.upload(&self.server.settings, &path, bytes, self.server.overwrite, Some(folder));
     }
 
     fn handle_loading(&mut self, frame: &eframe::Frame, ctx: &egui::Context) {
@@ -1242,6 +1259,8 @@ impl ViewerApp {
                 }
                 DirAction::Compare(old, new) => self.start_compare(old, new),
                 DirAction::RenameProject(id, name, local) => self.server.rename_project = Some((id, name, local)),
+                DirAction::Access(folder, name) => self.open_folder_access(folder, name),
+                DirAction::NoRight => self.notify(tr("Không có quyền Sửa trong thư mục này"), true),
                 DirAction::SaveAs(id) => {
                     if self.dir.no_download {
                         continue;
@@ -2769,6 +2788,7 @@ impl eframe::App for ViewerApp {
         crate::start::rename_project_window(self, ctx);
         crate::admin::admin_window(self, ctx);
         crate::company::company_window(self, ctx);
+        crate::folder_access::folder_access_window(self, ctx);
         crate::members::members_window(self, ctx);
         crate::members::teams_window(self, ctx);
         crate::compare::compare_window(self, ctx);
@@ -3186,7 +3206,7 @@ impl ViewerApp {
             if let Some(bytes) = self.store.read_remote(&s.base_url, project, &e.path) {
                 self.notify(trf!("Đang tải lên NAS file import lúc offline: {path}"; path = e.path), false);
                 self.server.busy = true;
-                self.io.upload(&s, &e.path, bytes, false);
+                self.io.upload(&s, &e.path, bytes, false, None);
             }
         }
         let listed = self.server.files.clone();

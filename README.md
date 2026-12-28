@@ -128,6 +128,15 @@ Nếu mở ra internet, nên đặt `IFC_AUTH_TOKEN` và dùng Reverse Proxy c�
   3. Thanh toán xong thì tài khoản thành Pro; huỷ gói thì về Free. Server phải chạy HTTPS và Stripe phải gọi tới được.
 - **Nâng cấp từ bản cũ:** mỗi nhóm cũ thành một công ty cùng tên; thành viên nhóm được licence Pro, người quản lý nhóm thành quản trị công ty.
 
+### Quyền theo thư mục
+
+- Quản lý dự án bấm phải vào một thư mục trong tab Directory (hoặc thư mục gốc mang tên dự án) → **Quyền truy cập…**, rồi đặt cho từng người / nhóm: *Kế thừa*, *Không thấy*, *Xem* hoặc *Sửa*.
+- Không đặt riêng thì kế thừa thư mục cha; ở thư mục gốc thì theo quyền trong dự án. Thư mục có quyền đặt riêng có biểu tượng khoá. Quản lý dự án luôn thấy và sửa hết.
+- Ví dụ thầu phụ kết cấu: *Không thấy* ở thư mục gốc, *Sửa* ở thư mục STR.
+- Server tự kiểm tra ở mọi chỗ: danh sách file, tải xuống, tải lên (file mới vào thư mục đích), xoá, lịch sử phiên bản, cây thư mục, ghi chú và view gắn với file bị ẩn, bảng dữ liệu cho API. Người không có quyền không nhận được dữ liệu, không chỉ bị ẩn trên giao diện.
+- Người không có Pro vẫn chỉ *Xem* ở dự án thứ 6 trở đi, dù được đặt *Sửa*.
+- Chưa lọc theo thư mục: đánh dấu lắp dựng (tab Công trường) và link xem chỉ đọc (theo quyền của dự án).
+
 ## Docker / NAS
 
 Image `ghcr.io/hiepsitemple/ifc-viewer:latest` (linux/amd64, khoảng 22 MB, trong đó phần lớn là web app WASM) được GitHub Actions tự build mỗi khi đẩy code lên `main`.

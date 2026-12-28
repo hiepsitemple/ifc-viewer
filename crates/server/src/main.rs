@@ -4,6 +4,7 @@
 //! - `/api/files`: liệt kê, stream (Range/ETag) và upload file `.ifc` trong `IFC_DATA_DIR`.
 //! - KHÔNG parse IFC: mọi việc nặng chạy ở client.
 
+mod access;
 mod accounts;
 mod api;
 mod config;
@@ -169,6 +170,7 @@ pub fn build_router(cfg: Arc<App>) -> Router {
         )
         .route(&format!("{API_PROJECTS}/{{id}}/items/{{item}}/reply"), post(accounts::reply_shared_item))
         .route(&format!("{API_PROJECTS}/{{id}}/layout"), get(accounts::get_layout).put(accounts::put_layout))
+        .route(&format!("{API_PROJECTS}/{{id}}/access"), get(accounts::folder_access).put(accounts::set_folder_access))
         .route(&format!("{API_PROJECTS}/{{id}}/versions"), get(accounts::project_versions))
         .route(&format!("{API_PROJECTS}/{{id}}/versions/{{ver}}"), get(accounts::get_project_version))
         .route(&format!("{API_PROJECTS}/{{id}}/versions/{{ver}}/restore"), post(accounts::restore_project_version))
@@ -681,6 +683,87 @@ mod tests {
         assert_eq!(code, StatusCode::TOO_MANY_REQUESTS);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn folder_permissions_are_enforced() {
+        use serde_json::json;
+        let dir = temp_dir();
+        let app = app(&dir);
+        let admin = login(&app, "admin", "mat-khau-admin").await;
+        let mk = |name: &'static str| json!({"username": name, "display_name": name, "password": "mat-khau-123"});
+        let (_, an) = call(&app, Method::POST, "/api/admin/users", Some(&admin), Some(mk("an"))).await;
+        let (_, tp) = call(&app, Method::POST, "/api/admin/users", Some(&admin), Some(mk("thau"))).await;
+        let tp_id = tp["id"].as_i64().unwrap();
+        let _ = an;
+        let an_t = login(&app, "an", "mat-khau-123").await;
+        let tp_t = login(&app, "thau", "mat-khau-123").await;
+        let (_, p) = call(&app, Method::POST, "/api/projects", Some(&an_t), Some(json!({"name": "Kho"}))).await;
+        let pid = p["id"].as_i64().unwrap();
+        let up = |tok: &str, path: &str, q: &str| {
+            let uri = format!("/api/projects/{pid}/files/{path}{q}");
+            let req = Request::builder().method(Method::PUT).uri(uri).header("authorization", format!("Bearer {tok}")).body(Body::from("ISO-10303-21;")).unwrap();
+            let app = app.clone();
+            async move { app.oneshot(req).await.unwrap().status() }
+        };
+        for f in ["arc.ifc", "str.ifc", "goc.ifc"] {
+            assert_eq!(up(&an_t, f, "").await, StatusCode::CREATED);
+        }
+        let layout = json!({
+            "folders": [{"id": 1, "name": "ARC", "parent": null}, {"id": 2, "name": "STR", "parent": null}],
+            "files": {format!("{pid}:arc.ifc"): {"folder": 1}, format!("{pid}:str.ifc"): {"folder": 2}}
+        });
+        assert_eq!(call(&app, Method::PUT, &format!("/api/projects/{pid}/layout"), Some(&an_t), Some(layout)).await.0, StatusCode::OK);
+        // Thầu phụ: Xem trong dự án; gốc: không thấy; STR: được sửa.
+        call(&app, Method::PUT, &format!("/api/projects/{pid}/members"), Some(&an_t), Some(json!({"user_id": tp_id, "role": "viewer"}))).await;
+        let grant = |folder: u64, role: serde_json::Value| json!({"folder": folder, "user_id": tp_id, "role": role});
+        assert_eq!(call(&app, Method::PUT, &format!("/api/projects/{pid}/access"), Some(&tp_t), Some(grant(0, json!("none")))).await.0, StatusCode::FORBIDDEN);
+        call(&app, Method::PUT, &format!("/api/projects/{pid}/access"), Some(&an_t), Some(grant(0, json!("none")))).await;
+        let (code, g) = call(&app, Method::PUT, &format!("/api/projects/{pid}/access"), Some(&an_t), Some(grant(2, json!("editor")))).await;
+        assert_eq!(code, StatusCode::OK, "{g}");
+        assert_eq!(g["grants"].as_array().unwrap().len(), 2);
+
+        let (_, files) = call(&app, Method::GET, &format!("/api/projects/{pid}/files"), Some(&tp_t), None).await;
+        let names: Vec<&str> = files["files"].as_array().unwrap().iter().map(|f| f["path"].as_str().unwrap()).collect();
+        assert_eq!(names, vec!["str.ifc"]);
+        assert_eq!(call(&app, Method::GET, &format!("/api/projects/{pid}/files/arc.ifc"), Some(&tp_t), None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(raw(&app, Method::GET, &format!("/api/projects/{pid}/files/str.ifc"), Some(&tp_t), vec![], false).await.0, StatusCode::OK);
+        let (_, l) = call(&app, Method::GET, &format!("/api/projects/{pid}/layout"), Some(&tp_t), None).await;
+        assert_eq!(l["data"]["folders"].as_array().unwrap().len(), 1);
+        assert_eq!(l["roles"]["2"], "editor");
+        assert!(l["roles"].get("0").is_none());
+        // Ghi đè str.ifc được; thêm file vào STR được (và tự xếp vào STR); thêm ở gốc / ghi đè arc thì không.
+        assert_eq!(up(&tp_t, "str.ifc", "?overwrite=true").await, StatusCode::OK);
+        assert_eq!(up(&tp_t, "moi.ifc", "?folder=2").await, StatusCode::CREATED);
+        assert_eq!(up(&tp_t, "moi2.ifc", "").await, StatusCode::FORBIDDEN);
+        assert_eq!(up(&tp_t, "arc.ifc", "?overwrite=true").await, StatusCode::NOT_FOUND);
+        let (_, files) = call(&app, Method::GET, &format!("/api/projects/{pid}/files"), Some(&tp_t), None).await;
+        assert_eq!(files["files"].as_array().unwrap().len(), 2);
+        // Xoá file ARC: không thấy → 404.
+        assert_eq!(call(&app, Method::DELETE, &format!("/api/projects/{pid}/files/arc.ifc"), Some(&tp_t), None).await.0, StatusCode::NOT_FOUND);
+        // Thầu phụ gửi layout (chỉ có STR): ARC và các file khác vẫn còn.
+        let (code, _) = call(&app, Method::PUT, &format!("/api/projects/{pid}/layout"), Some(&tp_t), Some(l["data"].clone())).await;
+        assert_eq!(code, StatusCode::OK);
+        let (_, full) = call(&app, Method::GET, &format!("/api/projects/{pid}/layout"), Some(&an_t), None).await;
+        assert_eq!(full["data"]["folders"].as_array().unwrap().len(), 2);
+        assert_eq!(full["data"]["files"][format!("{pid}:arc.ifc")]["folder"], 1);
+        assert_eq!(full["data"]["files"][format!("{pid}:moi.ifc")]["folder"], 2);
+        // Ghi chú của tập file có arc.ifc: thầu phụ không thấy.
+        call(&app, Method::POST, &format!("/api/projects/{pid}/items"), Some(&an_t), Some(json!({"kind":"note","scope":"arc.ifc#13","data":{"text":"a"}}))).await;
+        call(&app, Method::POST, &format!("/api/projects/{pid}/items"), Some(&an_t), Some(json!({"kind":"note","scope":"str.ifc#13","data":{"text":"b"}}))).await;
+        let (_, items) = call(&app, Method::GET, &format!("/api/projects/{pid}/items"), Some(&tp_t), None).await;
+        assert_eq!(items["items"].as_array().unwrap().len(), 1);
+        let (_, items) = call(&app, Method::GET, &format!("/api/projects/{pid}/items"), Some(&an_t), None).await;
+        assert_eq!(items["items"].as_array().unwrap().len(), 2);
+        // Bỏ quyền ở gốc: thầu phụ lại thấy hết (chỉ xem).
+        call(&app, Method::PUT, &format!("/api/projects/{pid}/access"), Some(&an_t), Some(grant(0, serde_json::Value::Null))).await;
+        let (_, files) = call(&app, Method::GET, &format!("/api/projects/{pid}/files"), Some(&tp_t), None).await;
+        assert_eq!(files["files"].as_array().unwrap().len(), 4);
+        // Gỡ khỏi dự án thì quyền thư mục cũng mất.
+        call(&app, Method::DELETE, &format!("/api/projects/{pid}/members?user={tp_id}"), Some(&an_t), None).await;
+        let (_, g) = call(&app, Method::GET, &format!("/api/projects/{pid}/access"), Some(&an_t), None).await;
+        assert!(g["grants"].as_array().unwrap().is_empty(), "{g}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

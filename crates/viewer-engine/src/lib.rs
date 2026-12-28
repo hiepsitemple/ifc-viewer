@@ -40,6 +40,7 @@ pub mod views;
 
 mod admin;
 mod company;
+mod folder_access;
 mod members;
 mod shared;
 mod compare;

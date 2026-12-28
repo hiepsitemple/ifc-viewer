@@ -131,7 +131,8 @@ impl ViewerApp {
             self.io.get_layout(&self.server.settings, want);
         }
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(REFRESH));
-        let editor = self.shared_role().is_some_and(|r| r >= Role::Editor);
+        // Người Sửa trong dự án, hoặc được Sửa ít nhất một thư mục.
+        let editor = self.shared_role().is_some_and(|r| r >= Role::Editor) || self.server.folder_roles.values().any(|r| *r >= Role::Editor);
         if editor && self.shared.layout_loaded && now >= self.shared.next_layout_push {
             self.shared.next_layout_push = now + 2.0;
             let (v, s) = normalized(&self.dir.layout());
@@ -151,6 +152,7 @@ impl ViewerApp {
             self.views = v;
         }
         self.shared = SharedSync { project: want, ..Default::default() };
+        self.server.folder_roles.clear();
         if want != 0 && self.server.offline {
             self.shared.flushed = false;
         }
@@ -324,6 +326,7 @@ impl ViewerApp {
 
     fn apply_shared_layout(&mut self, l: ProjectLayout) {
         self.shared.layout_loaded = true;
+        self.server.folder_roles = l.roles.clone();
         if l.updated == self.shared.layout_updated && l.updated != 0 {
             return;
         }
