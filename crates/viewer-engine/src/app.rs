@@ -291,6 +291,8 @@ pub struct ViewerApp {
     strip: StripState,
     /// Thao tác trên dải view, xử lý ở khung hình kế tiếp (trước khi vẽ).
     view_action: Option<ViewAction>,
+    /// View của dự án đang chờ nạp đủ file của nó: (khoá view, uid).
+    pending_view: Option<(String, u64)>,
     /// Ảnh dự án đang đọc từ GPU: (dự án, ảnh).
     project_capture: Option<(i64, crate::gpu::Capture)>,
     /// Tay nắm mặt cắt đang được kéo.
@@ -460,6 +462,7 @@ impl ViewerApp {
             views,
             strip: StripState::default(),
             view_action: None,
+            pending_view: None,
             project_capture: None,
             gizmo_drag: None,
             section_selected: false,
@@ -1612,6 +1615,7 @@ impl ViewerApp {
         }
         self.finish_restore();
         self.finish_version_compare();
+        self.finish_pending_view();
 
         // Thao tác trên dải view từ khung hình trước (cần GPU để vẽ ảnh thu nhỏ).
         if let Some(action) = self.view_action.take() {
@@ -2041,16 +2045,112 @@ impl ViewerApp {
 
     /// Nội dung tab "View đã lưu" ở bảng trái.
     pub(crate) fn views_tab(&mut self, ui: &mut egui::Ui) {
-        let Some(key) = self.file_key().filter(|_| self.scene.is_some()) else {
-            ui.weak(tr("Mở mô hình để lưu view."));
-            return;
-        };
-        let can_image = self.server.settings.accounts && self.server.settings.project > 0 && self.server.can_edit();
-        let list = self.views.by_file.entry(key).or_default();
-        if let Some(a) = views::panel_ui(ui, list, &mut self.strip, can_image) {
-            self.view_action = Some(a);
-            ui.ctx().request_repaint();
+        let key = self.file_key().filter(|_| self.scene.is_some());
+        match &key {
+            Some(key) => {
+                let can_image = self.server.settings.accounts && self.server.settings.project > 0 && self.server.can_edit();
+                let list = self.views.by_file.entry(key.clone()).or_default();
+                if let Some(a) = views::panel_ui(ui, list, &mut self.strip, can_image) {
+                    self.view_action = Some(a);
+                    ui.ctx().request_repaint();
+                }
+            }
+            None => {
+                ui.weak(tr("Mở mô hình để lưu view."));
+            }
         }
+        // View lưu với bộ file khác (trong dự án: mọi view của dự án). Bấm để mở đúng các file
+        // của view rồi khôi phục.
+        let mut others: Vec<(String, u64, String, usize)> = self
+            .views
+            .by_file
+            .iter()
+            .filter(|(k, _)| Some(*k) != key.as_ref())
+            .flat_map(|(k, l)| l.iter().map(move |v| (k.clone(), v.uid, v.name.clone(), views::key_files(k).len())))
+            .collect();
+        if others.is_empty() {
+            return;
+        }
+        others.sort_by(|a, b| a.2.to_lowercase().cmp(&b.2.to_lowercase()));
+        ui.add_space(8.0);
+        ui.separator();
+        ui.strong(tr("View với bộ file khác"));
+        ui.weak(tr("Bấm để mở đúng các file của view rồi khôi phục góc nhìn."));
+        let busy = self.pending_view.clone();
+        for (k, uid, name, n) in others {
+            ui.horizontal(|ui| {
+                let waiting = busy.as_ref().is_some_and(|(_, u)| *u == uid);
+                if waiting {
+                    ui.spinner();
+                }
+                let files: Vec<&str> = views::key_files(&k).into_iter().map(views::key_file_name).collect();
+                let r = ui
+                    .button(format!("{} {name}", egui_phosphor::fill::CAMERA))
+                    .on_hover_text(files.join("\n"));
+                ui.weak(trf!("{n} file"; n = n));
+                if r.clicked() && !waiting {
+                    self.open_view_files(k.clone(), uid);
+                }
+            });
+        }
+    }
+
+    /// Mở view `uid` (lưu với bộ file `key`): nạp đúng các file đó (bỏ các file khác khỏi cảnh)
+    /// rồi khôi phục khi đã nạp xong.
+    fn open_view_files(&mut self, key: String, uid: u64) {
+        let want = views::key_files(&key);
+        let mut ids = Vec::new();
+        for entry in &want {
+            match self.dir.files.iter().find(|f| views::file_key(&f.name, f.size) == *entry) {
+                Some(f) => ids.push(f.id),
+                None => {
+                    return self.notify(trf!("Không có file {} trong danh sách: không mở được view này", views::key_file_name(entry)), true);
+                }
+            }
+        }
+        for f in &self.dir.files {
+            if f.part.is_some() && !ids.contains(&f.id) {
+                self.dir_actions.push(DirAction::Unload(f.id));
+            }
+        }
+        for id in &ids {
+            if let Some(f) = self.dir.file_mut(*id) {
+                f.visible = true;
+                if f.part.is_none() {
+                    self.dir_actions.push(DirAction::Reload(*id));
+                }
+            }
+        }
+        self.dir_actions.push(DirAction::VisibilityChanged);
+        self.pending_view = Some((key, uid));
+    }
+
+    /// Đã nạp đủ file của view đang chờ: khôi phục view (đổi chỉ số nếu thứ tự nạp khác).
+    fn finish_pending_view(&mut self) {
+        let Some((key, uid)) = self.pending_view.clone() else { return };
+        let want = views::key_files(&key);
+        let mut now = Vec::new();
+        for entry in &want {
+            match self.dir.files.iter().find(|f| views::file_key(&f.name, f.size) == *entry) {
+                Some(f) => match &f.part {
+                    Some(p) => now.push(p.elements.clone()),
+                    None => return,
+                },
+                None => {
+                    self.pending_view = None;
+                    return;
+                }
+            }
+        }
+        if self.dir.loaded().count() != want.len() {
+            return;
+        }
+        self.pending_view = None;
+        let Some(v) = self.views.by_file.get(&key).and_then(|l| l.iter().find(|v| v.uid == uid)).cloned() else { return };
+        let Some(scene) = &mut self.scene else { return };
+        let same_order = self.dir.key().as_deref() == Some(key.as_str());
+        v.restore_mapped(&mut self.camera, &mut self.section, scene, &|i| views::remap_index(i, &now), same_order);
+        self.notify(trf!("Đã mở view \"{}\"", v.name), false);
     }
 
     /// Thực hiện thao tác trên dải view.

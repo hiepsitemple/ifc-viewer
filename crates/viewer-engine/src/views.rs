@@ -90,15 +90,53 @@ impl SavedView {
 
     /// Khôi phục view; bỏ qua chỉ số phần tử không còn hợp lệ.
     pub fn restore(&self, camera: &mut OrbitCamera, section: &mut SectionMode, scene: &mut Scene) {
+        let n = scene.model.elements.len() as u32;
+        self.restore_mapped(camera, section, scene, &|i| (i < n).then_some(i), true);
+    }
+
+    /// Khôi phục view khi các file được nạp theo thứ tự khác lúc lưu: `map` đổi chỉ số phần tử
+    /// lúc lưu sang chỉ số hiện tại. `storeys`: giữ tầng bị ẩn (chỉ đúng khi cùng thứ tự file).
+    pub fn restore_mapped(
+        &self,
+        camera: &mut OrbitCamera,
+        section: &mut SectionMode,
+        scene: &mut Scene,
+        map: &dyn Fn(u32) -> Option<u32>,
+        storeys: bool,
+    ) {
         self.camera.apply(camera);
         *section = self.section;
         let n = scene.model.elements.len() as u32;
         scene.hidden_types = self.hidden_types.iter().cloned().collect();
-        scene.hidden_storeys = self.hidden_storeys.iter().copied().filter(|&i| i < n).collect();
-        scene.hidden_elements = self.hidden_elements.iter().copied().filter(|&i| i < n).collect();
-        scene.isolated = self.isolated.as_ref().map(|v| v.iter().copied().filter(|&i| i < n).collect());
+        scene.hidden_storeys = if storeys { self.hidden_storeys.iter().copied().filter(|&i| i < n).collect() } else { Default::default() };
+        scene.hidden_elements = self.hidden_elements.iter().filter_map(|&i| map(i)).collect();
+        scene.isolated = self.isolated.as_ref().map(|v| v.iter().filter_map(|&i| map(i)).collect());
         scene.touch();
     }
+}
+
+/// Các file (`tên#cỡ`) của khoá view, theo thứ tự nạp lúc lưu.
+pub fn key_files(key: &str) -> Vec<&str> {
+    key.split('|').filter(|s| !s.is_empty()).collect()
+}
+
+/// Tên file trong một mục `tên#cỡ`.
+pub fn key_file_name(entry: &str) -> &str {
+    entry.rsplit_once('#').map(|(n, _)| n).unwrap_or(entry)
+}
+
+/// Đổi chỉ số phần tử lúc lưu (file nạp theo thứ tự `saved`, mỗi file `len` phần tử) sang chỉ số
+/// hiện tại (`now[k]` = đoạn phần tử hiện tại của file thứ k trong `saved`).
+pub fn remap_index(i: u32, now: &[std::ops::Range<u32>]) -> Option<u32> {
+    let mut start = 0u32;
+    for r in now {
+        let len = r.end - r.start;
+        if i < start + len {
+            return Some(r.start + (i - start));
+        }
+        start += len;
+    }
+    None
 }
 
 /// Id mới (trong phiên chạy) cho một view.
@@ -236,4 +274,22 @@ pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState, 
         });
     });
     action
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remap_follows_file_order() {
+        // Lúc lưu: A (3 phần tử) rồi B (2). Bây giờ: B ở 0..2, A ở 2..5.
+        let now = [2..5, 0..2];
+        assert_eq!(remap_index(0, &now), Some(2));
+        assert_eq!(remap_index(2, &now), Some(4));
+        assert_eq!(remap_index(3, &now), Some(0));
+        assert_eq!(remap_index(4, &now), Some(1));
+        assert_eq!(remap_index(5, &now), None);
+        assert_eq!(key_files("a.ifc#3|b.ifc#2"), ["a.ifc#3", "b.ifc#2"]);
+        assert_eq!(key_file_name("x#y.ifc#12"), "x#y.ifc");
+    }
 }
