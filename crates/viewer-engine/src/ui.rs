@@ -189,7 +189,8 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
                     trf!("Đang nạp {}: {}{more}", j.name, j.text; more = more)
                 });
                 let can_delete = app.server.settings.accounts && app.can_write_remote();
-                let actions = crate::directory::directory_ui(ui, &mut app.dir, loading, can_delete);
+                let root = directory_root(app);
+                let actions = crate::directory::directory_ui(ui, &mut app.dir, &root, loading, can_delete);
                 app.dir_actions.extend(actions);
             }
             LeftTab::Views => app.views_tab(ui),
@@ -1430,4 +1431,20 @@ fn projection_toggle(app: &mut ViewerApp, ui: &mut egui::Ui) {
     if resp.clicked() {
         app.prefs.ortho = !ortho;
     }
+}
+
+/// Thư mục gốc của tab Directory: tên dự án đang mở (trên server hoặc trong máy), không ở dự án
+/// thì tên file IFC đầu tiên. Người Quản lý (hoặc chủ dự án trong máy) đổi tên được.
+fn directory_root(app: &ViewerApp) -> crate::directory::Root {
+    let s = &app.server;
+    let (project, rename) = if let Some(p) = &s.local_project {
+        (Some(p.name.clone()), Some((p.id, p.name.clone(), true)))
+    } else if s.settings.accounts && s.in_project {
+        let p = s.projects.iter().find(|p| p.id == s.settings.project);
+        let rename = p.filter(|p| p.role == api_types::Role::Manager && !s.is_guest() && !s.offline).map(|p| (p.id, p.name.clone(), false));
+        (p.map(|p| p.name.clone()), rename)
+    } else {
+        (None, None)
+    };
+    crate::directory::Root { name: crate::directory::Root::name_for(project, &app.dir), rename }
 }

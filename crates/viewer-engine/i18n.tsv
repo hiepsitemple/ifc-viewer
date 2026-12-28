@@ -865,3 +865,7 @@ tên token 1–60 ký tự	token name 1–60 characters	nom du jeton de 1 à 60 
 tối đa 20 token cho mỗi tài khoản	at most 20 tokens per account	20 jetons maximum par compte	máximo 20 tokens por cuenta	1アカウントあたりトークンは最大20個	не более 20 токенов на учётную запись
 chỉ được xem (link chia sẻ / token API)	read-only access (share link / API token)	accès en lecture seule (lien de partage / jeton API)	acceso de solo lectura (enlace / token de API)	閲覧のみ（共有リンク / API トークン）	только просмотр (ссылка / токен API)
 link chia sẻ không xem được mục này	this share link cannot view this item	ce lien de partage ne donne pas accès à cet élément	este enlace compartido no da acceso a este elemento	この共有リンクではこの項目を閲覧できません	по этой ссылке этот раздел недоступен
+Mô hình	Model	Maquette	Modelo	モデル	Модель
+Thư mục của dự án: bấm để thêm file vào ngoài cùng	Project folder: click to add files at the top level	Dossier du projet : cliquer pour ajouter des fichiers à la racine	Carpeta del proyecto: haga clic para añadir archivos en la raíz	プロジェクトのフォルダー：クリックすると最上位にファイルを追加します	Папка проекта: нажмите, чтобы добавлять файлы в корень
+✏ Đổi tên dự án…	✏ Rename project…	✏ Renommer le projet…	✏ Renombrar proyecto…	✏ プロジェクト名を変更…	✏ Переименовать проект…
+➕ Thêm file…	➕ Add files…	➕ Ajouter des fichiers…	➕ Añadir archivos…	➕ ファイルを追加…	➕ Добавить файлы…

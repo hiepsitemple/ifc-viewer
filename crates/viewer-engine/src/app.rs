@@ -1079,10 +1079,16 @@ impl ViewerApp {
                 let scene = self.scene.get_or_insert_with(|| Scene::empty(String::new()));
                 let part = scene.append(l.model, l.geometry);
                 let remote = meta.as_ref().and_then(|m| m.remote.clone());
+                let wanted_folder = meta.as_ref().and_then(|m| m.folder).filter(|fo| self.dir.folders.iter().any(|x| x.id == *fo));
                 if let Some(f) = self.dir.unloaded_match(remote.as_deref(), &l.name, l.bytes.len()).and_then(|id| self.dir.file_mut(id)) {
                     // Nạp lại file đã unload: gắn vào mục cũ (giữ tên, thư mục, màu).
                     f.part = Some(part);
                     f.triangles = tris;
+                    // Mục có thể do danh sách file của server tạo sẵn (ngoài cùng) khi file vừa
+                    // tải lên còn đang chờ nạp: đặt vào thư mục người dùng đã thả / chọn.
+                    if let Some(fo) = wanted_folder {
+                        f.folder = Some(fo);
+                    }
                 } else {
                     let id = self.dir.new_id();
                     let folder = meta.as_ref().and_then(|m| m.folder).filter(|fo| self.dir.folders.iter().any(|x| x.id == *fo));
@@ -1202,6 +1208,7 @@ impl ViewerApp {
                     }
                 }
                 DirAction::Compare(old, new) => self.start_compare(old, new),
+                DirAction::RenameProject(id, name, local) => self.server.rename_project = Some((id, name, local)),
                 DirAction::History(id) => {
                     if let Some(f) = self.dir.file(id) {
                         if let Some(key) = f.remote.clone() {
@@ -1314,10 +1321,7 @@ impl ViewerApp {
         // Thư mục đích: thư mục dưới con trỏ lúc thả (nếu tab Directory đang mở và biết vị trí
         // chuột), nếu không thì thư mục đang chọn.
         let dir_open = self.show_left && self.left_tab == LeftTab::Directory;
-        #[cfg(target_arch = "wasm32")]
-        let drop_pos = web_drag::last_pos();
-        #[cfg(not(target_arch = "wasm32"))]
-        let drop_pos = ctx.input(|i| i.pointer.latest_pos());
+        let drop_pos = file_drag_pos(ctx);
         let target = drop_pos.filter(|_| dir_open).and_then(|p| self.dir.folder_at(p)).or(self.dir.active_folder);
         if self.scene.is_some() || !self.load_queue.is_empty() || self.loading.is_some() {
             self.left_tab = LeftTab::Directory;
@@ -2571,6 +2575,50 @@ fn draw_axes(painter: &egui::Painter, rect: Rect, cam: &OrbitCamera, _aspect: f3
     }
 }
 
+
+/// Vị trí chuột (điểm egui) khi đang kéo file từ ngoài vào cửa sổ. Lúc kéo file, hệ điều hành
+/// không gửi sự kiện di chuột cho app, nên: web đọc từ sự kiện dragover của trang; desktop
+/// Windows hỏi thẳng vị trí con trỏ rồi đổi sang toạ độ trong cửa sổ.
+pub(crate) fn file_drag_pos(ctx: &egui::Context) -> Option<egui::Pos2> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = ctx;
+        web_drag::last_pos()
+    }
+    #[cfg(all(windows, not(target_arch = "wasm32")))]
+    {
+        let inner = ctx.input(|i| i.viewport().inner_rect);
+        match (os_cursor::position(), inner) {
+            (Some((x, y)), Some(r)) => Some(egui::pos2(x as f32, y as f32) / ctx.pixels_per_point() - r.min.to_vec2()),
+            _ => ctx.input(|i| i.pointer.latest_pos()),
+        }
+    }
+    #[cfg(all(not(windows), not(target_arch = "wasm32")))]
+    {
+        ctx.input(|i| i.pointer.latest_pos())
+    }
+}
+
+#[cfg(all(windows, not(target_arch = "wasm32")))]
+mod os_cursor {
+    #[repr(C)]
+    struct Point {
+        x: i32,
+        y: i32,
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn GetCursorPos(p: *mut Point) -> i32;
+    }
+
+    /// Vị trí con trỏ trên màn hình (điểm ảnh thật).
+    pub fn position() -> Option<(i32, i32)> {
+        let mut p = Point { x: 0, y: 0 };
+        // SAFETY: GetCursorPos chỉ ghi vào `p`, một biến hợp lệ trên stack.
+        (unsafe { GetCursorPos(&mut p) } != 0).then_some((p.x, p.y))
+    }
+}
 
 /// File có phần mở rộng `.ifc` (server chỉ nhận loại này).
 pub(crate) fn is_ifc_name(name: &str) -> bool {

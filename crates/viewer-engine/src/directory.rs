@@ -158,6 +158,32 @@ pub enum DirAction {
     Compare(u64, u64),
     /// Mở lịch sử phiên bản của file NAS.
     History(u64),
+    /// Đổi tên dự án (từ thư mục gốc): (id, tên hiện tại, dự án trong máy).
+    RenameProject(i64, String, bool),
+}
+
+/// Thư mục gốc của tab Directory: luôn có, mang tên dự án (hoặc tên file IFC khi không ở
+/// dự án nào). Không xoá được; đổi tên = đổi tên dự án.
+pub struct Root {
+    pub name: String,
+    /// Có quyền đổi tên dự án: (id, tên, dự án trong máy).
+    pub rename: Option<(i64, String, bool)>,
+}
+
+impl Root {
+    /// Tên thư mục gốc: tên dự án nếu có, không thì tên file đầu tiên (bỏ đuôi .ifc).
+    pub fn name_for(project: Option<String>, dir: &Directory) -> String {
+        if let Some(p) = project.filter(|p| !p.trim().is_empty()) {
+            return p;
+        }
+        match dir.files.first() {
+            Some(f) => {
+                let n = f.display();
+                n.rsplit_once('.').filter(|(_, ext)| ext.eq_ignore_ascii_case("ifc")).map_or(n, |(stem, _)| stem).to_owned()
+            }
+            None => tr("Mô hình").to_owned(),
+        }
+    }
 }
 
 impl Directory {
@@ -432,7 +458,7 @@ enum Cmd {
 
 /// Vẽ tab Directory. `loading`: mô tả việc đang nạp (nếu có); `can_delete_remote`: được xoá
 /// file của dự án trên NAS.
-pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<String>, can_delete_remote: bool) -> Vec<DirAction> {
+pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, root: &Root, loading: Option<String>, can_delete_remote: bool) -> Vec<DirAction> {
     let mut cmds: Vec<Cmd> = Vec::new();
     let mut renaming = dir.renaming.take();
     let mut rects: Vec<(u64, Rect)> = Vec::new();
@@ -468,11 +494,7 @@ pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<Stri
 
     let ctx = ui.ctx().clone();
     let area = egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-        folder_children(ui, dir, None, can_delete_remote, &mut renaming, &mut cmds, &mut rects);
-        if dir.files.is_empty() {
-            ui.add_space(8.0);
-            ui.weak(tr("Chưa có file nào."));
-        }
+        root_block(ui, dir, root, can_delete_remote, &mut renaming, &mut cmds, &mut rects);
         // Bấm vào chỗ trống: bỏ chọn file.
         let rest = ui.allocate_response(ui.available_size().max(egui::vec2(0.0, 40.0)), Sense::click());
         if rest.clicked() {
@@ -499,9 +521,77 @@ pub fn directory_ui(ui: &mut egui::Ui, dir: &mut Directory, loading: Option<Stri
         }
     }
 
+    // Đang kéo file từ ngoài (Explorer) vào: tô viền thư mục sẽ nhận file.
+    if ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+        if let Some(p) = crate::app::file_drag_pos(&ctx).filter(|p| area_rect.contains(*p)) {
+            let stroke = egui::Stroke::new(2.0, Color32::from_rgb(40, 120, 220));
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("dir-file-drop")));
+            match deepest_at(&rects, p) {
+                Some((_, r)) => painter.rect_stroke(r.expand(1.0), 4.0, stroke, egui::StrokeKind::Outside),
+                None => painter.rect_stroke(area_rect.shrink(1.0), 4.0, stroke, egui::StrokeKind::Inside),
+            };
+        }
+        // Desktop: hệ điều hành không báo di chuột lúc kéo file, nên tự vẽ lại để viền đi theo.
+        ctx.request_repaint();
+    }
+
     dir.folder_rects = rects;
     dir.renaming = renaming;
     apply(dir, cmds)
+}
+
+/// Thư mục gốc (tên dự án): chứa mọi thư mục và file. Thả vào đây = ra ngoài cùng.
+fn root_block(
+    ui: &mut egui::Ui,
+    dir: &Directory,
+    root: &Root,
+    can_delete_remote: bool,
+    renaming: &mut Option<(Item, String)>,
+    cmds: &mut Vec<Cmd>,
+    rects: &mut Vec<(u64, Rect)>,
+) {
+    let id = ui.make_persistent_id("dir-root");
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true);
+    let active = dir.active_folder.is_none();
+    let header = ui.horizontal(|ui| {
+        state.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+        let mut text = RichText::new(format!("{}  ({})", root.name, dir.files.len())).strong();
+        if active && !dir.folders.is_empty() {
+            text = text.color(Color32::from_rgb(30, 100, 200));
+        }
+        ui.label(crate::icons::rich("📂"));
+        let r = ui.add(egui::Label::new(text).selectable(false).sense(Sense::click())).on_hover_text(tr("Thư mục của dự án: bấm để thêm file vào ngoài cùng"));
+        if r.clicked() {
+            cmds.push(Cmd::SetActive(None));
+        }
+        if r.double_clicked() {
+            if let Some((pid, name, local)) = root.rename.clone() {
+                cmds.push(Cmd::Action(DirAction::RenameProject(pid, name, local)));
+            }
+        }
+        r.context_menu(|ui| {
+            if ui.button(crate::icons::rich(tr("➕ Thêm file…"))).clicked() {
+                cmds.push(Cmd::Action(DirAction::AddFiles(None)));
+                ui.close();
+            }
+            if ui.button(crate::icons::rich(tr("📁 Thư mục mới"))).clicked() {
+                cmds.push(Cmd::NewFolder(None));
+                ui.close();
+            }
+            if let Some((pid, name, local)) = root.rename.clone() {
+                if ui.button(crate::icons::rich(tr("✏ Đổi tên dự án…"))).clicked() {
+                    cmds.push(Cmd::Action(DirAction::RenameProject(pid, name, local)));
+                    ui.close();
+                }
+            }
+        });
+    });
+    state.show_body_indented(&header.response, ui, |ui| {
+        folder_children(ui, dir, None, can_delete_remote, renaming, cmds, rects);
+        if dir.files.is_empty() && dir.folders.is_empty() {
+            ui.weak(tr("Chưa có file nào."));
+        }
+    });
 }
 
 /// Thư mục sâu nhất chứa điểm `p`. Vùng của thư mục con nằm trong vùng thư mục cha
