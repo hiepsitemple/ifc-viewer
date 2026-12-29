@@ -238,6 +238,11 @@ impl ViewerApp {
                     v.server_id = Some(it.id);
                     v.author = Some(it.author.clone()).filter(|a| !a.is_empty());
                     v.author_id = Some(it.author_id);
+                    // Ảnh lưu kèm view: server chưa có (máy này vừa chụp, chưa gửi xong, hoặc không
+                    // được sửa view của người khác) thì giữ ảnh trong máy.
+                    if v.image.is_none() {
+                        v.image = old.as_ref().and_then(|o| o.image.clone());
+                    }
                     // Ảnh thu nhỏ: giữ nếu view không đổi; ngược lại vẽ lại.
                     if let Some(o) = old.filter(|o| view_data(o) == view_data(&v)) {
                         v.thumb = o.thumb;

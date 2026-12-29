@@ -293,6 +293,10 @@ pub struct ViewerApp {
     view_action: Option<ViewAction>,
     /// View của dự án đang chờ nạp đủ file của nó: (khoá view, uid).
     pending_view: Option<(String, u64)>,
+    /// Ảnh lưu kèm view đang đọc từ GPU về (theo uid của view).
+    view_captures: Vec<(u64, crate::gpu::Capture)>,
+    /// Texture của ảnh lưu kèm view (uid → (độ dài chuỗi ảnh, texture)), cho view bộ file khác.
+    view_images: std::collections::HashMap<u64, (usize, egui::TextureHandle)>,
     /// Ảnh dự án đang đọc từ GPU: (dự án, ảnh).
     project_capture: Option<(i64, crate::gpu::Capture)>,
     /// Tay nắm mặt cắt đang được kéo.
@@ -463,6 +467,8 @@ impl ViewerApp {
             strip: StripState::default(),
             view_action: None,
             pending_view: None,
+            view_captures: Vec::new(),
+            view_images: Default::default(),
             project_capture: None,
             gizmo_drag: None,
             section_selected: false,
@@ -1635,6 +1641,10 @@ impl ViewerApp {
             self.poll_project_capture(frame);
             ui.ctx().request_repaint();
         }
+        if !self.view_captures.is_empty() {
+            self.poll_view_captures(frame);
+            ui.ctx().request_repaint();
+        }
 
         // ---- Thao tác ----
         let vp = self.camera.view_proj(aspect);
@@ -2077,22 +2087,58 @@ impl ViewerApp {
         ui.strong(tr("View với bộ file khác"));
         ui.weak(tr("Bấm để mở đúng các file của view rồi khôi phục góc nhìn."));
         let busy = self.pending_view.clone();
-        for (k, uid, name, n) in others {
-            ui.horizontal(|ui| {
-                let waiting = busy.as_ref().is_some_and(|(_, u)| *u == uid);
-                if waiting {
-                    ui.spinner();
+        // Cùng lưới ảnh như view thường: ảnh lưu kèm view (chụp khi lưu); view cũ chưa có ảnh thì
+        // hiện tên, ảnh có sau khi mở view đó một lần.
+        let avail = ui.available_width();
+        let cols = if avail >= 2.0 * 150.0 + 8.0 { 2 } else { 1 };
+        let w = ((avail - 8.0 * (cols as f32 - 1.0)) / cols as f32).clamp(110.0, 260.0);
+        let size = egui::vec2(w, w * views::THUMB.y / views::THUMB.x);
+        let mut open = None;
+        egui::Grid::new("other-views-grid").spacing([8.0, 8.0]).show(ui, |ui| {
+            for (i, (k, uid, name, n)) in others.iter().enumerate() {
+                let tex = self.view_image_texture(ui.ctx(), *uid);
+                ui.vertical(|ui| {
+                    ui.set_width(size.x);
+                    let waiting = busy.as_ref().is_some_and(|(_, u)| u == uid);
+                    let files: Vec<&str> = views::key_files(k).into_iter().map(views::key_file_name).collect();
+                    let resp = match &tex {
+                        Some(t) => ui.add(egui::Button::image(egui::Image::new((t.id(), size)).corner_radius(3.0))),
+                        None => ui.add(egui::Button::new(format!("{} {name}", egui_phosphor::fill::CAMERA)).min_size(size)),
+                    };
+                    let resp = resp.on_hover_text(format!("{}\n\n{}", tr("Bấm để mở đúng các file của view rồi khôi phục góc nhìn."), files.join("\n")));
+                    if waiting {
+                        ui.put(egui::Rect::from_center_size(resp.rect.center(), egui::vec2(24.0, 24.0)), egui::Spinner::new());
+                    }
+                    if resp.clicked() && !waiting {
+                        open = Some((k.clone(), *uid));
+                    }
+                    ui.horizontal(|ui| {
+                        ui.add(egui::Label::new(egui::RichText::new(name)).truncate());
+                        ui.weak(trf!("{n} file"; n = n));
+                    });
+                });
+                if (i + 1) % cols == 0 {
+                    ui.end_row();
                 }
-                let files: Vec<&str> = views::key_files(&k).into_iter().map(views::key_file_name).collect();
-                let r = ui
-                    .button(format!("{} {name}", egui_phosphor::fill::CAMERA))
-                    .on_hover_text(files.join("\n"));
-                ui.weak(trf!("{n} file"; n = n));
-                if r.clicked() && !waiting {
-                    self.open_view_files(k.clone(), uid);
-                }
-            });
+            }
+        });
+        if let Some((k, uid)) = open {
+            self.open_view_files(k, uid);
         }
+    }
+
+    /// Texture của ảnh lưu kèm view `uid` (tạo lại khi ảnh đổi).
+    fn view_image_texture(&mut self, ctx: &egui::Context, uid: u64) -> Option<egui::TextureHandle> {
+        let image = self.views.by_file.values().flatten().find(|v| v.uid == uid)?.image.as_ref()?;
+        if let Some((len, t)) = self.view_images.get(&uid) {
+            if *len == image.len() {
+                return Some(t.clone());
+            }
+        }
+        let img = views::decode_image(image)?;
+        let t = ctx.load_texture(format!("view-image-{uid}"), img, egui::TextureOptions::LINEAR);
+        self.view_images.insert(uid, (image.len(), t.clone()));
+        Some(t)
     }
 
     /// Mở view `uid` (lưu với bộ file `key`): nạp đúng các file đó (bỏ các file khác khỏi cảnh)
@@ -2166,6 +2212,7 @@ impl ViewerApp {
                 let mut v = SavedView::capture(name.clone(), &self.camera, self.section, scene);
                 v.thumb = self.render_thumb(&v, rs, ppp);
                 let uid = v.uid;
+                self.queue_view_image(&v, rs);
                 self.views.by_file.entry(key).or_default().push(v);
                 self.push_view(uid);
                 self.notify(trf!("Đã lưu \"{name}\""; name = name), false);
@@ -2180,6 +2227,10 @@ impl ViewerApp {
                 // Vẽ ảnh thu nhỏ còn thiếu (view lưu từ lần mở trước).
                 let Some(v) = self.views.by_file.get(&key).and_then(|l| l.get(i)).cloned() else { return };
                 let thumb = self.render_thumb(&v, rs, ppp);
+                if thumb.is_some() && v.image.is_none() {
+                    // View cũ chưa có ảnh lưu kèm: chụp luôn để máy khác cũng thấy ảnh.
+                    self.queue_view_image(&v, rs);
+                }
                 if let Some(slot) = self.views.by_file.get_mut(&key).and_then(|l| l.get_mut(i)) {
                     slot.thumb_failed = thumb.is_none();
                     slot.thumb = thumb;
@@ -2194,6 +2245,7 @@ impl ViewerApp {
                 let mut v = SavedView::capture(old.name.clone(), &self.camera, self.section, scene);
                 v.thumb = self.render_thumb(&v, rs, ppp);
                 (v.uid, v.server_id, v.author, v.author_id) = (old.uid, old.server_id, old.author.clone(), old.author_id);
+                self.queue_view_image(&v, rs);
                 if let (Some(id), Some(rs)) = (old.thumb, rs) {
                     GpuScene::free_thumbnail(rs, id);
                 }
@@ -2221,7 +2273,7 @@ impl ViewerApp {
             ViewAction::ProjectImage(i) => {
                 let Some(v) = self.views.by_file.get(&key).and_then(|l| l.get(i)).cloned() else { return };
                 let project = self.server.settings.project;
-                if let Some(c) = self.capture_view(&v, rs) {
+                if let Some(c) = self.capture_view(&v, rs, PROJECT_IMAGE) {
                     self.project_capture = Some((project, c));
                     self.notify(tr("Đang lưu ảnh dự án…"), false);
                 }
@@ -2241,7 +2293,7 @@ impl ViewerApp {
     }
 
     /// Chụp view `v` thành ảnh (đọc từ GPU về), cho ảnh đại diện dự án.
-    fn capture_view(&mut self, v: &SavedView, rs: Option<&egui_wgpu::RenderState>) -> Option<crate::gpu::Capture> {
+    fn capture_view(&mut self, v: &SavedView, rs: Option<&egui_wgpu::RenderState>, size: [u32; 2]) -> Option<crate::gpu::Capture> {
         let (Some(gpu), Some(rs), Some(scene)) = (&mut self.gpu, rs, &mut self.scene) else { return None };
         let current = SavedView::capture(String::new(), &self.camera, self.section, scene);
         let mut cam = self.camera.clone();
@@ -2250,12 +2302,43 @@ impl ViewerApp {
         if let Some(state) = scene.take_state_update() {
             gpu.write_state(&rs.queue, &state);
         }
-        let size = PROJECT_IMAGE;
         let g = make_globals(&cam, &section, size[0] as f32 / size[1] as f32);
         let c = gpu.capture(rs, size, &g, self.prefs.background.rgba());
         let (mut c2, mut s2) = (self.camera.clone(), self.section);
         current.restore(&mut c2, &mut s2, scene);
         Some(c)
+    }
+
+    /// Chụp ảnh nhỏ lưu kèm view `v` (đọc từ GPU về ở các khung hình sau).
+    fn queue_view_image(&mut self, v: &SavedView, rs: Option<&egui_wgpu::RenderState>) {
+        if self.view_captures.iter().any(|(u, _)| *u == v.uid) {
+            return;
+        }
+        if let Some(c) = self.capture_view(v, rs, views::IMAGE_SIZE) {
+            self.view_captures.push((v.uid, c));
+        }
+    }
+
+    /// Ảnh lưu kèm view đọc xong: nén JPEG, gắn vào view và gửi lên server (nếu được sửa view).
+    fn poll_view_captures(&mut self, frame: &eframe::Frame) {
+        let Some(rs) = frame.wgpu_render_state() else { return };
+        let mut done = Vec::new();
+        self.view_captures.retain(|(uid, c)| match c.try_take(&rs.device) {
+            Some(rgba) => {
+                done.push((*uid, views::encode_image(&rgba, c.size())));
+                false
+            }
+            None => true,
+        });
+        for (uid, image) in done {
+            let Some(image) = image else { continue };
+            let Some(v) = self.views.by_file.values_mut().flatten().find(|v| v.uid == uid) else { continue };
+            v.image = Some(image);
+            let author = v.author_id;
+            if self.can_edit_shared(author) {
+                self.push_view(uid);
+            }
+        }
     }
 
     /// Ảnh đang đọc từ GPU xong thì nén PNG và gửi lên server.

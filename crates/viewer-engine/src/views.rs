@@ -16,6 +16,28 @@ use crate::section::SectionMode;
 /// Kích thước ảnh thu nhỏ (điểm, tỉ lệ 16:9).
 pub const THUMB: Vec2 = Vec2::new(144.0, 81.0);
 
+/// Kích thước ảnh lưu kèm view (điểm ảnh).
+pub const IMAGE_SIZE: [u32; 2] = [256, 144];
+
+/// Nén ảnh RGBA thành JPEG base64 (lưu kèm view).
+pub fn encode_image(rgba: &[u8], size: [u32; 2]) -> Option<String> {
+    use base64::Engine;
+    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 72)
+        .encode(&rgb, size[0], size[1], image::ExtendedColorType::Rgb8)
+        .ok()?;
+    Some(base64::engine::general_purpose::STANDARD.encode(out))
+}
+
+/// Giải ảnh lưu kèm view thành ảnh egui.
+pub fn decode_image(b64: &str) -> Option<egui::ColorImage> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
+    let img = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg).ok()?.to_rgba8();
+    Some(egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw()))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CameraState {
     pub target: [f32; 3],
@@ -55,6 +77,10 @@ pub struct SavedView {
     pub author: Option<String>,
     #[serde(default)]
     pub author_id: Option<i64>,
+    /// Ảnh nhỏ của view (JPEG, base64), lưu kèm view và gửi lên server: hiện được ở máy chưa mở
+    /// các file của view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
     /// Ảnh thu nhỏ trên GPU (không lưu; vẽ lại khi cần).
     #[serde(skip)]
     pub thumb: Option<egui::TextureId>,
@@ -76,6 +102,7 @@ impl SavedView {
             server_id: None,
             author: None,
             author_id: None,
+            image: None,
             thumb: None,
             thumb_failed: false,
         };
@@ -291,5 +318,16 @@ mod tests {
         assert_eq!(remap_index(5, &now), None);
         assert_eq!(key_files("a.ifc#3|b.ifc#2"), ["a.ifc#3", "b.ifc#2"]);
         assert_eq!(key_file_name("x#y.ifc#12"), "x#y.ifc");
+    }
+
+    #[test]
+    fn view_image_round_trips() {
+        let size = IMAGE_SIZE;
+        let rgba: Vec<u8> = (0..size[0] * size[1]).flat_map(|i| [(i % 256) as u8, 120, 200, 255]).collect();
+        let b64 = encode_image(&rgba, size).expect("encode");
+        assert!(b64.len() < 40_000, "ảnh lưu kèm view phải nhỏ: {}", b64.len());
+        let img = decode_image(&b64).expect("decode");
+        assert_eq!(img.size(), [size[0] as usize, size[1] as usize]);
+        assert!(decode_image("không phải ảnh").is_none());
     }
 }

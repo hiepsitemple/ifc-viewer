@@ -4258,6 +4258,7 @@ name = "viewer-engine"
 version = "0.1.0"
 dependencies = [
  "api-types",
+ "base64",
  "bytemuck",
  "calamine",
  "eframe",
