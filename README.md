@@ -139,7 +139,7 @@ Nếu mở ra internet, nên đặt `IFC_AUTH_TOKEN` và dùng Reverse Proxy c�
 
 ## Docker / NAS
 
-Image `ghcr.io/hiepsitemple/ifc-viewer:latest` (linux/amd64, khoảng 22 MB, trong đó phần lớn là web app WASM) được GitHub Actions tự build mỗi khi đẩy code lên `main`.
+Image `ghcr.io/hiepsitemple/ifc-viewer:latest` (linux/amd64, khoảng 22 MB, trong đó phần lớn là web app WASM) được GitHub Actions tự build mỗi khi đẩy code lên `main`. NAS nên dùng `:stable`: tag này chỉ đổi khi bạn chạy workflow **Phát hành bản ổn định (NAS)** (xem [docs/synology.md](docs/synology.md)).
 
 ```bash
 docker run -d -p 8080:8080 -v /duong/dan/ifc:/data ghcr.io/hiepsitemple/ifc-viewer:latest

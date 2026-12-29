@@ -1,0 +1,59 @@
+# Phát hành bản ổn định cho NAS: gắn tag `:stable` cho một image đã build sẵn.
+#
+# CI build `:latest` (và `:sha-xxxxxxx`) mỗi lần đẩy code lên main. NAS dùng `:stable`, nên chỉ nhận
+# bản mới khi bạn chạy workflow này: GitHub → Actions → "Phát hành bản ổn định (NAS)" → Run workflow.
+# Không build lại: chỉ trỏ `:stable` vào đúng image đã có, mất vài giây. Watchtower trên NAS cài bản
+# đó ở lần kiểm tra kế tiếp (mặc định 3:00 sáng).
+name: Phát hành bản ổn định (NAS)
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: "Commit muốn phát hành (để trống = bản mới nhất trên main). Nhập mã commit, ví dụ c537fd5"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-stable
+  cancel-in-progress: false
+
+jobs:
+  stable:
+    name: Gắn tag stable
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Trỏ :stable vào image đã chọn
+        env:
+          COMMIT: ${{ inputs.commit }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/${REPO,,}"
+          commit="$(echo "$COMMIT" | tr -d '[:space:]')"
+          if [ -z "$commit" ]; then
+            src="$image:latest"
+          else
+            src="$image:sha-${commit:0:7}"
+          fi
+          echo "Nguồn: $src"
+          docker buildx imagetools inspect "$src" > /dev/null || { echo "::error::Không có image $src (commit chưa build xong, hoặc sai mã commit)"; exit 1; }
+          docker buildx imagetools create -t "$image:stable" "$src"
+          rev="$(docker buildx imagetools inspect "$image:stable" --format '{{ index .Image.Config.Labels "org.opencontainers.image.revision" }}' 2>/dev/null || true)"
+          {
+            echo "### Đã phát hành bản ổn định"
+            echo ""
+            echo "- Image: \`$image:stable\` ← \`$src\`"
+            [ -n "$rev" ] && echo "- Commit: \`$rev\`"
+            echo "- NAS (Watchtower) sẽ cài bản này ở lần kiểm tra kế tiếp."
+          } >> "$GITHUB_STEP_SUMMARY"

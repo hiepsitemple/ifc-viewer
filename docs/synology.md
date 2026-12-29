@@ -38,7 +38,7 @@ Không nên mở thẳng cổng 8080 ra internet. Dùng Reverse Proxy của DSM:
 
 ## 4. Cập nhật phiên bản mới
 
-**Tự động (mặc định):** `docker-compose.yml` có sẵn container **Watchtower** (`ifc-viewer-watchtower`). Mỗi đêm lúc 3:00 nó kiểm tra `ghcr.io/hiepsitemple/ifc-viewer:latest`; có bản mới thì tải về, khởi động lại `ifc-viewer` với cấu hình cũ và xoá image cũ. Dữ liệu trong thư mục `data` (file IFC, tài khoản) không bị ảnh hưởng.
+**Tự động (mặc định):** `docker-compose.yml` có sẵn container **Watchtower** (`ifc-viewer-watchtower`). Mỗi đêm lúc 3:00 nó kiểm tra `ghcr.io/hiepsitemple/ifc-viewer:stable`; có bản mới thì tải về, khởi động lại `ifc-viewer` với cấu hình cũ và xoá image cũ. Dữ liệu trong thư mục `data` (file IFC, tài khoản) không bị ảnh hưởng.
 
 - Đổi giờ: sửa `WATCHTOWER_SCHEDULE` (6 trường: giây phút giờ ngày tháng thứ), ví dụ `"0 30 2 * * 0"` = 2:30 sáng Chủ nhật.
 - Xem nó đã làm gì: **Container Manager → Container → ifc-viewer-watchtower → Log**.
@@ -46,7 +46,15 @@ Không nên mở thẳng cổng 8080 ra internet. Dùng Reverse Proxy của DSM:
 - Watchtower cần mount `/var/run/docker.sock`, tức là có quyền điều khiển Docker trên NAS. Đây là cách làm chuẩn của Watchtower; nếu không muốn cấp quyền này, xoá khối `watchtower:` trong compose và cập nhật tay như dưới.
 - Sau khi Watchtower tạo lại container, Container Manager có thể báo project "khác với cấu hình"; vẫn chạy bình thường.
 
-**Cập nhật tay:** **Container Manager → Project → ifc-viewer → Action → Build** (tải lại image `latest`), hoặc qua SSH:
+**Chỉ nhận bản bạn đã duyệt:** NAS dùng tag `:stable`, không phải `:latest`. Mỗi lần đẩy code lên, CI chỉ build `:latest` (bản thử), nên NAS không đổi gì. Khi đã thử bản mới và thấy ổn:
+
+1. GitHub → repo → **Actions** → **Phát hành bản ổn định (NAS)** → **Run workflow**.
+2. Để trống ô *Commit* để phát hành bản mới nhất, hoặc nhập mã commit (ví dụ `c537fd5`) để phát hành đúng bản đó. Muốn quay lại bản cũ cũng làm như vậy với mã commit cũ.
+3. Workflow chỉ gắn lại tag, không build lại, xong trong vài giây. Watchtower cài bản đó ở lần kiểm tra kế tiếp; muốn cài ngay thì cập nhật tay như dưới.
+
+Làm được từ điện thoại qua app GitHub hoặc trình duyệt.
+
+**Cập nhật tay:** **Container Manager → Project → ifc-viewer → Action → Build** (tải lại image `stable`), hoặc qua SSH:
 
 ```bash
 cd /volume1/docker/ifc-viewer
