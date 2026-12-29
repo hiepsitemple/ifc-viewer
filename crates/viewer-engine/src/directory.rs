@@ -783,7 +783,7 @@ fn folder_menu(ui: &mut egui::Ui, dir: &Directory, folder: &Folder, cmds: &mut V
             ui.label(trf!("{n_local} file mở từ máy bên trong bị bỏ khỏi danh sách."; n_local = n_local));
         }
         if n_remote > 0 {
-            ui.label(trf!("{n_remote} file của dự án được đưa ra ngoài cùng (vẫn còn trên NAS)."; n_remote = n_remote));
+            ui.label(trf!("{n_remote} file của dự án được đưa ra ngoài cùng (vẫn còn trên server)."; n_remote = n_remote));
         }
         if ui.button(RichText::new(tr("Xoá")).color(Color32::from_rgb(190, 40, 40))).clicked() {
             cmds.push(Cmd::DeleteFolder(folder.id));
@@ -837,7 +837,7 @@ fn file_row(
                 f.size as f64 / 1e6,
                 if loaded { trf!(" · {} tam giác", f.triangles) } else { tr(" · chưa nạp").to_owned() },
                 f.part.as_ref().map(|p| trf!(" · {} phần tử", p.elements.end - p.elements.start)).unwrap_or_default(),
-                f.remote.as_ref().map(|r| trf!("\nTrên NAS: {}", crate::io::split_remote(r).1)).unwrap_or_default(),
+                f.remote.as_ref().map(|r| trf!("\nTrên server: {}", crate::io::split_remote(r).1)).unwrap_or_default(),
                 if loaded {
                     tr("Bấm: chọn toàn bộ cấu kiện (Ctrl: chọn nhiều file) · bấm đúp: phóng tới · kéo vào thư mục để xếp")
                 } else {
@@ -926,7 +926,7 @@ fn file_menu(ui: &mut egui::Ui, dir: &Directory, f: &ModelFile, can_delete_remot
     }
     let red = |t: &str| RichText::new(t).color(Color32::from_rgb(190, 40, 40));
     if f.remote.is_some() {
-        if can_delete_remote && dir.can_edit_in(f.folder) && ui.button(red(tr("🗑 Xoá file khỏi dự án (trên NAS)…"))).clicked() {
+        if can_delete_remote && dir.can_edit_in(f.folder) && ui.button(red(tr("🗑 Xoá file khỏi dự án (trên server)…"))).clicked() {
             cmds.push(Cmd::Action(DirAction::DeleteRemote(f.id)));
             ui.close();
         }

@@ -266,7 +266,7 @@ impl ViewerApp {
         }
         let it = match r {
             Ok(it) => it,
-            Err(e) => return self.notify(trf!("Không lưu được lên NAS: {e}"; e = e), true),
+            Err(e) => return self.notify(trf!("Không lưu được lên server: {e}"; e = e), true),
         };
         match it.kind.as_str() {
             ITEM_NOTE => {
@@ -307,7 +307,7 @@ impl ViewerApp {
             Err(e) => {
                 self.shared.pending.clear();
                 self.shared.next_fetch = 0.0;
-                self.notify(trf!("Không lưu được lên NAS: {e}"; e = e), true);
+                self.notify(trf!("Không lưu được lên server: {e}"; e = e), true);
             }
         }
     }
@@ -396,7 +396,7 @@ impl ViewerApp {
             let (base, p) = (self.server.settings.base_url.clone(), self.shared.project);
             let mut ob = self.store.outbox(&base, p);
             if !ob.reply(server_id, &text) {
-                return self.notify(tr("Ghi chú này chưa được gửi lên NAS: trả lời sau khi có mạng"), true);
+                return self.notify(tr("Ghi chú này chưa được gửi lên server: trả lời sau khi có mạng"), true);
             }
             self.store.save_outbox(&base, p, &ob);
             let author = self.server.me.as_ref().map(|m| m.user.display_name.clone()).unwrap_or_default();
@@ -537,7 +537,7 @@ impl ViewerApp {
             }
         }
         self.store.save_outbox(&base, project, &Default::default());
-        self.notify(trf!("Đã gửi lên NAS {n} thay đổi làm lúc offline (ghi chú, view, thư mục)"; n = n), false);
+        self.notify(trf!("Đã gửi lên server {n} thay đổi làm lúc offline (ghi chú, view, thư mục)"; n = n), false);
         true
     }
 

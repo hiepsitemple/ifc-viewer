@@ -665,7 +665,7 @@ impl Io {
         let path = format!("{}/{project}/items/{id}", api_types::API_PROJECTS);
         ehttp::fetch(s.request("DELETE", &path, Vec::new()), move |r| {
             if let Err(e) = parse_empty(r) {
-                io.send(IoEvent::Error(trf!("Không xoá được trên NAS: {e}"; e = e)));
+                io.send(IoEvent::Error(trf!("Không xoá được trên server: {e}"; e = e)));
             }
         });
     }

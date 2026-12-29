@@ -418,7 +418,7 @@ impl ViewerApp {
                         self.send_next_erection(project);
                         return;
                     }
-                    self.notify(tr("Đã gửi lên NAS các đánh dấu lắp dựng làm lúc offline"), false);
+                    self.notify(tr("Đã gửi lên server các đánh dấu lắp dựng làm lúc offline"), false);
                 }
                 Err(e) => {
                     // Giữ phần chưa gửi trong kho, thử lại khi kết nối lại.
@@ -474,7 +474,7 @@ impl ViewerApp {
             let mut ops = self.store.erection_outbox(&base, project);
             ops.push(body);
             self.store.save_erection_outbox(&base, project, &ops);
-            self.notify(trf!("{n} cấu kiện: {what} (offline: sẽ gửi lên NAS khi có mạng)"; n = n, what = what), false);
+            self.notify(trf!("{n} cấu kiện: {what} (offline: sẽ gửi lên server khi có mạng)"; n = n, what = what), false);
         }
     }
 

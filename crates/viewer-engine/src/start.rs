@@ -99,7 +99,7 @@ fn title_block(ui: &mut egui::Ui, size: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
     logo(ui.painter(), rect.center(), size * 0.9);
     ui.label(egui::RichText::new("IFC Viewer").size(26.0).strong());
-    ui.weak(tr("Trình xem mô hình BIM trên NAS"));
+    ui.weak(tr("Trình xem mô hình BIM trên server"));
 }
 
 fn splash(app: &mut ViewerApp, ui: &mut egui::Ui) {
@@ -432,6 +432,14 @@ fn card_menu(app: &mut ViewerApp, r: &egui::Response, p: &ProjectInfo, open_view
             app.server.rename_project = Some((p.id, p.name.clone(), false));
             ui.close();
         }
+        if ui
+            .add_enabled(manager && !app.server.offline, egui::Button::new(crate::icons::rich(tr("🗑 Xoá dự án…"))))
+            .on_disabled_hover_text(tr("Cần quyền Quản lý dự án"))
+            .clicked()
+        {
+            app.server.confirm_delete = Some(crate::app::ConfirmDelete::Project(p.id, p.name.clone()));
+            ui.close();
+        }
         ui.separator();
         ui.add_enabled_ui(editor && !app.server.offline, |ui| {
             if ui.button(crate::icons::rich(tr("📷 Chọn ảnh từ view đã lưu…"))).on_hover_text(tr("Mở dự án ở tab View đã lưu")).clicked() {
@@ -621,7 +629,7 @@ pub(crate) fn offline_banner(app: &mut ViewerApp, ui: &mut egui::Ui) {
         .inner_margin(egui::Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(Color32::from_rgb(120, 80, 0), tr("⚠ Offline: không kết nối được NAS. Chỉ mở được file đã có bản trong máy."));
+                ui.colored_label(Color32::from_rgb(120, 80, 0), tr("⚠ Offline: không kết nối được server. Chỉ mở được file đã có bản trong máy."));
                 if ui.button(tr("Thử kết nối lại")).clicked() {
                     app.connect_server();
                 }
@@ -735,7 +743,7 @@ fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) 
     if app.server.new_project_local {
         ui.weak(tr("Dự án chỉ nằm trong máy này: mở file IFC (hoặc kéo thả) để thêm vào dự án."));
     } else {
-        ui.weak(tr("Sau khi tạo, bấm 📥 Import file IFC trong tab Dự án để đưa mô hình lên NAS."));
+        ui.weak(tr("Sau khi tạo, bấm 📥 Import file IFC trong tab Dự án để đưa mô hình lên server."));
     }
     if submit && !full && !app.server.new_project.trim().is_empty() {
         let name = app.server.new_project.trim().to_owned();
@@ -773,6 +781,7 @@ impl ViewerApp {
         // Điện thoại (màn hình hẹp): để khung 3D chiếm hết, bảng mở bằng nút trên thanh công cụ.
         self.show_left = !self.narrow_screen;
         self.left_tab = LeftTab::Directory;
+        set_url_project(Some(id));
     }
 
     /// Về trang danh sách dự án.
@@ -784,6 +793,32 @@ impl ViewerApp {
         }
         self.remember_session();
         self.server.in_project = false;
+        set_url_project(None);
         self.io.fetch_projects(&self.server.settings);
     }
+}
+
+/// Bản web: ghi dự án đang mở vào địa chỉ trang (`?project=5`), để F5 / chép link mở lại đúng
+/// dự án. Bản desktop: không làm gì.
+fn set_url_project(id: Option<i64>) {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let Some(w) = web_sys::window() else { return };
+        let loc = w.location();
+        let (Ok(path), Ok(search)) = (loc.pathname(), loc.search()) else { return };
+        let Ok(params) = web_sys::UrlSearchParams::new_with_str(&search) else { return };
+        match id {
+            Some(id) => params.set("project", &id.to_string()),
+            None => params.delete("project"),
+        }
+        // `?file=` chỉ dùng một lần lúc mở trang.
+        params.delete("file");
+        let q: String = params.to_string().into();
+        let url = if q.is_empty() { path } else { format!("{path}?{q}") };
+        if let Ok(h) = w.history() {
+            let _ = h.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(&url));
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = id;
 }

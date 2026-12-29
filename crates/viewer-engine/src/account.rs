@@ -112,7 +112,7 @@ pub(crate) fn language_combo(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let r = egui::ComboBox::from_id_salt("ui-lang")
         .selected_text(before.native_name())
         .show_ui(ui, |ui| {
-            for l in crate::i18n::Lang::ALL {
+            for l in crate::i18n::Lang::MENU {
                 ui.selectable_value(&mut app.prefs.lang, l, l.native_name());
             }
         });

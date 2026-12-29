@@ -683,11 +683,11 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
     }
     if app.server.info.is_some() || app.server.offline {
         ui.add_space(4.0);
-        let text = if accounts { tr("📥 Import file IFC vào dự án…") } else { tr("📥 Import file IFC lên NAS…") };
+        let text = if accounts { tr("📥 Import file IFC vào dự án…") } else { tr("📥 Import file IFC lên server…") };
         let b = egui::Button::new(egui::RichText::new(text).size(15.0)).min_size(egui::vec2(ui.available_width(), 30.0));
         let r = ui.add_enabled(upload_enabled, b);
         let r = if upload_enabled {
-            r.on_hover_text(tr("Chọn một hoặc nhiều file .ifc trên máy: tải lên NAS và mở luôn trong khung xem"))
+            r.on_hover_text(tr("Chọn một hoặc nhiều file .ifc trên máy: tải lên server và mở luôn trong khung xem"))
         } else if app.server.can_edit() {
             r.on_disabled_hover_text(tr("Server không bật upload (IFC_ENABLE_UPLOAD=false)"))
         } else {
@@ -700,7 +700,7 @@ fn server_tab(app: &mut ViewerApp, ui: &mut egui::Ui) {
         let n = app.server.files.len();
         ui.horizontal_wrapped(|ui| {
             if n == 0 && !app.server.busy {
-                ui.weak(if upload_enabled { tr("Chưa có file nào. Bấm Import để đưa mô hình lên NAS.") } else { tr("Chưa có file nào.") });
+                ui.weak(if upload_enabled { tr("Chưa có file nào. Bấm Import để đưa mô hình lên server.") } else { tr("Chưa có file nào.") });
             } else {
                 ui.weak(trf!("{n} file của dự án nằm trong tab"; n = n));
                 if ui.link("\u{E24A} Directory").clicked() {
@@ -752,14 +752,14 @@ fn offline_store_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     ui.add_space(4.0);
     egui::CollapsingHeader::new(tr("💾 Bản trong máy (offline)")).default_open(app.server.offline || pinned).show(ui, |ui| {
         let r = ui.checkbox(&mut pinned, tr("Luôn giữ bản mới nhất của mọi file trong máy"));
-        if r.on_hover_text(tr("Tải về máy mọi file của dự án và cập nhật mỗi khi có bản mới trên NAS, để mở được khi không có mạng")).changed() {
+        if r.on_hover_text(tr("Tải về máy mọi file của dự án và cập nhật mỗi khi có bản mới trên server, để mở được khi không có mạng")).changed() {
             app.set_pinned(pinned);
         }
         ui.weak(trf!("{n} file, {mb} MB trong máy"; n = n, mb = format!("{:.1}", bytes as f64 / 1e6)));
         ui.weak(tr("File đã mở một lần cũng được giữ lại trong máy."));
         let queued = app.outbox_len();
         if queued > 0 {
-            ui.colored_label(egui::Color32::from_rgb(190, 120, 0), trf!("{n} thay đổi (ghi chú, view, thư mục) chờ gửi lên NAS khi có mạng"; n = queued));
+            ui.colored_label(egui::Color32::from_rgb(190, 120, 0), trf!("{n} thay đổi (ghi chú, view, thư mục) chờ gửi lên server khi có mạng"; n = queued));
         }
         if n > 0 && ui.add_enabled(!app.server.offline, egui::Button::new(crate::icons::rich(tr("🗑 Xoá bản trong máy")))).clicked() {
             app.clear_project_store();
@@ -854,7 +854,7 @@ fn account_ui(app: &mut ViewerApp, ui: &mut egui::Ui) -> bool {
         });
         let list = &app.server.members.members;
         if list.is_empty() {
-            ui.weak(if app.server.offline { tr("Cần kết nối NAS để xem thành viên.") } else { tr("Đang tải…") });
+            ui.weak(if app.server.offline { tr("Cần kết nối server để xem thành viên.") } else { tr("Đang tải…") });
         }
         egui::Grid::new("project-members-inline").num_columns(2).striped(true).spacing([12.0, 4.0]).show(ui, |ui| {
             for m in list {
@@ -889,9 +889,9 @@ pub(crate) fn confirm_delete_window(app: &mut ViewerApp, ctx: &egui::Context) {
     use crate::app::ConfirmDelete;
     let Some(c) = app.server.confirm_delete.clone() else { return };
     let text = match &c {
-        ConfirmDelete::File(p, _) => trf!("Xoá file \"{p}\" khỏi dự án trên NAS? Mọi thành viên dự án sẽ không thấy file này nữa; không lấy lại được từ viewer."; p = p),
+        ConfirmDelete::File(p, _) => trf!("Xoá file \"{p}\" khỏi dự án trên server? Mọi thành viên dự án sẽ không thấy file này nữa; không lấy lại được từ viewer."; p = p),
         ConfirmDelete::Project(_, n) => {
-            trf!("Xoá dự án \"{n}\"? Dự án biến mất khỏi danh sách của mọi người; thư mục file được chuyển vào _projects/_deleted trên NAS (admin lấy lại được)."; n = n)
+            trf!("Xoá dự án \"{n}\"? Dự án biến mất khỏi danh sách của mọi người; thư mục file được chuyển vào _projects/_deleted trên server (admin lấy lại được)."; n = n)
         }
     };
     let mut close = false;
@@ -1058,7 +1058,7 @@ fn properties_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
             row(tr("Phần tử"), format!("{}", r.end - r.start));
             row(tr("Tam giác"), format!("{}", f.triangles));
             if let Some(p) = &f.remote {
-                row(tr("Trên NAS"), crate::io::split_remote(p).1.to_owned());
+                row(tr("Trên server"), crate::io::split_remote(p).1.to_owned());
             }
         });
         ui.add_space(4.0);

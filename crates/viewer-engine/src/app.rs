@@ -176,6 +176,8 @@ pub struct ServerState {
     /// Cửa sổ đổi mật khẩu đang mở.
     /// Đã xử lý "mở lại dự án lần trước" cho lần đăng nhập này.
     pub auto_opened: bool,
+    /// Địa chỉ trang có `?project=` (bản web): đăng nhập xong mở thẳng dự án đó.
+    pub url_project: bool,
     /// Đã có trả lời của `GET /api/info` (thành công hay lỗi).
     pub info_checked: bool,
     /// Đã chọn dự án và đang ở khung xem 3D (ngược lại: trang danh sách dự án).
@@ -297,6 +299,8 @@ pub struct ViewerApp {
     view_captures: Vec<(u64, crate::gpu::Capture)>,
     /// Texture của ảnh lưu kèm view (uid → (độ dài chuỗi ảnh, texture)), cho view bộ file khác.
     view_images: std::collections::HashMap<u64, (usize, egui::TextureHandle)>,
+    /// Đang đổi tên một view của bộ file khác: (uid, tên đang gõ, đã giành focus).
+    other_view_rename: Option<(u64, String, bool)>,
     /// Ảnh dự án đang đọc từ GPU: (dự án, ảnh).
     project_capture: Option<(i64, crate::gpu::Capture)>,
     /// Tay nắm mặt cắt đang được kéo.
@@ -469,6 +473,7 @@ impl ViewerApp {
             pending_view: None,
             view_captures: Vec::new(),
             view_images: Default::default(),
+            other_view_rename: None,
             project_capture: None,
             gizmo_drag: None,
             section_selected: false,
@@ -524,6 +529,8 @@ impl ViewerApp {
             }
             if let Some(p) = query_param("project").and_then(|p| p.parse().ok()) {
                 app.server.settings.project = p;
+                // Link / F5 trong một dự án: đăng nhập xong mở lại đúng dự án đó.
+                app.server.url_project = true;
             }
             // Mở file sau khi biết server có bật tài khoản không (để chọn đúng đường dẫn).
             app.server.pending_open = query_param("file");
@@ -710,7 +717,7 @@ impl ViewerApp {
                         let project = s.accounts.then_some(s.project);
                         if self.store.put_remote(&s.base_url, project, &path, &bytes, None, true) {
                             let remote = crate::io::remote_key(s, &path);
-                            self.notify(trf!("Không có mạng: {path} được giữ trong máy và sẽ tải lên NAS khi kết nối lại"; path = path), false);
+                            self.notify(trf!("Không có mạng: {path} được giữ trong máy và sẽ tải lên server khi kết nối lại"; path = path), false);
                             self.open_bytes(name, bytes, Some(remote), true, folder, ctx);
                             self.files_from_store();
                         } else {
@@ -835,7 +842,10 @@ impl ViewerApp {
                             let id = self.server.settings.project;
                             if self.server.is_guest() && !self.server.in_project {
                                 self.open_project(id);
-                            } else if self.prefs.reopen_last_project && !self.server.in_project && id != api_types::COMMON_PROJECT {
+                            } else if (self.server.url_project || self.prefs.reopen_last_project)
+                                && !self.server.in_project
+                                && id != api_types::COMMON_PROJECT
+                            {
                                 self.open_project(id);
                             }
                         }
@@ -865,7 +875,7 @@ impl ViewerApp {
                             self.notify(tr("Đã đăng xuất"), false);
                         }
                         (Action::DeleteFile(p), Ok(())) => {
-                            self.notify(trf!("Đã xoá {p} trên NAS"; p = p), false);
+                            self.notify(trf!("Đã xoá {p} trên server"; p = p), false);
                             self.refresh_files();
                         }
                         (Action::DeleteProject(_), Ok(())) => {
@@ -1016,7 +1026,7 @@ impl ViewerApp {
                     self.server.busy = false;
                     match r {
                         Ok(u) => {
-                            self.notify(trf!("Đã tải lên NAS: {}", u.file.path), false);
+                            self.notify(trf!("Đã tải lên server: {}", u.file.path), false);
                             {
                                 let s = &self.server.settings;
                                 self.store.mark_uploaded(&s.base_url, s.accounts.then_some(s.project), &u.file);
@@ -2094,6 +2104,8 @@ impl ViewerApp {
         let w = ((avail - 8.0 * (cols as f32 - 1.0)) / cols as f32).clamp(110.0, 260.0);
         let size = egui::vec2(w, w * views::THUMB.y / views::THUMB.x);
         let mut open = None;
+        let mut delete = None;
+        let mut rename = None;
         egui::Grid::new("other-views-grid").spacing([8.0, 8.0]).show(ui, |ui| {
             for (i, (k, uid, name, n)) in others.iter().enumerate() {
                 let tex = self.view_image_texture(ui.ctx(), *uid);
@@ -2112,10 +2124,47 @@ impl ViewerApp {
                     if resp.clicked() && !waiting {
                         open = Some((k.clone(), *uid));
                     }
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Label::new(egui::RichText::new(name)).truncate());
-                        ui.weak(trf!("{n} file"; n = n));
+                    resp.context_menu(|ui| {
+                        if ui.button(crate::icons::rich(tr("✏ Đổi tên"))).clicked() {
+                            self.other_view_rename = Some((*uid, name.clone(), false));
+                            ui.close();
+                        }
+                        if ui.button(crate::icons::rich(tr("🗑 Xoá"))).clicked() {
+                            delete = Some(*uid);
+                            ui.close();
+                        }
                     });
+                    match &mut self.other_view_rename {
+                        Some((ru, text, focused)) if ru == uid => {
+                            let r = ui.add(egui::TextEdit::singleline(text).desired_width(size.x));
+                            let first = !*focused;
+                            if first {
+                                r.request_focus();
+                                *focused = true;
+                            }
+                            let esc = ui.input(|k| k.key_pressed(egui::Key::Escape));
+                            let enter = ui.input(|k| k.key_pressed(egui::Key::Enter));
+                            if esc || enter || (!first && (r.lost_focus() || r.clicked_elsewhere())) {
+                                let t = text.trim().to_owned();
+                                if !esc && !t.is_empty() && &t != name {
+                                    rename = Some((*uid, t));
+                                }
+                                self.other_view_rename = None;
+                            }
+                        }
+                        _ => {
+                            ui.horizontal(|ui| {
+                                let r = ui
+                                    .add(egui::Label::new(egui::RichText::new(name)).truncate().sense(egui::Sense::click()))
+                                    .on_hover_cursor(egui::CursorIcon::Text)
+                                    .on_hover_text(tr("Bấm để đổi tên"));
+                                if r.clicked() {
+                                    self.other_view_rename = Some((*uid, name.clone(), false));
+                                }
+                                ui.weak(trf!("{n} file"; n = n));
+                            });
+                        }
+                    }
                 });
                 if (i + 1) % cols == 0 {
                     ui.end_row();
@@ -2125,6 +2174,44 @@ impl ViewerApp {
         if let Some((k, uid)) = open {
             self.open_view_files(k, uid);
         }
+        if let Some(uid) = delete {
+            self.delete_view_uid(uid);
+        }
+        if let Some((uid, name)) = rename {
+            self.rename_view_uid(uid, name);
+        }
+    }
+
+    /// Xoá view `uid` (ở bất kỳ bộ file nào).
+    fn delete_view_uid(&mut self, uid: u64) {
+        let Some(v) = self.views.by_file.values().flatten().find(|v| v.uid == uid) else { return };
+        if !self.can_edit_shared(v.author_id) {
+            return self.notify(tr("Chỉ người tạo view hoặc người Sửa mới xoá được"), true);
+        }
+        let mut removed = None;
+        for list in self.views.by_file.values_mut() {
+            if let Some(i) = list.iter().position(|v| v.uid == uid) {
+                removed = Some(list.remove(i));
+                break;
+            }
+        }
+        self.views.by_file.retain(|_, l| !l.is_empty());
+        self.view_images.remove(&uid);
+        if let Some(v) = removed {
+            self.push_delete(v.server_id);
+        }
+    }
+
+    /// Đổi tên view `uid` (ở bất kỳ bộ file nào).
+    fn rename_view_uid(&mut self, uid: u64, name: String) {
+        let Some(v) = self.views.by_file.values().flatten().find(|v| v.uid == uid) else { return };
+        if !self.can_edit_shared(v.author_id) {
+            return self.notify(tr("Chỉ người tạo view hoặc người Sửa mới đổi tên được"), true);
+        }
+        if let Some(v) = self.views.by_file.values_mut().flatten().find(|v| v.uid == uid) {
+            v.name = name;
+        }
+        self.push_view(uid);
     }
 
     /// Texture của ảnh lưu kèm view `uid` (tạo lại khi ảnh đổi).
@@ -3295,7 +3382,7 @@ impl ViewerApp {
             }
         }
         if self.server.offline {
-            self.notify(trf!("Chưa có bản trong máy của {path}: cần kết nối NAS để tải về"; path = path), true);
+            self.notify(trf!("Chưa có bản trong máy của {path}: cần kết nối server để tải về"; path = path), true);
             return;
         }
         self.server.busy = true;
@@ -3335,7 +3422,7 @@ impl ViewerApp {
         self.cache_queue.clear();
         self.cache_busy = false;
         if first {
-            self.notify(tr("Không kết nối được NAS: đang dùng bản trong máy (offline)"), true);
+            self.notify(tr("Không kết nối được server: đang dùng bản trong máy (offline)"), true);
         }
         if self.server.in_project {
             self.files_from_store();
@@ -3380,14 +3467,14 @@ impl ViewerApp {
         // máy, báo người dùng thay vì ghi đè.
         for e in self.store.remote_entries(&s.base_url, project).into_iter().filter(|e| e.pending_upload) {
             if self.server.files.iter().any(|f| f.path == e.path) {
-                self.notify(trf!("{path} đã có trên NAS: bản import lúc offline chưa được tải lên (vẫn giữ trong máy)"; path = e.path), true);
+                self.notify(trf!("{path} đã có trên server: bản import lúc offline chưa được tải lên (vẫn giữ trong máy)"; path = e.path), true);
                 continue;
             }
             if !self.can_write_remote() {
                 continue;
             }
             if let Some(bytes) = self.store.read_remote(&s.base_url, project, &e.path) {
-                self.notify(trf!("Đang tải lên NAS file import lúc offline: {path}"; path = e.path), false);
+                self.notify(trf!("Đang tải lên server file import lúc offline: {path}"; path = e.path), false);
                 self.server.busy = true;
                 self.io.upload(&s, &e.path, bytes, false, None);
             }
@@ -3434,12 +3521,12 @@ impl ViewerApp {
         let s = self.server.settings.clone();
         let pending = self.store.remote_entries(&s.base_url, Some(s.project)).iter().filter(|e| e.pending_upload).count();
         if pending > 0 {
-            self.notify(trf!("Còn {n} file import lúc offline chưa tải lên NAS: chưa xoá"; n = pending), true);
+            self.notify(trf!("Còn {n} file import lúc offline chưa tải lên server: chưa xoá"; n = pending), true);
             return;
         }
         let queued = self.outbox_len();
         if queued > 0 {
-            self.notify(trf!("Còn {n} thay đổi lúc offline chưa gửi lên NAS: chưa xoá"; n = queued), true);
+            self.notify(trf!("Còn {n} thay đổi lúc offline chưa gửi lên server: chưa xoá"; n = queued), true);
             return;
         }
         self.store.set_pinned(&s.base_url, s.project, false);

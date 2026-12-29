@@ -24,6 +24,8 @@ pub enum Lang {
 
 impl Lang {
     pub const ALL: [Lang; 6] = [Lang::En, Lang::Vi, Lang::Fr, Lang::Es, Lang::Ja, Lang::Ru];
+    /// Thứ tự trong ô chọn ngôn ngữ (tiếng Việt cuối cùng).
+    pub const MENU: [Lang; 6] = [Lang::En, Lang::Fr, Lang::Es, Lang::Ja, Lang::Ru, Lang::Vi];
 
     /// Tên ngôn ngữ viết bằng chính ngôn ngữ đó.
     pub fn native_name(self) -> &'static str {
