@@ -16,7 +16,7 @@ use ifc_core::{Aabb, ElementIndex, IfcModel};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::app::ViewerApp;
-use crate::scene::{Overlay, Scene};
+use crate::scene::{Layer, Overlay, Scene};
 
 pub const ADDED: [u8; 3] = [40, 170, 70];
 pub const REMOVED: [u8; 3] = [215, 50, 45];
@@ -313,8 +313,7 @@ pub fn compare_window(app: &mut ViewerApp, ctx: &egui::Context) {
     if refresh {
         let o = c.overlay();
         if let Some(s) = &mut app.scene {
-            s.overlay = Some(o);
-            s.touch();
+            s.set_layer(Layer::Compare, Some(o));
         }
     }
     if let Some(i) = focus {
@@ -341,8 +340,7 @@ impl ViewerApp {
         };
         let Some(scene) = &mut self.scene else { return };
         let c = Compare::new(scene, fo.display().to_owned(), po.elements.clone(), fn_.display().to_owned(), pn.elements.clone());
-        scene.overlay = Some(c.overlay());
-        scene.touch();
+        scene.set_layer(Layer::Compare, Some(c.overlay()));
         let msg = trf!("So sánh: {} thêm, {} xoá, {} sửa, {} không đổi", c.added.len(), c.removed.len(), c.changed.len(), c.same.len());
         self.compare = Some(c);
         self.notify(msg, false);
@@ -351,8 +349,7 @@ impl ViewerApp {
     pub(crate) fn stop_compare(&mut self) {
         self.compare = None;
         if let Some(s) = &mut self.scene {
-            s.overlay = None;
-            s.touch();
+            s.set_layer(Layer::Compare, None);
         }
     }
 }

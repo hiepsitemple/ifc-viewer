@@ -26,6 +26,10 @@ const NONE: Color32 = Color32::PLACEHOLDER;
 const MAP: &[(&str, &str, Color32)] = &[
     ("➕", ph::PLUS, GREEN),
     ("🗑", ph::TRASH, RED),
+    ("🔗", ph::LINK, BLUE),
+    ("💾", ph::FLOPPY_DISK, INDIGO),
+    ("➜", ph::ARROW_RIGHT, NONE),
+    ("⟳", ph::ARROWS_CLOCKWISE, BLUE),
     ("✂", ph::SCISSORS, ORANGE),
     ("📝", ph::NOTE_PENCIL, AMBER),
     ("👥", ph::USERS, INDIGO),
@@ -150,5 +154,37 @@ mod tests {
         assert!(s.contains(" Phóng tới "));
         assert_eq!(subst("không có biểu tượng"), "không có biểu tượng");
         assert_eq!(subst("⚠\u{FE0F} x"), format!("{} x", ph::WARNING));
+    }
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    /// Mọi chuỗi giao diện (mọi ngôn ngữ trừ tiếng Nhật, có font riêng nạp khi chọn) phải vẽ
+    /// được bằng font của app sau khi đổi emoji sang biểu tượng: ký tự thiếu sẽ hiện thành ô
+    /// vuông (lỗi cũ: 🔗 trong "Chia sẻ view…").
+    #[test]
+    fn every_ui_string_has_glyphs() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        for _ in 0..2 {
+            ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        }
+        let tsv = include_str!("../i18n.tsv");
+        let font = egui::FontId::proportional(14.0);
+        let mut missing = std::collections::BTreeSet::new();
+        for line in tsv.lines() {
+            for (col, cell) in line.split('\t').enumerate() {
+                if col == 4 {
+                    continue; // tiếng Nhật
+                }
+                let s = super::subst(cell);
+                for c in s.chars() {
+                    if !c.is_control() && !ctx.fonts_mut(|f| f.has_glyph(&font, c)) {
+                        missing.insert(format!("{c} (U+{:04X}) trong \"{}\"", c as u32, cell.chars().take(30).collect::<String>()));
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "ký tự không có trong font:\n{}", missing.into_iter().collect::<Vec<_>>().join("\n"));
     }
 }

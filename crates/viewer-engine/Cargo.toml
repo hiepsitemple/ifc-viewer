@@ -46,5 +46,7 @@ js-sys               = { workspace = true }
 web-sys = { workspace = true, features = ["Window", "Document", "Element", "Location", "History", "Url", "UrlSearchParams", "Blob", "BlobPropertyBag", "HtmlAnchorElement", "DragEvent", "MouseEvent", "EventTarget", "DomRect", "Navigator"] }
 
 [dev-dependencies]
+# Test giao diện không cần cửa sổ (bấm nút, đọc chữ trên bảng điều khiển)
+egui_kittest = "0.38"
 # Tạo file Excel mẫu để kiểm tra phần đọc danh sách
 rust_xlsxwriter = { workspace = true }

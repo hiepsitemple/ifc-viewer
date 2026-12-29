@@ -16,7 +16,7 @@ use ifc_core::ElementIndex;
 use crate::app::ViewerApp;
 use crate::colorby::Legend;
 use crate::i18n::tr;
-use crate::scene::{Overlay, Scene};
+use crate::scene::{Layer, Overlay, Scene};
 
 /// Màu theo giai đoạn: chưa có trạng thái, đã chế tạo, đã giao, đã lắp.
 pub const NONE_COLOR: [u8; 3] = [200, 200, 200];
@@ -127,8 +127,6 @@ pub struct SiteState {
     resolved: Option<((u64, usize), Vec<(ElementIndex, Days)>)>,
     /// Cấu hình đã áp lên lớp tạm của cảnh.
     applied: Option<(u64, usize, bool, bool, i64, bool, [[u8; 3]; 3])>,
-    /// Lớp tạm của cảnh đang là của công cụ này (không phải của So sánh).
-    owns_overlay: bool,
     pub legend: Option<Legend>,
     // Bảng thuộc tính
     pub data_index: Option<(i64, Vec<DataEntry>)>,
@@ -164,7 +162,6 @@ impl Default for SiteState {
             rev: 0,
             resolved: None,
             applied: None,
-            owns_overlay: false,
             legend: None,
             data_index: None,
             tables_done: HashSet::new(),
@@ -372,28 +369,22 @@ impl ViewerApp {
     fn apply_site_overlay(&mut self) {
         let Some(scene) = self.scene.as_mut() else {
             self.site.applied = None;
-            self.site.owns_overlay = false;
             return;
         };
-        let want = (self.site.show_status || self.site.sim) && self.compare.is_none();
+        // Lớp Site nằm dưới lớp so sánh (xem `scene::Layer`): khi so sánh, lớp này bị che.
+        let want = self.site.show_status || self.site.sim;
         if !want {
-            if self.site.owns_overlay {
-                scene.overlay = None;
-                scene.touch();
-                self.site.owns_overlay = false;
-            }
+            scene.set_layer(Layer::Site, None);
             self.site.applied = None;
             self.site.legend = None;
             return;
         }
         let key = (self.site.rev, scene_stamp(scene), self.site.show_status, self.site.sim, self.site.sim_day, self.site.hide_future, self.site.colors);
-        if self.site.applied == Some(key) && self.site.owns_overlay {
+        if self.site.applied == Some(key) && scene.has_layer(Layer::Site) {
             return;
         }
         let (o, c) = self.site.overlay(scene);
-        scene.overlay = Some(o);
-        scene.touch();
-        self.site.owns_overlay = true;
+        scene.set_layer(Layer::Site, Some(o));
         self.site.applied = Some(key);
         let mut rows = Vec::new();
         for s in Stage::ALL.into_iter().rev() {

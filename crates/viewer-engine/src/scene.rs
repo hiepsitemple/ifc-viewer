@@ -13,7 +13,17 @@ use crate::picking::PickIndex;
 /// Các lớp ẩn mặc định khi mở file.
 pub const HIDDEN_BY_DEFAULT: &[&str] = &["IfcSpace", "IfcSpatialZone", "IfcAnnotation", "IfcGrid"];
 
-/// Lớp tạm trên cảnh (so sánh phiên bản).
+/// Lớp tạm phủ lên màu / ẩn hiện của mô hình. Thứ tự khai báo = thứ tự ưu tiên (lớp sau đè lớp
+/// trước): so sánh phiên bản đè tô màu theo trạng thái lắp dựng.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Layer {
+    /// Tô màu theo trạng thái lắp dựng / mô phỏng 4D (tab Công trường).
+    Site,
+    /// So sánh hai phiên bản file.
+    Compare,
+}
+
+/// Nội dung một lớp tạm: phần tử ẩn, màu, độ trong suốt.
 #[derive(Default)]
 pub struct Overlay {
     pub hidden: FxHashSet<ElementIndex>,
@@ -51,8 +61,9 @@ pub struct Scene {
     pub range_transparency: Vec<(Range<u32>, u8)>,
     /// Đoạn phần tử của các file đang tắt (con mắt trong tab Directory).
     pub hidden_ranges: Vec<Range<u32>>,
-    /// Lớp tạm (so sánh phiên bản): ẩn / tô màu / làm mờ, ưu tiên trên mọi thiết lập khác.
-    pub overlay: Option<Overlay>,
+    /// Các lớp tạm (ẩn / tô màu / làm mờ), ưu tiên trên mọi thiết lập khác; lớp có ưu tiên cao
+    /// nhất được dùng (xem [`Layer`]). Chỉ đổi qua [`Scene::set_layer`].
+    layers: BTreeMap<Layer, Overlay>,
     visible: Vec<bool>,
     dirty: bool,
 }
@@ -80,7 +91,7 @@ impl Scene {
             type_transparency: BTreeMap::new(),
             range_transparency: Vec::new(),
             hidden_ranges: Vec::new(),
-            overlay: None,
+            layers: BTreeMap::new(),
             visible: Vec::new(),
             dirty: true,
         }
@@ -188,7 +199,7 @@ impl Scene {
         if self.hidden_ranges.iter().any(|r| r.contains(&i)) {
             return false;
         }
-        if self.overlay.as_ref().is_some_and(|o| o.hidden.contains(&i)) {
+        if self.overlay().is_some_and(|o| o.hidden.contains(&i)) {
             return false;
         }
         let e = self.model.element(i);
@@ -204,9 +215,43 @@ impl Scene {
         !storey.is_some_and(|s| self.hidden_storeys.contains(&s))
     }
 
+    /// Lớp tạm đang có hiệu lực (ưu tiên cao nhất).
+    pub fn overlay(&self) -> Option<&Overlay> {
+        self.layers.values().next_back()
+    }
+
+    /// Đặt (`Some`) hoặc bỏ (`None`) lớp tạm `layer`.
+    pub fn set_layer(&mut self, layer: Layer, o: Option<Overlay>) {
+        match o {
+            Some(o) => {
+                self.layers.insert(layer, o);
+            }
+            None => {
+                if self.layers.remove(&layer).is_none() {
+                    return;
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// Có lớp tạm `layer` không.
+    pub fn has_layer(&self, layer: Layer) -> bool {
+        self.layers.contains_key(&layer)
+    }
+
+    /// Gỡ lớp tạm `layer` và trả về (để đặt lại sau, ví dụ khi vẽ ảnh nhỏ của view).
+    pub fn take_layer(&mut self, layer: Layer) -> Option<Overlay> {
+        let o = self.layers.remove(&layer);
+        if o.is_some() {
+            self.dirty = true;
+        }
+        o
+    }
+
     /// Màu tuỳ chỉnh của phần tử `i` (nếu có): phần tử > loại IFC > file.
     pub fn custom_color(&self, i: ElementIndex) -> Option<[u8; 3]> {
-        if let Some(c) = self.overlay.as_ref().and_then(|o| o.colors.get(&i)) {
+        if let Some(c) = self.overlay().and_then(|o| o.colors.get(&i)) {
             return Some(*c);
         }
         if let Some(c) = self.element_colors.get(&i) {
@@ -220,7 +265,7 @@ impl Scene {
 
     /// Độ trong suốt (0–100 %) của phần tử `i`: phần tử > loại IFC > file.
     pub fn transparency_of(&self, i: ElementIndex) -> u8 {
-        if let Some(o) = &self.overlay {
+        if let Some(o) = self.overlay() {
             if o.colors.contains_key(&i) {
                 return o.ghost.get(&i).copied().unwrap_or(0);
             }
@@ -243,7 +288,7 @@ impl Scene {
 
     /// Có phần tử nào đang trong suốt không.
     pub fn any_ghost(&self) -> bool {
-        self.overlay.as_ref().is_some_and(|o| !o.ghost.is_empty())
+        self.overlay().is_some_and(|o| !o.ghost.is_empty())
             || self.element_transparency.values().any(|t| *t > 0)
             || self.type_transparency.values().any(|t| *t > 0)
             || self.range_transparency.iter().any(|(_, t)| *t > 0)
@@ -271,7 +316,7 @@ impl Scene {
         let any_color = !self.element_colors.is_empty()
             || !self.type_colors.is_empty()
             || !self.range_colors.is_empty()
-            || self.overlay.as_ref().is_some_and(|o| !o.colors.is_empty());
+            || self.overlay().is_some_and(|o| !o.colors.is_empty());
         let any_ghost = self.any_ghost();
         for i in 0..n {
             rgba[i * 8] = if self.visible[i] { 255 } else { 0 };
@@ -502,6 +547,24 @@ mod tests {
 
     fn find(s: &Scene, name: &str) -> ElementIndex {
         (0..s.model.elements.len() as u32).find(|&i| s.model.element(i).name.as_deref() == Some(name)).unwrap()
+    }
+
+    /// Lớp so sánh đè lớp Công trường; gỡ lớp so sánh thì lớp Công trường hiện lại.
+    #[test]
+    fn higher_layer_wins_and_lower_comes_back() {
+        let mut s = sample();
+        let wall = find(&s, "Tường trục 1");
+        let mut site = Overlay::default();
+        site.colors.insert(wall, [1, 2, 3]);
+        let mut cmp = Overlay::default();
+        cmp.colors.insert(wall, [9, 9, 9]);
+        s.set_layer(Layer::Site, Some(site));
+        s.set_layer(Layer::Compare, Some(cmp));
+        assert_eq!(s.custom_color(wall), Some([9, 9, 9]));
+        s.set_layer(Layer::Compare, None);
+        assert_eq!(s.custom_color(wall), Some([1, 2, 3]));
+        let back = s.take_layer(Layer::Site);
+        assert!(back.is_some() && s.custom_color(wall).is_none());
     }
 
     /// Chọn cả tầng (như chọn một cụm assembly): cấu kiện con vẫn thuộc lựa chọn và được tô sáng,
