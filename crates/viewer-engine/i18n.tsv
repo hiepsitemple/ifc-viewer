@@ -965,3 +965,5 @@ Về màu mặc định	Back to the default colour	Revenir à la couleur par dé
 Tên view	View name	Nom de la vue	Nombre de la vista	ビュー名	Имя вида
 Đang mở hình dựng sẵn…	Opening the pre-built model…	Ouverture du modèle préconstruit…	Abriendo el modelo precalculado…	事前生成モデルを開いています…	Открытие готовой модели…
  (hình dựng sẵn trên server)	 (pre-built on the server)	 (modèle préconstruit sur le serveur)	 (modelo precalculado en el servidor)	（サーバーの事前生成モデル）	 (готовая модель с сервера)
+Bấm để mở đúng các file của view rồi khôi phục góc nhìn · kéo để sắp xếp	Click to open the view's files and restore it · drag to reorder	Cliquez pour ouvrir les fichiers de la vue et la restaurer · faites glisser pour réordonner	Haga clic para abrir los archivos de la vista y restaurarla · arrastre para reordenar	クリックでビューのファイルを開いて復元 · ドラッグで並べ替え	Нажмите, чтобы открыть файлы вида и восстановить его · перетащите для сортировки
+Mở lại "{}" · kéo để sắp xếp	Open "{}" again · drag to reorder	Rouvrir « {} » · faites glisser pour réordonner	Volver a abrir «{}» · arrastre para reordenar	「{}」を再表示 · ドラッグで並べ替え	Снова открыть «{}» · перетащите для сортировки

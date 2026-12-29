@@ -18,7 +18,7 @@ use crate::loader::{self, LoadJob};
 use crate::plugin::{PluginCtx, ViewerPlugin};
 use crate::scene::Scene;
 use crate::section::{Axis, SectionMode, MAX_PLANES};
-use crate::views::{self, SavedView, StripState, ViewAction, ViewStore};
+use crate::views::{self, SavedView, ViewAction, ViewStore};
 
 mod commands;
 mod io_events;
@@ -319,7 +319,6 @@ pub struct ViewerApp {
     pub(crate) export: ExportDialog,
     /// View đã lưu (theo file) và trạng thái dải view.
     pub(crate) views: ViewStore,
-    strip: StripState,
     /// Thao tác trên dải view, xử lý ở khung hình kế tiếp (trước khi vẽ).
     view_action: Option<ViewAction>,
     /// View của dự án đang chờ nạp đủ file của nó: (khoá view, uid).
@@ -329,7 +328,7 @@ pub struct ViewerApp {
     /// Texture của ảnh lưu kèm view (uid → (độ dài chuỗi ảnh, texture)), cho view bộ file khác.
     view_images: std::collections::HashMap<u64, (usize, egui::TextureHandle)>,
     /// Đang đổi tên một view của bộ file khác: (uid, tên đang gõ, đã giành focus).
-    other_view_rename: Option<(u64, String, bool)>,
+    view_grid: views::GridState,
     /// Ảnh dự án đang đọc từ GPU: (dự án, ảnh).
     project_capture: Option<(i64, crate::gpu::Capture)>,
     /// Tay nắm mặt cắt đang được kéo.
@@ -500,12 +499,11 @@ impl ViewerApp {
             last_viewport: Rect::NOTHING,
             export: ExportDialog::new(export_choice),
             views,
-            strip: StripState::default(),
             view_action: None,
             pending_view: None,
             view_captures: Vec::new(),
             view_images: Default::default(),
-            other_view_rename: None,
+            view_grid: views::GridState::default(),
             project_capture: None,
             gizmo_drag: None,
             section_selected: false,

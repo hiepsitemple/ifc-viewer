@@ -3,143 +3,89 @@
 use super::*;
 
 impl ViewerApp {
-    /// Nội dung tab "View đã lưu" ở bảng trái: một vùng cuộn chung cho view của bộ file đang
-    /// mở và view của bộ file khác (trước đây danh sách đầu chiếm hết chiều cao, che mất phần sau).
+    /// Nội dung tab "View đã lưu" ở bảng trái: một lưới chung cho mọi view của dự án (bộ file
+    /// đang mở và bộ file khác), theo thứ tự thêm vào; kéo thả ảnh để sắp xếp lại.
     pub(crate) fn views_tab(&mut self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().auto_shrink([false; 2]).id_salt("saved-views").show(ui, |ui| self.views_tab_body(ui));
     }
 
     pub(super) fn views_tab_body(&mut self, ui: &mut egui::Ui) {
         let key = self.file_key().filter(|_| self.scene.is_some());
-        match &key {
-            Some(key) => {
-                let can_image = self.server.settings.accounts && self.server.settings.project > 0 && self.server.can_edit();
-                let can_share = self.can_share_views();
-                let uids: Vec<u64> = self.views.by_file.get(key).map(|l| l.iter().map(|v| v.uid).collect()).unwrap_or_default();
-                let ctx = ui.ctx().clone();
-                let images: std::collections::HashMap<u64, egui::TextureId> =
-                    uids.into_iter().filter_map(|u| self.view_image_texture(&ctx, u).map(|t| (u, t.id()))).collect();
-                let list = self.views.by_file.entry(key.clone()).or_default();
-                if let Some(a) = views::panel_ui(ui, list, &images, &mut self.strip, can_image, can_share) {
-                    self.view_action = Some(a);
-                    ui.ctx().request_repaint();
-                }
-            }
-            None => {
-                ui.weak(tr("Mở mô hình để lưu view."));
-            }
-        }
-        // View lưu với bộ file khác (trong dự án: mọi view của dự án). Bấm để mở đúng các file
-        // của view rồi khôi phục.
-        let mut others: Vec<(String, u64, String)> = self
+        let mut entries: Vec<(views::GridEntry, (f64, i64, u64), Option<f64>, Option<usize>, String)> = Vec::new();
+        let uids: Vec<(String, usize, u64)> = self
             .views
             .by_file
             .iter()
-            .filter(|(k, _)| Some(*k) != key.as_ref())
-            .flat_map(|(k, l)| l.iter().map(move |v| (k.clone(), v.uid, v.name.clone())))
+            .flat_map(|(k, l)| l.iter().enumerate().map(move |(i, v)| (k.clone(), i, v.uid)))
             .collect();
-        if others.is_empty() {
-            if key.as_ref().is_some_and(|k| self.views.by_file.get(k).is_none_or(|l| l.is_empty())) {
-                ui.weak(tr("Chưa có view nào."));
-            }
-            return;
+        let ctx = ui.ctx().clone();
+        for (k, i, uid) in uids {
+            let tex = self.view_image_texture(&ctx, uid).map(|t| t.id());
+            let Some(v) = self.views.by_file.get(&k).and_then(|l| l.get(i)) else { continue };
+            let current = Some(&k) == key.as_ref();
+            let e = views::GridEntry {
+                uid,
+                name: v.name.clone(),
+                current,
+                // Ảnh chụp lúc lưu; chưa có thì ảnh vẽ theo cảnh hiện tại (view của bộ file đang mở).
+                image: tex.or(v.thumb),
+                waiting: self.pending_view.as_ref().is_some_and(|(_, u)| *u == uid),
+                files: if current { Vec::new() } else { views::key_files(&k).into_iter().map(|f| views::key_file_name(f).to_owned()).collect() },
+            };
+            entries.push((e, views::view_sort_key(v), v.order, current.then_some(i), k));
         }
-        others.sort_by(|a, b| a.2.to_lowercase().cmp(&b.2.to_lowercase()));
-        ui.add_space(8.0);
-        let busy = self.pending_view.clone();
-        // Cùng lưới ảnh như view thường: ảnh lưu kèm view (chụp khi lưu); view cũ chưa có ảnh thì
-        // hiện tên, ảnh có sau khi mở view đó một lần.
-        let avail = ui.available_width();
-        let cols = if avail >= 2.0 * 150.0 + 8.0 { 2 } else { 1 };
-        let w = ((avail - 8.0 * (cols as f32 - 1.0)) / cols as f32).clamp(110.0, 260.0);
-        let size = egui::vec2(w, w * views::THUMB.y / views::THUMB.x);
-        let mut open = None;
-        let mut delete = None;
-        let mut rename = None;
-        let mut share = None;
+        entries.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        let grid: Vec<views::GridEntry> = entries.iter().map(|e| e.0.clone()).collect();
+        let can_image = self.server.settings.accounts && self.server.settings.project > 0 && self.server.can_edit();
         let can_share = self.can_share_views();
-        egui::Grid::new("other-views-grid").spacing([8.0, 8.0]).show(ui, |ui| {
-            for (i, (k, uid, name)) in others.iter().enumerate() {
-                let tex = self.view_image_texture(ui.ctx(), *uid);
-                ui.vertical(|ui| {
-                    ui.set_width(size.x);
-                    let waiting = busy.as_ref().is_some_and(|(_, u)| u == uid);
-                    let files: Vec<&str> = views::key_files(k).into_iter().map(views::key_file_name).collect();
-                    let resp = match &tex {
-                        Some(t) => ui.add(egui::Button::image(egui::Image::new((t.id(), size)).corner_radius(3.0))),
-                        None => ui.add(egui::Button::new(format!("{} {name}", egui_phosphor::fill::CAMERA)).min_size(size)),
-                    };
-                    let resp = resp.on_hover_text(format!("{}\n\n{}", tr("Bấm để mở đúng các file của view rồi khôi phục góc nhìn."), files.join("\n")));
-                    if waiting {
-                        ui.put(egui::Rect::from_center_size(resp.rect.center(), egui::vec2(24.0, 24.0)), egui::Spinner::new());
-                    }
-                    if resp.clicked() && !waiting {
-                        open = Some((k.clone(), *uid));
-                    }
-                    resp.context_menu(|ui| {
-                        if ui.button(crate::icons::rich(tr("✏ Đổi tên"))).clicked() {
-                            self.other_view_rename = Some((*uid, name.clone(), false));
-                            ui.close();
-                        }
-                        if can_share && ui.button(crate::icons::rich(tr("🔗 Chia sẻ view…"))).clicked() {
-                            share = Some(*uid);
-                            ui.close();
-                        }
-                        if ui.button(crate::icons::rich(tr("🗑 Xoá"))).clicked() {
-                            delete = Some(*uid);
-                            ui.close();
-                        }
-                    });
-                    match &mut self.other_view_rename {
-                        Some((ru, text, focused)) if ru == uid => {
-                            let r = ui.add(egui::TextEdit::singleline(text).desired_width(size.x));
-                            let first = !*focused;
-                            if first {
-                                r.request_focus();
-                                *focused = true;
-                            }
-                            let esc = ui.input(|k| k.key_pressed(egui::Key::Escape));
-                            let enter = ui.input(|k| k.key_pressed(egui::Key::Enter));
-                            if esc || enter || (!first && (r.lost_focus() || r.clicked_elsewhere())) {
-                                let t = text.trim().to_owned();
-                                if !esc && !t.is_empty() && &t != name {
-                                    rename = Some((*uid, t));
-                                }
-                                self.other_view_rename = None;
-                            }
-                        }
-                        _ => {
-                            ui.horizontal(|ui| {
-                                let r = ui
-                                    .add(egui::Label::new(egui::RichText::new(name)).truncate().sense(egui::Sense::click()))
-                                    .on_hover_cursor(egui::CursorIcon::Text)
-                                    .on_hover_text(tr("Bấm để đổi tên"));
-                                if r.clicked() {
-                                    self.other_view_rename = Some((*uid, name.clone(), false));
-                                }
-                            });
-                        }
-                    }
-                });
-                if (i + 1) % cols == 0 {
-                    ui.end_row();
+        let Some(act) = views::grid_ui(ui, &grid, &mut self.view_grid, key.is_some(), can_image, can_share) else { return };
+        let find = |uid: u64| entries.iter().find(|e| e.0.uid == uid);
+        match act {
+            views::GridAction::Save => self.view_action = Some(ViewAction::Save),
+            views::GridAction::Open(uid) => match find(uid) {
+                Some((_, _, _, Some(i), _)) => self.view_action = Some(ViewAction::Restore(*i)),
+                Some((_, _, _, None, k)) => {
+                    let k = k.clone();
+                    self.open_view_files(k, uid);
+                }
+                None => {}
+            },
+            views::GridAction::Update(uid) => {
+                if let Some((_, _, _, Some(i), _)) = find(uid) {
+                    self.view_action = Some(ViewAction::Update(*i));
                 }
             }
-        });
-        if let Some((k, uid)) = open {
-            self.open_view_files(k, uid);
-        }
-        if let Some(uid) = delete {
-            self.delete_view_uid(uid);
-        }
-        if let Some(uid) = share {
-            if let Some(v) = self.views.by_file.values().flatten().find(|v| v.uid == uid) {
-                let (sid, name) = (v.server_id, v.name.clone());
-                self.share_view(sid, name);
+            views::GridAction::ProjectImage(uid) => {
+                if let Some((_, _, _, Some(i), _)) = find(uid) {
+                    self.view_action = Some(ViewAction::ProjectImage(*i));
+                }
+            }
+            views::GridAction::Share(uid) => {
+                if let Some(v) = self.views.by_file.values().flatten().find(|v| v.uid == uid) {
+                    let (sid, name) = (v.server_id, v.name.clone());
+                    self.share_view(sid, name);
+                }
+            }
+            views::GridAction::Delete(uid) => self.delete_view_uid(uid),
+            views::GridAction::Rename(uid, name) => self.rename_view_uid(uid, name),
+            views::GridAction::Move { moved, target, after } => {
+                let order: Vec<(u64, Option<f64>)> = entries.iter().map(|e| (e.0.uid, e.2)).collect();
+                self.reorder_views(&order, moved, target, after);
             }
         }
-        if let Some((uid, name)) = rename {
-            self.rename_view_uid(uid, name);
+        ui.ctx().request_repaint();
+    }
+
+    /// Kéo view `moved` tới cạnh view `target`: đổi `order` các view cần đổi rồi gửi lên server.
+    fn reorder_views(&mut self, order: &[(u64, Option<f64>)], moved: u64, target: u64, after: bool) {
+        let changes = views::reorder_views(order, moved, target, after);
+        for (uid, o) in &changes {
+            if let Some(v) = self.views.by_file.values_mut().flatten().find(|v| v.uid == *uid) {
+                v.order = Some(*o);
+            }
+        }
+        for (uid, _) in changes {
+            self.push_view(uid);
         }
     }
 
@@ -317,8 +263,9 @@ impl ViewerApp {
                 let Some(scene) = &self.scene else { return };
                 // Tên mặc định không trùng với view nào của dự án, kể cả view của bộ file khác.
                 let name = views::next_view_name(self.views.by_file.values().flatten().map(|v| v.name.as_str()));
-                let list = self.views.by_file.entry(key.clone()).or_default();
                 let mut v = SavedView::capture(name.clone(), &self.camera, self.section, scene);
+                // View mới luôn ở cuối danh sách (sau cả các view đã được kéo thả sắp xếp).
+                v.order = self.views.by_file.values().flatten().filter_map(|v| v.order).reduce(f64::max).map(|m| m.floor() + 1.0);
                 let ranges = self.dir.key_ranges();
                 v.map_indices(&|i| views::to_key_index(i, &ranges));
                 self.capture_view_extras(&mut v);
@@ -398,17 +345,6 @@ impl ViewerApp {
                 if let Some(c) = self.capture_view(&v, rs, PROJECT_IMAGE) {
                     self.project_capture = Some((project, c));
                     self.notify(tr("Đang lưu ảnh dự án…"), false);
-                }
-            }
-            ViewAction::Rename(i, name) => {
-                let author = self.views.by_file.get(&key).and_then(|l| l.get(i)).map(|v| v.author_id);
-                if author.is_some_and(|a| !self.can_edit_shared(a)) {
-                    return self.notify(tr("Chỉ người tạo view hoặc người Sửa mới đổi tên được"), true);
-                }
-                if let Some(v) = self.views.by_file.get_mut(&key).and_then(|l| l.get_mut(i)) {
-                    v.name = name;
-                    let uid = v.uid;
-                    self.push_view(uid);
                 }
             }
         }

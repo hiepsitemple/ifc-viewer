@@ -2,10 +2,9 @@
 //! trong tab "View đã lưu" ở bảng trái. Lưu theo tập file đang mở (tên + kích thước),
 //! giữ qua các lần mở.
 
-use crate::i18n::tr;
 use std::collections::HashMap;
 
-use egui::{RichText, Vec2};
+use egui::Vec2;
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 
@@ -91,6 +90,10 @@ pub struct SavedView {
     /// thuộc tính). View cũ không có: mở ra thì về màu gốc.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paint: Option<ViewPaint>,
+    /// Vị trí trong danh sách view (người dùng kéo thả để sắp xếp). View chưa có: xếp sau các view
+    /// đã có vị trí, theo thứ tự tạo trên server.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<f64>,
     /// File đang tắt (con mắt trong tab Directory) lúc lưu, theo khoá `tên#cỡ`. View cũ không
     /// có: mở ra thì bật mọi file của view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -182,6 +185,7 @@ impl SavedView {
             notes: None,
             site: None,
             paint: Some(ViewPaint::capture(scene)),
+            order: None,
             off_files: None,
             thumb: None,
             thumb_failed: false,
@@ -240,6 +244,47 @@ pub fn key_files(key: &str) -> Vec<&str> {
 /// Tên file trong một mục `tên#cỡ`.
 pub fn key_file_name(entry: &str) -> &str {
     entry.rsplit_once('#').map(|(n, _)| n).unwrap_or(entry)
+}
+
+/// Khoá sắp xếp view: theo `order` (kéo thả); view chưa có thì xếp sau, theo thứ tự tạo trên
+/// server (`server_id` tăng dần), view chưa lên server ở cuối.
+pub fn view_sort_key(v: &SavedView) -> (f64, i64, u64) {
+    (v.order.unwrap_or(f64::INFINITY), v.server_id.unwrap_or(i64::MAX), v.uid)
+}
+
+/// Kéo view `moved` tới chỗ của view `target` (`after`: chèn sau nó, ngược lại chèn trước).
+/// `views`: (uid, order) theo thứ tự đang hiện. Trả về các view cần đổi `order`: nếu mọi view đã
+/// có vị trí thì chỉ đổi view được kéo (lấy điểm giữa hai view kề), không thì đánh số lại cả
+/// danh sách 1, 2, 3…
+pub fn reorder_views(views: &[(u64, Option<f64>)], moved: u64, target: u64, after: bool) -> Vec<(u64, f64)> {
+    if moved == target {
+        return Vec::new();
+    }
+    let mut list: Vec<(u64, Option<f64>)> = views.to_vec();
+    let Some(from) = list.iter().position(|(u, _)| *u == moved) else { return Vec::new() };
+    let item = list.remove(from);
+    let Some(t) = list.iter().position(|(u, _)| *u == target) else { return Vec::new() };
+    let at = if after { t + 1 } else { t };
+    list.insert(at, item);
+    if list.iter().all(|(_, o)| o.is_some()) {
+        let prev = at.checked_sub(1).and_then(|i| list[i].1);
+        let next = list.get(at + 1).and_then(|e| e.1);
+        let o = match (prev, next) {
+            (Some(a), Some(b)) => (a + b) / 2.0,
+            (Some(a), None) => a + 1.0,
+            (None, Some(b)) => b - 1.0,
+            (None, None) => 1.0,
+        };
+        // Hai số kề quá sát nhau (kéo qua lại rất nhiều lần): đánh số lại cho gọn.
+        if prev.is_none_or(|a| o - a > 1e-6) && next.is_none_or(|b| b - o > 1e-6) {
+            return vec![(moved, o)];
+        }
+    }
+    list.iter()
+        .enumerate()
+        .filter(|(i, (_, o))| *o != Some(*i as f64 + 1.0))
+        .map(|(i, (u, _))| (*u, i as f64 + 1.0))
+        .collect()
 }
 
 /// Tên mặc định "View N" cho view mới: N lớn hơn số lớn nhất đang có, để không trùng tên với
@@ -303,7 +348,6 @@ pub enum ViewAction {
     Restore(usize),
     Update(usize),
     Delete(usize),
-    Rename(usize, String),
     /// Lấy ảnh của view làm ảnh đại diện dự án.
     ProjectImage(usize),
     /// Vẽ ảnh thu nhỏ còn thiếu của view `i`.
@@ -312,33 +356,66 @@ pub enum ViewAction {
     Share(usize),
 }
 
-/// Trạng thái tạm của dải (đang đổi tên…).
-#[derive(Default)]
-pub struct StripState {
-    pub renaming: Option<(usize, String)>,
+/// Một ô trong lưới "View đã lưu".
+#[derive(Clone, Debug)]
+pub struct GridEntry {
+    pub uid: u64,
+    pub name: String,
+    /// View của bộ file đang mở (có thêm "Cập nhật", "Ảnh dự án").
+    pub current: bool,
+    pub image: Option<egui::TextureId>,
+    /// Đang nạp file để mở view này.
+    pub waiting: bool,
+    /// Các file của view (view của bộ file khác), hiện khi rê chuột.
+    pub files: Vec<String>,
 }
 
-/// Vẽ dải view trong vùng `rect` (đáy khung 3D). Trả về thao tác nếu có.
-/// `images`: ảnh chụp lúc lưu của từng view (theo uid). Ưu tiên ảnh này: ảnh vẽ lại theo trạng
-/// thái hiện tại sẽ mang màu đang bật (tô màu trạng thái của view khác…).
-pub fn panel_ui(
+/// Thao tác trên lưới view (theo uid của view).
+#[derive(Clone, Debug, PartialEq)]
+pub enum GridAction {
+    Save,
+    Open(u64),
+    Update(u64),
+    ProjectImage(u64),
+    Share(u64),
+    Delete(u64),
+    Rename(u64, String),
+    /// Kéo view `moved` thả vào trước / sau (`after`) view `target`.
+    Move { moved: u64, target: u64, after: bool },
+}
+
+/// Trạng thái tạm của lưới: view đang đổi tên (uid, chữ đang gõ, đã giành focus chưa).
+#[derive(Default)]
+pub struct GridState {
+    pub renaming: Option<(u64, String, bool)>,
+}
+
+/// Vẽ tab "View đã lưu": nút lưu và một lưới ảnh chung cho mọi view (đã sắp theo thứ tự). Bấm
+/// ảnh để mở, bấm tên để đổi tên, chuột phải để thêm thao tác, kéo thả ảnh để sắp xếp.
+pub fn grid_ui(
     ui: &mut egui::Ui,
-    views: &[SavedView],
-    images: &std::collections::HashMap<u64, egui::TextureId>,
-    state: &mut StripState,
+    entries: &[GridEntry],
+    st: &mut GridState,
+    can_save: bool,
     can_set_project_image: bool,
     can_share: bool,
-) -> Option<ViewAction> {
+) -> Option<GridAction> {
+    use crate::i18n::tr;
     let mut action = None;
-    if ui
-        .button(crate::icons::rich(tr("📷 Lưu view hiện tại")))
-        .on_hover_text(tr("Lưu góc nhìn, mặt cắt và trạng thái ẩn/hiện hiện tại"))
-        .clicked()
-    {
-        action = Some(ViewAction::Save);
+    if can_save {
+        if ui
+            .button(crate::icons::rich(tr("📷 Lưu view hiện tại")))
+            .on_hover_text(tr("Lưu góc nhìn, mặt cắt và trạng thái ẩn/hiện hiện tại"))
+            .clicked()
+        {
+            action = Some(GridAction::Save);
+        }
+    } else {
+        ui.weak(tr("Mở mô hình để lưu view."));
     }
     ui.separator();
-    if views.is_empty() {
+    if entries.is_empty() {
+        ui.weak(tr("Chưa có view nào."));
         return action;
     }
     // Ảnh co theo bề rộng bảng: 1 hoặc 2 cột.
@@ -346,86 +423,114 @@ pub fn panel_ui(
     let cols = if avail >= 2.0 * 150.0 + 8.0 { 2 } else { 1 };
     let w = ((avail - 8.0 * (cols as f32 - 1.0)) / cols as f32).clamp(110.0, 260.0);
     let size = Vec2::new(w, w * THUMB.y / THUMB.x);
-    ui.scope(|ui| {
-        egui::Grid::new("saved-views-grid").spacing([8.0, 8.0]).show(ui, |ui| {
-            for (i, v) in views.iter().enumerate() {
-                ui.vertical(|ui| {
-                    ui.set_width(size.x);
-                    let resp = match images.get(&v.uid).copied().or(v.thumb) {
-                        Some(id) => ui.add(egui::Button::image(egui::Image::new((id, size)).corner_radius(3.0))),
-                        None => ui.add(egui::Button::new(&v.name).min_size(size)),
-                    };
-                    let resp = resp.on_hover_text(trf!("Mở lại \"{}\"", v.name));
-                    if resp.clicked() {
-                        action = Some(ViewAction::Restore(i));
+    let dragging = egui::DragAndDrop::has_payload_of_type::<u64>(ui.ctx());
+    egui::Grid::new("saved-views-grid").spacing([8.0, 8.0]).show(ui, |ui| {
+        for (n, e) in entries.iter().enumerate() {
+            ui.vertical(|ui| {
+                ui.set_width(size.x);
+                let sense = egui::Sense::click_and_drag();
+                let resp = match e.image {
+                    Some(id) => ui.add(egui::Image::new((id, size)).corner_radius(3.0).sense(sense)),
+                    None => ui.add(egui::Button::new(&e.name).min_size(size).sense(sense)),
+                };
+                if e.image.is_some() && resp.hovered() && !dragging {
+                    ui.painter().rect_stroke(resp.rect, 3.0, ui.visuals().widgets.hovered.bg_stroke, egui::StrokeKind::Inside);
+                }
+                let hint = if e.current {
+                    trf!("Mở lại \"{}\" · kéo để sắp xếp", e.name)
+                } else {
+                    format!("{}\n\n{}", tr("Bấm để mở đúng các file của view rồi khôi phục góc nhìn · kéo để sắp xếp"), e.files.join("\n"))
+                };
+                let resp = resp.on_hover_text(hint);
+                if e.waiting {
+                    ui.put(egui::Rect::from_center_size(resp.rect.center(), egui::vec2(24.0, 24.0)), egui::Spinner::new());
+                }
+                // Kéo thả để sắp xếp: vạch dọc chỉ chỗ sẽ thả (trước / sau ô đang rê qua).
+                resp.dnd_set_drag_payload(e.uid);
+                if resp.dragged() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                }
+                let after_of = |pos: Option<egui::Pos2>| pos.is_some_and(|q| q.x > resp.rect.center().x);
+                if let Some(p) = resp.dnd_hover_payload::<u64>() {
+                    if *p != e.uid {
+                        let x = if after_of(ui.ctx().pointer_hover_pos()) { resp.rect.right() + 4.0 } else { resp.rect.left() - 4.0 };
+                        let stroke = egui::Stroke::new(3.0, ui.visuals().selection.bg_fill);
+                        ui.painter().line_segment([egui::pos2(x, resp.rect.top()), egui::pos2(x, resp.rect.bottom())], stroke);
                     }
-                    resp.context_menu(|ui| {
-                        if ui.button(crate::icons::rich(tr("✏ Đổi tên"))).clicked() {
-                            state.renaming = Some((i, v.name.clone()));
-                            ui.close();
-                        }
-                        if ui.button(crate::icons::rich(tr("🔄 Cập nhật theo view hiện tại"))).clicked() {
-                            action = Some(ViewAction::Update(i));
-                            ui.close();
-                        }
-                        if can_set_project_image
-                            && ui
-                                .button(crate::icons::rich(tr("🖼 Dùng ảnh này làm ảnh dự án")))
-                                .on_hover_text(tr("Hiện trên thẻ dự án ở trang danh sách dự án"))
-                                .clicked()
-                        {
-                            action = Some(ViewAction::ProjectImage(i));
-                            ui.close();
-                        }
-                        if can_share && ui.button(crate::icons::rich(tr("🔗 Chia sẻ view…"))).clicked() {
-                            action = Some(ViewAction::Share(i));
-                            ui.close();
-                        }
-                        if ui.button(crate::icons::rich(tr("🗑 Xoá"))).clicked() {
-                            action = Some(ViewAction::Delete(i));
-                            ui.close();
-                        }
-                    });
-                    match &mut state.renaming {
-                        Some((ri, text)) if *ri == i => {
-                            let r = ui.add(egui::TextEdit::singleline(text).desired_width(size.x).hint_text(tr("Tên view")));
-                            // Chỉ giành focus ở khung hình đầu: giành mỗi khung hình thì ô không bao
-                            // giờ "mất focus", Enter / bấm ra ngoài không lưu được tên.
-                            let started = ui.make_persistent_id(("view-rename-started", i));
-                            let first = !ui.data(|m| m.get_temp::<bool>(started).unwrap_or(false));
-                            if first {
-                                r.request_focus();
-                                ui.data_mut(|m| m.insert_temp(started, true));
-                            }
-                            let esc = ui.input(|k| k.key_pressed(egui::Key::Escape));
-                            let enter = ui.input(|k| k.key_pressed(egui::Key::Enter));
-                            // Khung hình đầu: cú bấm mục "Đổi tên" trong menu không tính là bấm ra ngoài.
-                            if esc || enter || (!first && (r.lost_focus() || r.clicked_elsewhere())) {
-                                let name = text.trim().to_owned();
-                                if !esc && !name.is_empty() && name != v.name {
-                                    action = Some(ViewAction::Rename(i, name));
-                                }
-                                state.renaming = None;
-                                ui.data_mut(|m| m.remove::<bool>(started));
-                            }
-                        }
-                        _ => {
-                            // Bấm vào tên để đổi tên ngay (chuột phải vẫn có mục Đổi tên).
-                            let r = ui
-                                .add(egui::Label::new(RichText::new(&v.name)).truncate().sense(egui::Sense::click()))
-                                .on_hover_cursor(egui::CursorIcon::Text)
-                                .on_hover_text(tr("Bấm để đổi tên"));
-                            if r.clicked() {
-                                state.renaming = Some((i, v.name.clone()));
-                            }
-                        }
+                }
+                if let Some(p) = resp.dnd_release_payload::<u64>() {
+                    if *p != e.uid {
+                        action = Some(GridAction::Move { moved: *p, target: e.uid, after: after_of(ui.ctx().pointer_interact_pos()) });
+                    }
+                }
+                if resp.clicked() && !e.waiting {
+                    action = Some(GridAction::Open(e.uid));
+                }
+                resp.context_menu(|ui| {
+                    if ui.button(crate::icons::rich(tr("✏ Đổi tên"))).clicked() {
+                        st.renaming = Some((e.uid, e.name.clone(), false));
+                        ui.close();
+                    }
+                    if e.current && ui.button(crate::icons::rich(tr("🔄 Cập nhật theo view hiện tại"))).clicked() {
+                        action = Some(GridAction::Update(e.uid));
+                        ui.close();
+                    }
+                    if e.current
+                        && can_set_project_image
+                        && ui
+                            .button(crate::icons::rich(tr("🖼 Dùng ảnh này làm ảnh dự án")))
+                            .on_hover_text(tr("Hiện trên thẻ dự án ở trang danh sách dự án"))
+                            .clicked()
+                    {
+                        action = Some(GridAction::ProjectImage(e.uid));
+                        ui.close();
+                    }
+                    if can_share && ui.button(crate::icons::rich(tr("🔗 Chia sẻ view…"))).clicked() {
+                        action = Some(GridAction::Share(e.uid));
+                        ui.close();
+                    }
+                    if ui.button(crate::icons::rich(tr("🗑 Xoá"))).clicked() {
+                        action = Some(GridAction::Delete(e.uid));
+                        ui.close();
                     }
                 });
-                if (i + 1) % cols == 0 {
-                    ui.end_row();
+                match &mut st.renaming {
+                    Some((ru, text, focused)) if *ru == e.uid => {
+                        let r = ui.add(egui::TextEdit::singleline(text).desired_width(size.x).hint_text(tr("Tên view")));
+                        // Chỉ giành focus ở khung hình đầu: giành mỗi khung hình thì ô không bao giờ
+                        // "mất focus", Enter / bấm ra ngoài không lưu được tên.
+                        let first = !*focused;
+                        if first {
+                            r.request_focus();
+                            *focused = true;
+                        }
+                        let esc = ui.input(|k| k.key_pressed(egui::Key::Escape));
+                        let enter = ui.input(|k| k.key_pressed(egui::Key::Enter));
+                        // Khung hình đầu: cú bấm mục "Đổi tên" trong menu không tính là bấm ra ngoài.
+                        if esc || enter || (!first && (r.lost_focus() || r.clicked_elsewhere())) {
+                            let t = text.trim().to_owned();
+                            if !esc && !t.is_empty() && t != e.name {
+                                action = Some(GridAction::Rename(e.uid, t));
+                            }
+                            st.renaming = None;
+                        }
+                    }
+                    _ => {
+                        // Bấm vào tên để đổi tên ngay (chuột phải vẫn có mục Đổi tên).
+                        let r = ui
+                            .add(egui::Label::new(egui::RichText::new(&e.name)).truncate().sense(egui::Sense::click()))
+                            .on_hover_cursor(egui::CursorIcon::Text)
+                            .on_hover_text(tr("Bấm để đổi tên"));
+                        if r.clicked() {
+                            st.renaming = Some((e.uid, e.name.clone(), false));
+                        }
+                    }
                 }
+            });
+            if (n + 1) % cols == 0 {
+                ui.end_row();
             }
-        });
+        }
     });
     action
 }
@@ -433,6 +538,29 @@ pub fn panel_ui(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reorder_renumbers_then_moves_one() {
+        // Chưa có vị trí: đánh số lại cả danh sách theo thứ tự mới.
+        let v = [(1, None), (2, None), (3, None)];
+        let mut got = reorder_views(&v, 3, 1, false);
+        got.sort_by_key(|e| e.0);
+        assert_eq!(got, vec![(1, 2.0), (2, 3.0), (3, 1.0)]);
+        // Đã có vị trí: chỉ đổi view được kéo, nằm giữa hai view kề.
+        let v = [(3, Some(1.0)), (1, Some(2.0)), (2, Some(3.0))];
+        assert_eq!(reorder_views(&v, 2, 3, true), vec![(2, 1.5)]);
+        assert_eq!(reorder_views(&v, 3, 2, true), vec![(3, 4.0)]);
+        assert_eq!(reorder_views(&v, 2, 3, false), vec![(2, 0.0)]);
+        assert!(reorder_views(&v, 2, 2, true).is_empty());
+    }
+
+    #[test]
+    fn sort_key_puts_ordered_first_then_creation() {
+        let mk = |uid, sid: Option<i64>, order: Option<f64>| (order.unwrap_or(f64::INFINITY), sid.unwrap_or(i64::MAX), uid);
+        let mut keys = vec![mk(5, None, None), mk(1, Some(9), None), mk(2, Some(4), None), mk(3, Some(20), Some(1.0))];
+        keys.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        assert_eq!(keys.iter().map(|k| k.2).collect::<Vec<_>>(), vec![3, 2, 1, 5]);
+    }
 
     #[test]
     fn next_view_name_skips_all_existing() {
@@ -510,31 +638,39 @@ mod tests {
         use egui_kittest::Harness;
 
         struct St {
-            views: Vec<SavedView>,
-            strip: StripState,
+            views: Vec<GridEntry>,
+            grid: GridState,
             got: Vec<String>,
         }
 
-        fn name(a: &ViewAction) -> String {
+        fn name(a: &GridAction) -> String {
             match a {
-                ViewAction::Save => "save".into(),
-                ViewAction::Restore(i) => format!("restore {i}"),
-                ViewAction::Update(i) => format!("update {i}"),
-                ViewAction::Delete(i) => format!("delete {i}"),
-                ViewAction::Rename(i, n) => format!("rename {i} {n}"),
-                ViewAction::ProjectImage(i) => format!("image {i}"),
-                ViewAction::Thumb(i) => format!("thumb {i}"),
-                ViewAction::Share(i) => format!("share {i}"),
+                GridAction::Save => "save".into(),
+                GridAction::Open(u) => format!("open {u}"),
+                GridAction::Update(u) => format!("update {u}"),
+                GridAction::Delete(u) => format!("delete {u}"),
+                GridAction::Rename(u, n) => format!("rename {u} {n}"),
+                GridAction::ProjectImage(u) => format!("image {u}"),
+                GridAction::Share(u) => format!("share {u}"),
+                GridAction::Move { moved, target, after } => format!("move {moved} {target} {after}"),
             }
         }
 
+        /// Ô đầu là view của bộ file đang mở, các ô sau thuộc bộ file khác; uid = 1, 2, 3…
         fn harness(names: &[&str]) -> Harness<'static, St> {
-            let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures/nha-mau-2-tang.ifc");
-            let l = ifc_core::load(&std::fs::read(path).unwrap(), &|_| {}).unwrap();
-            let scene = Scene::new("mau".into(), l.model, l.geometry);
-            let cam = OrbitCamera::default();
-            let views = names.iter().map(|n| SavedView::capture((*n).into(), &cam, SectionMode::Off, &scene)).collect();
-            let st = St { views, strip: StripState::default(), got: Vec::new() };
+            let views = names
+                .iter()
+                .enumerate()
+                .map(|(i, n)| GridEntry {
+                    uid: i as u64 + 1,
+                    name: (*n).into(),
+                    current: i == 0,
+                    image: None,
+                    waiting: false,
+                    files: vec!["a.ifc".into()],
+                })
+                .collect();
+            let st = St { views, grid: GridState::default(), got: Vec::new() };
             let mut fonts_done = false;
             Harness::builder().with_size(egui::vec2(420.0, 700.0)).build_ui_state(
                 move |ui, st: &mut St| {
@@ -544,7 +680,7 @@ mod tests {
                         fonts_done = true;
                         return;
                     }
-                    if let Some(a) = panel_ui(ui, &st.views, &Default::default(), &mut st.strip, true, true) {
+                    if let Some(a) = grid_ui(ui, &st.views, &mut st.grid, true, true, true) {
                         st.got.push(name(&a));
                     }
                 },
@@ -560,7 +696,7 @@ mod tests {
             // Ảnh chưa có: ô ảnh là nút mang tên view (nút đầu), tên view bên dưới (nhãn sau).
             h.get_all_by_label("View 2").next().unwrap().click();
             h.run();
-            assert_eq!(h.state().got, ["save", "restore 1"]);
+            assert_eq!(h.state().got, ["save", "open 2"]);
         }
 
         #[test]
@@ -574,7 +710,34 @@ mod tests {
             h.run();
             h.get_by_label_contains("Xoá").click();
             h.run();
-            assert_eq!(h.state().got, ["share 0", "delete 1"]);
+            assert_eq!(h.state().got, ["share 1", "delete 2"]);
+        }
+
+        /// Kéo ảnh view 3 thả vào nửa trái ảnh view 1: chuyển view 3 lên trước view 1.
+        #[test]
+        fn drag_view_to_reorder() {
+            let mut h = harness(&["View 1", "View 2", "View 3"]);
+            let r1 = h.get_all_by_label("View 1").next().unwrap().rect();
+            let r3 = h.get_all_by_label("View 3").next().unwrap().rect();
+            h.drag_at(r3.center());
+            h.run();
+            for k in 1..=4 {
+                h.hover_at(r3.center().lerp(egui::pos2(r1.left() + 10.0, r1.center().y), k as f32 / 4.0));
+                h.run();
+            }
+            h.drop_at(egui::pos2(r1.left() + 10.0, r1.center().y));
+            h.run();
+            assert_eq!(h.state().got, ["move 3 1 false"]);
+        }
+
+        /// View của bộ file khác: menu không có "Cập nhật" / "Ảnh dự án" (chỉ áp được cho cảnh đang mở).
+        #[test]
+        fn other_file_set_menu_has_no_update() {
+            let mut h = harness(&["View 1", "View 2"]);
+            h.get_all_by_label("View 2").next().unwrap().click_secondary();
+            h.run();
+            assert!(h.query_by_label_contains("Cập nhật theo view").is_none());
+            assert!(h.query_by_label_contains("Xoá").is_some());
         }
 
         /// Bấm vào tên view để đổi tên; Enter lưu, tên trùng tên cũ thì không gửi gì.
@@ -583,13 +746,13 @@ mod tests {
             let mut h = harness(&["Mat tien"]);
             h.get_all_by_label("Mat tien").last().unwrap().click();
             h.run();
-            assert!(h.state().strip.renaming.is_some(), "bấm tên phải mở ô đổi tên");
+            assert!(h.state().grid.renaming.is_some(), "bấm tên phải mở ô đổi tên");
             h.get_by_role(egui::accesskit::Role::TextInput).type_text(" B");
             h.run();
             h.key_press(egui::Key::Enter);
             h.run();
-            assert_eq!(h.state().got, ["rename 0 Mat tien B"]);
-            assert!(h.state().strip.renaming.is_none());
+            assert_eq!(h.state().got, ["rename 1 Mat tien B"]);
+            assert!(h.state().grid.renaming.is_none());
         }
     }
 
