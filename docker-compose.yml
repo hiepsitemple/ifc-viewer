@@ -46,7 +46,7 @@ services:
 
     # Server chỉ dùng vài MB; giới hạn để không ảnh hưởng DSM (RAM 2 GB)
     mem_limit: 128m
-    cpus: 1.0
+    # Không đặt `cpus:`: kernel của DSM không hỗ trợ CPU CFS, Docker báo lỗi NanoCPUs
 
     # Cho phép Watchtower (bên dưới) tự cập nhật container này
     labels:
@@ -76,7 +76,6 @@ services:
       # Cần quyền điều khiển Docker để tải image và tạo lại container
       - /var/run/docker.sock:/var/run/docker.sock
     mem_limit: 64m
-    cpus: 0.5
     logging:
       driver: json-file
       options:
