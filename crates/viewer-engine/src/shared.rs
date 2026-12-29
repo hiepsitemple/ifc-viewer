@@ -36,6 +36,10 @@ pub struct SharedSync {
     pending: HashSet<i64>,
     /// Đã gửi hàng chờ thay đổi lúc offline (bản desktop) từ lần kết nối này.
     flushed: bool,
+    /// View đang chờ server tạo (uid trong máy) → có thay đổi mới trong lúc chờ (gửi lại sau khi
+    /// server trả id). Tránh gửi lệnh tạo thứ hai (trước đây: lưu view rồi ảnh chụp xong ngay
+    /// sau đó tạo ra hai view trùng nhau).
+    creating: HashMap<u64, bool>,
 }
 
 impl SharedSync {
@@ -62,6 +66,39 @@ fn note_data(n: &Note) -> serde_json::Value {
         }
     }
     v
+}
+
+/// Chỉ số các view trùng hệt một view khác trong `list` (cùng tên, góc nhìn, mặt cắt, ẩn/hiện…;
+/// ảnh không tính). Giữ bản có ảnh (hoặc bản đầu tiên), trả về các bản còn lại, tăng dần.
+fn duplicate_views(list: &[SavedView]) -> Vec<usize> {
+    let key = |v: &SavedView| {
+        let mut d = view_data(v);
+        if let Some(o) = d.as_object_mut() {
+            o.remove("image");
+        }
+        d.to_string()
+    };
+    let keys: Vec<String> = list.iter().map(key).collect();
+    let mut out = Vec::new();
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for (i, k) in keys.iter().enumerate() {
+        match seen.get(k.as_str()).copied() {
+            None => {
+                seen.insert(k, i);
+            }
+            Some(j) => {
+                // Bản đang giữ chưa có ảnh mà bản này có: giữ bản này.
+                if list[j].image.is_none() && list[i].image.is_some() {
+                    out.push(j);
+                    seen.insert(k, i);
+                } else {
+                    out.push(i);
+                }
+            }
+        }
+    }
+    out.sort_unstable();
+    out
 }
 
 fn view_data(v: &SavedView) -> serde_json::Value {
@@ -256,14 +293,32 @@ impl ViewerApp {
         for (k, list) in unsynced {
             notes.entry(k).or_default().extend(list);
         }
+        // View trùng hệt nhau (do lỗi gửi tạo hai lần ở bản trước): giữ một, xoá bản thừa trên
+        // server nếu được sửa.
+        let mut extra = Vec::new();
+        for list in views.values_mut() {
+            for i in duplicate_views(list).into_iter().rev() {
+                let v = list.remove(i);
+                if self.can_edit_shared(v.author_id) {
+                    extra.push(v.server_id);
+                }
+            }
+        }
+        views.retain(|_, l| !l.is_empty());
         self.notes.by_file = notes;
         self.views.by_file = views;
+        if !self.server.is_guest() {
+            for sid in extra {
+                self.push_delete(sid);
+            }
+        }
     }
 
     pub(crate) fn on_shared_created(&mut self, project: i64, local: u64, r: Result<SharedItem, String>) {
         if project != self.shared.project {
             return;
         }
+        let again = self.shared.creating.remove(&local).unwrap_or(false);
         let it = match r {
             Ok(it) => it,
             Err(e) => return self.notify(trf!("Không lưu được lên server: {e}"; e = e), true),
@@ -279,6 +334,10 @@ impl ViewerApp {
                     v.server_id = Some(it.id);
                     v.author = Some(it.author.clone()).filter(|a| !a.is_empty());
                     v.author_id = Some(it.author_id);
+                }
+                // Có thay đổi trong lúc chờ (ảnh vừa chụp xong…): gửi bản mới như một lần sửa.
+                if again {
+                    self.push_view(local);
                 }
             }
             _ => {}
@@ -439,7 +498,14 @@ impl ViewerApp {
                 self.shared.pending.insert(sid);
                 self.io.update_item(&self.server.settings, p, sid, &view_data(&v));
             }
-            None => self.io.create_item(&self.server.settings, p, ITEM_VIEW, &scope, view_data(&v), v.uid),
+            None => {
+                if let Some(again) = self.shared.creating.get_mut(&uid) {
+                    *again = true;
+                    return;
+                }
+                self.shared.creating.insert(uid, false);
+                self.io.create_item(&self.server.settings, p, ITEM_VIEW, &scope, view_data(&v), v.uid)
+            }
         }
     }
 
@@ -613,6 +679,25 @@ mod tests {
         .unwrap();
         let back: SavedView = serde_json::from_value(view_data(&v)).expect("view đọc lại được từ dữ liệu server");
         assert_eq!(back.name, "V");
+    }
+
+    #[test]
+    fn duplicate_views_keep_the_one_with_image() {
+        let mk = |name: &str, image: Option<&str>| {
+            let mut v: SavedView = serde_json::from_value(serde_json::json!({
+                "name":name,"camera":{"target":[0.0,0.0,0.0],"distance":5.0,"yaw":0.0,"pitch":0.0},"section":"Off",
+                "hidden_types":[],"hidden_storeys":[],"hidden_elements":[],"isolated":null
+            }))
+            .unwrap();
+            v.image = image.map(str::to_string);
+            v
+        };
+        // Lỗi cũ: cùng một view gửi tạo hai lần (bản đầu chưa có ảnh, bản sau có ảnh).
+        let list = vec![mk("View 1", None), mk("View 1", Some("png")), mk("View 3", None)];
+        assert_eq!(duplicate_views(&list), vec![0]);
+        // Hai view khác tên không phải trùng.
+        let list = vec![mk("View 1", None), mk("View 2", None)];
+        assert!(duplicate_views(&list).is_empty());
     }
 
     #[test]

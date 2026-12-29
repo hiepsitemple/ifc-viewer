@@ -1030,6 +1030,31 @@ const PALETTE: [[u8; 3]; 30] = [
 pub fn color_transparency_editor(ui: &mut egui::Ui, current: Option<[u8; 3]>, transparency: Option<u8>, out: &mut ColorEdit) {
     ui.set_width(250.0);
     ui.add_space(2.0);
+    if let Some(c) = color_palette(ui, current) {
+        out.color = Some(Some(c));
+    }
+    ui.add_space(8.0);
+    ui.label(RichText::new(tr("Trong suốt")).weak());
+    let mut t = transparency.unwrap_or(0) as f32;
+    ui.spacing_mut().slider_width = 200.0;
+    if ui.add(egui::Slider::new(&mut t, 0.0..=100.0).suffix(" %").integer()).changed() {
+        let t = t.round() as u8;
+        out.transparency = Some((t > 0).then_some(t));
+    }
+    ui.add_space(6.0);
+    ui.separator();
+    let reset = egui::Button::new(tr("Đặt lại")).min_size(egui::vec2(ui.available_width(), 30.0));
+    if ui.add_enabled(current.is_some() || transparency.is_some_and(|t| t > 0), reset).on_hover_text(tr("Dùng lại màu gốc, bỏ trong suốt")).clicked() {
+        out.color = Some(None);
+        out.transparency = Some(None);
+        out.close = true;
+    }
+}
+
+/// Lưới màu dựng sẵn + màu tuỳ chỉnh (dùng chung cho màu cấu kiện và màu trạng thái lắp
+/// dựng). Trả về màu vừa chọn.
+pub fn color_palette(ui: &mut egui::Ui, current: Option<[u8; 3]>) -> Option<[u8; 3]> {
+    let mut picked = None;
     ui.label(RichText::new(tr("Màu")).weak());
     let d = 28.0;
     egui::Grid::new("color-palette").spacing(egui::vec2(10.0, 10.0)).show(ui, |ui| {
@@ -1046,7 +1071,7 @@ pub fn color_transparency_editor(ui: &mut egui::Ui, current: Option<[u8; 3]>, tr
                 p.circle_stroke(rect.center(), d * 0.5 - 2.0, egui::Stroke::new(1.0, Color32::from_gray(205)));
             }
             if r.clicked() {
-                out.color = Some(Some(*c));
+                picked = Some(*c);
             }
             if k % 6 == 5 {
                 ui.end_row();
@@ -1072,26 +1097,11 @@ pub fn color_transparency_editor(ui: &mut egui::Ui, current: Option<[u8; 3]>, tr
     if open {
         let mut c = current.map(|c| Color32::from_rgb(c[0], c[1], c[2])).unwrap_or(Color32::from_rgb(200, 120, 60));
         if egui::color_picker::color_picker_color32(ui, &mut c, egui::color_picker::Alpha::Opaque) {
-            out.color = Some(Some([c.r(), c.g(), c.b()]));
+            picked = Some([c.r(), c.g(), c.b()]);
         }
     }
     ui.data_mut(|m| m.insert_temp(id, open));
-    ui.add_space(8.0);
-    ui.label(RichText::new(tr("Trong suốt")).weak());
-    let mut t = transparency.unwrap_or(0) as f32;
-    ui.spacing_mut().slider_width = 200.0;
-    if ui.add(egui::Slider::new(&mut t, 0.0..=100.0).suffix(" %").integer()).changed() {
-        let t = t.round() as u8;
-        out.transparency = Some((t > 0).then_some(t));
-    }
-    ui.add_space(6.0);
-    ui.separator();
-    let reset = egui::Button::new(tr("Đặt lại")).min_size(egui::vec2(ui.available_width(), 30.0));
-    if ui.add_enabled(current.is_some() || transparency.is_some_and(|t| t > 0), reset).on_hover_text(tr("Dùng lại màu gốc, bỏ trong suốt")).clicked() {
-        out.color = Some(None);
-        out.transparency = Some(None);
-        out.close = true;
-    }
+    picked
 }
 
 fn rename_box(ui: &mut egui::Ui, text: &mut String, cmds: &mut Vec<Cmd>) {

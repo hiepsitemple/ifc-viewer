@@ -554,11 +554,24 @@ fn progress_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
         let col = Color32::from_rgb(col[0], col[1], col[2]);
         ui.horizontal(|ui| {
             // Ô màu trước tên: bấm để chọn màu của giai đoạn.
-            let mut c = app.site.colors[s as usize];
-            if ui.color_edit_button_srgb(&mut c).on_hover_text(tr("Chọn màu")).changed() {
-                app.site.colors[s as usize] = c;
-                app.prefs.stage_colors = app.site.colors;
+            // Cùng bảng màu với "Màu và trong suốt" của cấu kiện.
+            let cur = app.site.colors[s as usize];
+            let (rect, r) = ui.allocate_exact_size(egui::vec2(26.0, 18.0), egui::Sense::click());
+            let p = ui.painter();
+            p.rect_filled(rect, 4.0, Color32::from_rgb(cur[0], cur[1], cur[2]));
+            if r.hovered() {
+                p.rect_stroke(rect, 4.0, egui::Stroke::new(1.5, Color32::from_gray(90)), egui::StrokeKind::Outside);
             }
+            let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tr("Chọn màu"));
+            egui::Popup::from_toggle_button_response(&r)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.set_width(250.0);
+                    if let Some(c) = crate::directory::color_palette(ui, Some(cur)) {
+                        app.site.colors[s as usize] = c;
+                        app.prefs.stage_colors = app.site.colors;
+                    }
+                });
             if app.site.colors[s as usize] != DEFAULT_STAGE_COLORS[s as usize]
                 && ui.small_button(crate::icons::rich("↺")).on_hover_text(tr("Về màu mặc định")).clicked()
             {
