@@ -315,9 +315,9 @@ impl ViewerApp {
         match action {
             ViewAction::Save => {
                 let Some(scene) = &self.scene else { return };
+                // Tên mặc định không trùng với view nào của dự án, kể cả view của bộ file khác.
+                let name = views::next_view_name(self.views.by_file.values().flatten().map(|v| v.name.as_str()));
                 let list = self.views.by_file.entry(key.clone()).or_default();
-                let n = list.len() + 1;
-                let name = (n..).map(|k| format!("View {k}")).find(|nm| !list.iter().any(|v| &v.name == nm)).unwrap_or_default();
                 let mut v = SavedView::capture(name.clone(), &self.camera, self.section, scene);
                 let ranges = self.dir.key_ranges();
                 v.map_indices(&|i| views::to_key_index(i, &ranges));

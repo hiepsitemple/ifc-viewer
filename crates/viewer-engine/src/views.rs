@@ -242,8 +242,17 @@ pub fn key_file_name(entry: &str) -> &str {
     entry.rsplit_once('#').map(|(n, _)| n).unwrap_or(entry)
 }
 
-/// Đổi chỉ số phần tử lúc lưu (file nạp theo thứ tự `saved`, mỗi file `len` phần tử) sang chỉ số
-/// hiện tại (`now[k]` = đoạn phần tử hiện tại của file thứ k trong `saved`).
+/// Tên mặc định "View N" cho view mới: N lớn hơn số lớn nhất đang có, để không trùng tên với
+/// bất kỳ view nào (kể cả view của bộ file khác) và không lấp lại số của view đã xoá.
+pub fn next_view_name<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    let max = names
+        .into_iter()
+        .filter_map(|n| n.trim().strip_prefix("View ").and_then(|k| k.trim().parse::<u32>().ok()))
+        .max()
+        .unwrap_or(0);
+    format!("View {}", max + 1)
+}
+
 /// Ngược với [`remap_index`]: chỉ số `i` trong cảnh → chỉ số khi ghép các file theo thứ tự
 /// `ranges` (đoạn phần tử của từng file, theo thứ tự trong khoá).
 pub fn to_key_index(i: u32, ranges: &[std::ops::Range<u32>]) -> Option<u32> {
@@ -257,6 +266,8 @@ pub fn to_key_index(i: u32, ranges: &[std::ops::Range<u32>]) -> Option<u32> {
     None
 }
 
+/// Đổi chỉ số phần tử lúc lưu (file nạp theo thứ tự `saved`, mỗi file `len` phần tử) sang chỉ số
+/// hiện tại (`now[k]` = đoạn phần tử hiện tại của file thứ k trong `saved`).
 pub fn remap_index(i: u32, now: &[std::ops::Range<u32>]) -> Option<u32> {
     let mut start = 0u32;
     for r in now {
@@ -422,6 +433,14 @@ pub fn panel_ui(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_view_name_skips_all_existing() {
+        assert_eq!(next_view_name([]), "View 1");
+        assert_eq!(next_view_name(["View 1", "View 2", "View 3", "View 4"]), "View 5");
+        assert_eq!(next_view_name(["View 1", "Mat tien", "View 3"]), "View 4");
+        assert_eq!(next_view_name(["Mat tien"]), "View 1");
+    }
 
     #[test]
     fn key_index_is_inverse_of_remap() {
