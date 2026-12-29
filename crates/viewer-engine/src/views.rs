@@ -231,10 +231,8 @@ pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState, 
     {
         action = Some(ViewAction::Save);
     }
-    ui.weak(tr("Bấm ảnh để mở lại · bấm tên để đổi tên · chuột phải để cập nhật / xoá"));
     ui.separator();
     if views.is_empty() {
-        ui.weak(tr("Chưa có view nào."));
         return action;
     }
     // Ảnh co theo bề rộng bảng: 1 hoặc 2 cột.

@@ -2114,13 +2114,13 @@ impl ViewerApp {
             .flat_map(|(k, l)| l.iter().map(move |v| (k.clone(), v.uid, v.name.clone())))
             .collect();
         if others.is_empty() {
+            if key.as_ref().is_some_and(|k| self.views.by_file.get(k).is_none_or(|l| l.is_empty())) {
+                ui.weak(tr("Chưa có view nào."));
+            }
             return;
         }
         others.sort_by(|a, b| a.2.to_lowercase().cmp(&b.2.to_lowercase()));
         ui.add_space(8.0);
-        ui.separator();
-        ui.strong(tr("View với bộ file khác"));
-        ui.weak(tr("Bấm để mở đúng các file của view rồi khôi phục góc nhìn."));
         let busy = self.pending_view.clone();
         // Cùng lưới ảnh như view thường: ảnh lưu kèm view (chụp khi lưu); view cũ chưa có ảnh thì
         // hiện tên, ảnh có sau khi mở view đó một lần.
