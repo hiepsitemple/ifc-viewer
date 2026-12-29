@@ -222,7 +222,16 @@ pub struct StripState {
 }
 
 /// Vẽ dải view trong vùng `rect` (đáy khung 3D). Trả về thao tác nếu có.
-pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState, can_set_project_image: bool, can_share: bool) -> Option<ViewAction> {
+/// `images`: ảnh chụp lúc lưu của từng view (theo uid). Ưu tiên ảnh này: ảnh vẽ lại theo trạng
+/// thái hiện tại sẽ mang màu đang bật (tô màu trạng thái của view khác…).
+pub fn panel_ui(
+    ui: &mut egui::Ui,
+    views: &[SavedView],
+    images: &std::collections::HashMap<u64, egui::TextureId>,
+    state: &mut StripState,
+    can_set_project_image: bool,
+    can_share: bool,
+) -> Option<ViewAction> {
     let mut action = None;
     if ui
         .button(crate::icons::rich(tr("📷 Lưu view hiện tại")))
@@ -245,7 +254,7 @@ pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState, 
             for (i, v) in views.iter().enumerate() {
                 ui.vertical(|ui| {
                     ui.set_width(size.x);
-                    let resp = match v.thumb {
+                    let resp = match images.get(&v.uid).copied().or(v.thumb) {
                         Some(id) => ui.add(egui::Button::image(egui::Image::new((id, size)).corner_radius(3.0))),
                         None => ui.add(egui::Button::new(&v.name).min_size(size)),
                     };

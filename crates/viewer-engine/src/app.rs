@@ -2094,8 +2094,12 @@ impl ViewerApp {
             Some(key) => {
                 let can_image = self.server.settings.accounts && self.server.settings.project > 0 && self.server.can_edit();
                 let can_share = self.can_share_views();
+                let uids: Vec<u64> = self.views.by_file.get(key).map(|l| l.iter().map(|v| v.uid).collect()).unwrap_or_default();
+                let ctx = ui.ctx().clone();
+                let images: std::collections::HashMap<u64, egui::TextureId> =
+                    uids.into_iter().filter_map(|u| self.view_image_texture(&ctx, u).map(|t| (u, t.id()))).collect();
                 let list = self.views.by_file.entry(key.clone()).or_default();
-                if let Some(a) = views::panel_ui(ui, list, &mut self.strip, can_image, can_share) {
+                if let Some(a) = views::panel_ui(ui, list, &images, &mut self.strip, can_image, can_share) {
                     self.view_action = Some(a);
                     ui.ctx().request_repaint();
                 }
@@ -2233,17 +2237,21 @@ impl ViewerApp {
         v.site = Some(views::ViewSite { status: self.site.show_status, colors: self.site.colors });
     }
 
-    /// Áp phần ghi thêm của view (view cũ không có thì giữ nguyên).
+    /// Áp phần ghi thêm của view. View cũ không ghi ghi chú: giữ nguyên; không ghi tô màu trạng
+    /// thái: lúc lưu chưa có tô màu này, nên mở view thì tắt (màu gốc của mô hình).
     fn restore_view_extras(&mut self, v: &SavedView) {
         if let Some(on) = v.notes {
             self.notes.visible = on;
         }
-        if let Some(s) = v.site {
-            self.site.show_status = s.status;
-            if s.status {
-                self.site.colors = s.colors;
-                self.site.sim = false;
+        match v.site {
+            Some(s) => {
+                self.site.show_status = s.status;
+                if s.status {
+                    self.site.colors = s.colors;
+                    self.site.sim = false;
+                }
             }
+            None => self.site.show_status = false,
         }
     }
 
@@ -2545,6 +2553,12 @@ impl ViewerApp {
         let mut cam = self.camera.clone();
         let mut section = self.section;
         v.restore(&mut cam, &mut section, scene);
+        // View không tô màu theo trạng thái: vẽ ảnh với màu gốc (bỏ tạm lớp tô màu đang bật).
+        let view_status = v.site.is_some_and(|s| s.status);
+        let saved_overlay = if view_status { None } else { scene.overlay.take() };
+        if saved_overlay.is_some() {
+            scene.touch();
+        }
         if let Some(state) = scene.take_state_update() {
             gpu.write_state(&rs.queue, &state);
         }
@@ -2554,6 +2568,10 @@ impl ViewerApp {
         let id = gpu.render_thumbnail(rs, size, &g, self.prefs.background.rgba());
         // Trả lại trạng thái hiện tại (khung hình chính sẽ ghi lại texture trạng thái).
         let (mut c2, mut s2) = (self.camera.clone(), self.section);
+        if saved_overlay.is_some() {
+            scene.overlay = saved_overlay;
+            scene.touch();
+        }
         current.restore(&mut c2, &mut s2, scene);
         Some(id)
     }
