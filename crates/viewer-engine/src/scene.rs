@@ -160,6 +160,30 @@ impl Scene {
         self.visible.get(e as usize).copied().unwrap_or(false)
     }
 
+    /// Đoạn phần tử `r` (một file) có cấu kiện có hình nào đang bị ẩn không (lọc theo loại /
+    /// tầng, ẩn phần tử, cô lập, so sánh). Dựa trên trạng thái tính ở khung hình trước.
+    pub fn range_partly_hidden(&self, r: &Range<u32>) -> bool {
+        r.clone().any(|i| {
+            self.model.elements.get(i as usize).is_some_and(|e| e.has_geometry && !e.is_spatial) && !self.visible.get(i as usize).copied().unwrap_or(true)
+        })
+    }
+
+    /// Hiện lại mọi cấu kiện bị ẩn của đoạn phần tử `r` (bấm con mắt "một phần" của file).
+    /// Bộ lọc theo loại IFC dùng chung cho mọi file: bỏ lọc các loại có trong file này.
+    pub fn show_range(&mut self, r: &Range<u32>) {
+        self.hidden_elements.retain(|e| !r.contains(e));
+        self.hidden_storeys.retain(|e| !r.contains(e));
+        if !self.hidden_types.is_empty() {
+            let types: FxHashSet<String> = r.clone().filter_map(|i| self.model.elements.get(i as usize)).map(|e| e.ifc_type.clone()).collect();
+            self.hidden_types.retain(|t| !types.contains(t));
+        }
+        // Tầng chứa phần tử của file nằm ở file khác thì không có; tầng của chính file đã bỏ ở trên.
+        if let Some(iso) = &mut self.isolated {
+            iso.extend(r.clone());
+        }
+        self.dirty = true;
+    }
+
     fn compute_visible(&self, i: ElementIndex) -> bool {
         if self.hidden_ranges.iter().any(|r| r.contains(&i)) {
             return false;

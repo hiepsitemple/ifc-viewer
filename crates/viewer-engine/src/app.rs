@@ -53,6 +53,7 @@ const TYPE_COLORS_KEY: &str = "ifc-viewer/type-colors";
 const NOTES_KEY: &str = "ifc-viewer/notes";
 const PREFS_KEY: &str = "ifc-viewer/prefs";
 const SESSIONS_KEY: &str = "ifc-viewer/project-sessions";
+const RECENT_KEY: &str = "ifc-viewer/recent-projects";
 
 /// Phiên xem gần nhất của một dự án: file đã nạp (khoá NAS) và góc camera.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -162,6 +163,8 @@ pub struct ServerState {
     pub me_checked: bool,
     /// File cần mở ngay khi biết dự án (link `?file=`).
     pub pending_open: Option<String>,
+    /// Link chia sẻ một view (`?view=` id trên server): mở view đó khi dự án đã tải xong.
+    pub pending_share_view: Option<i64>,
     pub new_project: String,
     pub new_project_team: Option<i64>,
     pub confirm_delete: Option<ConfirmDelete>,
@@ -283,6 +286,9 @@ pub struct ViewerApp {
     pending_fit: bool,
     /// Phiên xem đã nhớ theo dự án (khoá: máy chủ | người dùng | id dự án).
     sessions: std::collections::BTreeMap<String, ProjectSession>,
+    /// Lần mở gần nhất của từng dự án (giây Unix), theo `server|người dùng|id` (dự án trong máy:
+    /// id âm), để xếp dự án mở gần nhất lên đầu.
+    pub(crate) recent_projects: std::collections::BTreeMap<String, i64>,
     /// Đang mở lại phiên trước: chờ danh sách file, rồi chờ nạp xong để đặt camera.
     restoring: Option<(ProjectSession, bool)>,
     pub(crate) last_viewport: Rect,
@@ -431,6 +437,7 @@ impl ViewerApp {
         let notes: crate::notes::NoteStore = cc.storage.and_then(|s| eframe::get_value(s, NOTES_KEY)).unwrap_or_default();
         let prefs: crate::account::Prefs = cc.storage.and_then(|s| eframe::get_value(s, PREFS_KEY)).unwrap_or_default();
         crate::i18n::set_lang(prefs.lang);
+        let stage_colors = prefs.stage_colors;
         #[cfg(target_arch = "wasm32")]
         web_drag::install();
         let export_choice: ExportChoice = cc.storage.and_then(|s| eframe::get_value(s, EXPORT_KEY)).unwrap_or_default();
@@ -464,6 +471,7 @@ impl ViewerApp {
             type_colors,
             pending_fit: false,
             sessions: cc.storage.and_then(|s| eframe::get_value(s, SESSIONS_KEY)).unwrap_or_default(),
+            recent_projects: cc.storage.and_then(|s| eframe::get_value(s, RECENT_KEY)).unwrap_or_default(),
             restoring: None,
             last_viewport: Rect::NOTHING,
             export: ExportDialog::new(export_choice),
@@ -508,7 +516,7 @@ impl ViewerApp {
             prop_filter: Default::default(),
             list_filter: Default::default(),
             color_by: Default::default(),
-            site: Default::default(),
+            site: crate::site::SiteState::with_colors(stage_colors),
             touch_ui: false,
             touch_styled: false,
             touch_checked: false,
@@ -534,6 +542,7 @@ impl ViewerApp {
             }
             // Mở file sau khi biết server có bật tài khoản không (để chọn đúng đường dẫn).
             app.server.pending_open = query_param("file");
+            app.server.pending_share_view = query_param("view").and_then(|v| v.parse().ok());
             app.connect_server();
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -1258,6 +1267,15 @@ impl ViewerApp {
                         scene.touch();
                     }
                 }
+                DirAction::ShowElements(ids) => {
+                    if let Some(scene) = &mut self.scene {
+                        for id in ids {
+                            if let Some(p) = self.dir.file(id).and_then(|f| f.part.as_ref()) {
+                                scene.show_range(&p.elements);
+                            }
+                        }
+                    }
+                }
                 DirAction::ColorsChanged => {
                     if let Some(scene) = &mut self.scene {
                         scene.range_colors = self.dir.color_ranges();
@@ -1631,6 +1649,7 @@ impl ViewerApp {
         }
         self.finish_restore();
         self.finish_version_compare();
+        self.share_view_tick();
         self.finish_pending_view();
 
         // Thao tác trên dải view từ khung hình trước (cần GPU để vẽ ảnh thu nhỏ).
@@ -2063,14 +2082,20 @@ impl ViewerApp {
         }
     }
 
-    /// Nội dung tab "View đã lưu" ở bảng trái.
+    /// Nội dung tab "View đã lưu" ở bảng trái: một vùng cuộn chung cho view của bộ file đang
+    /// mở và view của bộ file khác (trước đây danh sách đầu chiếm hết chiều cao, che mất phần sau).
     pub(crate) fn views_tab(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().auto_shrink([false; 2]).id_salt("saved-views").show(ui, |ui| self.views_tab_body(ui));
+    }
+
+    fn views_tab_body(&mut self, ui: &mut egui::Ui) {
         let key = self.file_key().filter(|_| self.scene.is_some());
         match &key {
             Some(key) => {
                 let can_image = self.server.settings.accounts && self.server.settings.project > 0 && self.server.can_edit();
+                let can_share = self.can_share_views();
                 let list = self.views.by_file.entry(key.clone()).or_default();
-                if let Some(a) = views::panel_ui(ui, list, &mut self.strip, can_image) {
+                if let Some(a) = views::panel_ui(ui, list, &mut self.strip, can_image, can_share) {
                     self.view_action = Some(a);
                     ui.ctx().request_repaint();
                 }
@@ -2081,12 +2106,12 @@ impl ViewerApp {
         }
         // View lưu với bộ file khác (trong dự án: mọi view của dự án). Bấm để mở đúng các file
         // của view rồi khôi phục.
-        let mut others: Vec<(String, u64, String, usize)> = self
+        let mut others: Vec<(String, u64, String)> = self
             .views
             .by_file
             .iter()
             .filter(|(k, _)| Some(*k) != key.as_ref())
-            .flat_map(|(k, l)| l.iter().map(move |v| (k.clone(), v.uid, v.name.clone(), views::key_files(k).len())))
+            .flat_map(|(k, l)| l.iter().map(move |v| (k.clone(), v.uid, v.name.clone())))
             .collect();
         if others.is_empty() {
             return;
@@ -2106,8 +2131,10 @@ impl ViewerApp {
         let mut open = None;
         let mut delete = None;
         let mut rename = None;
+        let mut share = None;
+        let can_share = self.can_share_views();
         egui::Grid::new("other-views-grid").spacing([8.0, 8.0]).show(ui, |ui| {
-            for (i, (k, uid, name, n)) in others.iter().enumerate() {
+            for (i, (k, uid, name)) in others.iter().enumerate() {
                 let tex = self.view_image_texture(ui.ctx(), *uid);
                 ui.vertical(|ui| {
                     ui.set_width(size.x);
@@ -2127,6 +2154,10 @@ impl ViewerApp {
                     resp.context_menu(|ui| {
                         if ui.button(crate::icons::rich(tr("✏ Đổi tên"))).clicked() {
                             self.other_view_rename = Some((*uid, name.clone(), false));
+                            ui.close();
+                        }
+                        if can_share && ui.button(crate::icons::rich(tr("🔗 Chia sẻ view…"))).clicked() {
+                            share = Some(*uid);
                             ui.close();
                         }
                         if ui.button(crate::icons::rich(tr("🗑 Xoá"))).clicked() {
@@ -2161,7 +2192,6 @@ impl ViewerApp {
                                 if r.clicked() {
                                     self.other_view_rename = Some((*uid, name.clone(), false));
                                 }
-                                ui.weak(trf!("{n} file"; n = n));
                             });
                         }
                     }
@@ -2177,8 +2207,64 @@ impl ViewerApp {
         if let Some(uid) = delete {
             self.delete_view_uid(uid);
         }
+        if let Some(uid) = share {
+            if let Some(v) = self.views.by_file.values().flatten().find(|v| v.uid == uid) {
+                let (sid, name) = (v.server_id, v.name.clone());
+                self.share_view(sid, name);
+            }
+        }
         if let Some((uid, name)) = rename {
             self.rename_view_uid(uid, name);
+        }
+    }
+
+    /// Được tạo link chia sẻ view: Quản lý dự án trên server, có mạng.
+    pub(crate) fn can_share_views(&self) -> bool {
+        self.server.settings.accounts
+            && self.server.settings.project > 0
+            && !self.server.offline
+            && !self.server.is_guest()
+            && self.server.role() == Some(api_types::Role::Manager)
+    }
+
+    /// Ghi thêm vào view: ghi chú có hiện không, tô màu theo trạng thái lắp dựng.
+    fn capture_view_extras(&self, v: &mut SavedView) {
+        v.notes = Some(self.notes.visible);
+        v.site = Some(views::ViewSite { status: self.site.show_status, colors: self.site.colors });
+    }
+
+    /// Áp phần ghi thêm của view (view cũ không có thì giữ nguyên).
+    fn restore_view_extras(&mut self, v: &SavedView) {
+        if let Some(on) = v.notes {
+            self.notes.visible = on;
+        }
+        if let Some(s) = v.site {
+            self.site.show_status = s.status;
+            if s.status {
+                self.site.colors = s.colors;
+                self.site.sim = false;
+            }
+        }
+    }
+
+    /// Mở cửa sổ chia sẻ view (cần view đã lên server và quyền Quản lý dự án).
+    fn share_view(&mut self, server_id: Option<i64>, name: String) {
+        match server_id {
+            Some(id) => self.site.share_view = Some((id, name)),
+            None => self.notify(tr("View chưa lên server: chờ một chút rồi thử lại"), true),
+        }
+    }
+
+    /// Link `?share=…&view=…`: khi danh sách file và view của dự án đã có, mở đúng view đó.
+    fn share_view_tick(&mut self) {
+        let Some(sid) = self.server.pending_share_view else { return };
+        if !self.server.in_project || self.dir.files.is_empty() || self.pending_view.is_some() {
+            return;
+        }
+        let found = self.views.by_file.iter().find_map(|(k, l)| l.iter().find(|v| v.server_id == Some(sid)).map(|v| (k.clone(), v.uid)));
+        if let Some((k, uid)) = found {
+            self.server.pending_share_view = None;
+            self.open_view_files(k, uid);
         }
     }
 
@@ -2283,6 +2369,7 @@ impl ViewerApp {
         let Some(scene) = &mut self.scene else { return };
         let same_order = self.dir.key().as_deref() == Some(key.as_str());
         v.restore_mapped(&mut self.camera, &mut self.section, scene, &|i| views::remap_index(i, &now), same_order);
+        self.restore_view_extras(&v);
         self.notify(trf!("Đã mở view \"{}\"", v.name), false);
     }
 
@@ -2297,6 +2384,7 @@ impl ViewerApp {
                 let n = list.len() + 1;
                 let name = (n..).map(|k| format!("View {k}")).find(|nm| !list.iter().any(|v| &v.name == nm)).unwrap_or_default();
                 let mut v = SavedView::capture(name.clone(), &self.camera, self.section, scene);
+                self.capture_view_extras(&mut v);
                 v.thumb = self.render_thumb(&v, rs, ppp);
                 let uid = v.uid;
                 self.queue_view_image(&v, rs);
@@ -2306,8 +2394,14 @@ impl ViewerApp {
             }
             ViewAction::Restore(i) => {
                 let Some(scene) = &mut self.scene else { return };
-                if let Some(v) = self.views.by_file.get(&key).and_then(|l| l.get(i)) {
+                if let Some(v) = self.views.by_file.get(&key).and_then(|l| l.get(i)).cloned() {
                     v.restore(&mut self.camera, &mut self.section, scene);
+                    self.restore_view_extras(&v);
+                }
+            }
+            ViewAction::Share(i) => {
+                if let Some(v) = self.views.by_file.get(&key).and_then(|l| l.get(i)) {
+                    self.share_view(v.server_id, v.name.clone());
                 }
             }
             ViewAction::Thumb(i) => {
@@ -2330,6 +2424,7 @@ impl ViewerApp {
                     return self.notify(tr("Chỉ người tạo view hoặc người Sửa mới cập nhật được"), true);
                 }
                 let mut v = SavedView::capture(old.name.clone(), &self.camera, self.section, scene);
+                self.capture_view_extras(&mut v);
                 v.thumb = self.render_thumb(&v, rs, ppp);
                 (v.uid, v.server_id, v.author, v.author_id) = (old.uid, old.server_id, old.author.clone(), old.author_id);
                 self.queue_view_image(&v, rs);
@@ -2498,7 +2593,7 @@ impl ViewerApp {
             if can_mark {
                 let roots = self.selection_roots();
                 ui.menu_button(crate::icons::rich(tr("🏗 Trạng thái lắp dựng")), |ui| {
-                    erection_menu(ui, &self.site.date, roots, &mut site_cmd);
+                    erection_menu(ui, &self.site.date, self.site.colors, roots, &mut site_cmd);
                 });
             }
             ui.separator();
@@ -2540,7 +2635,7 @@ impl ViewerApp {
             item(ui, tr("📝 Thêm ghi chú…"), Cmd::AddNote(e, target.point));
             if can_mark {
                 ui.menu_button(crate::icons::rich(tr("🏗 Trạng thái lắp dựng")), |ui| {
-                    erection_menu(ui, &self.site.date, vec![e], &mut site_cmd);
+                    erection_menu(ui, &self.site.date, self.site.colors, vec![e], &mut site_cmd);
                 });
             }
             ui.separator();
@@ -3003,10 +3098,10 @@ impl ViewerApp {
 }
 
 /// Các mục của menu "Trạng thái lắp dựng" (ngày: ngày đang chọn trong tab Công trường).
-fn erection_menu(ui: &mut egui::Ui, date: &str, list: Vec<ifc_core::ElementIndex>, cmd: &mut Option<Cmd>) {
+fn erection_menu(ui: &mut egui::Ui, date: &str, colors: [[u8; 3]; 3], list: Vec<ifc_core::ElementIndex>, cmd: &mut Option<Cmd>) {
     ui.weak(trf!("Ngày {}", crate::site::show_date(date)));
     for s in api_types::Stage::ALL {
-        let c = crate::site::stage_color(s);
+        let c = colors[s as usize];
         if ui.button(egui::RichText::new(format!("● {}", tr(s.label()))).color(egui::Color32::from_rgb(c[0], c[1], c[2]))).clicked() {
             *cmd = Some(Cmd::Erection(list.clone(), Some(s)));
             ui.close();
@@ -3060,6 +3155,7 @@ impl eframe::App for ViewerApp {
         crate::company::company_window(self, ctx);
         crate::folder_access::folder_access_window(self, ctx);
         crate::members::members_window(self, ctx);
+        crate::site::share_view_window(self, ctx);
         crate::members::teams_window(self, ctx);
         crate::compare::compare_window(self, ctx);
         crate::history::history_window(self, ctx);
@@ -3096,6 +3192,7 @@ impl eframe::App for ViewerApp {
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, SETTINGS_KEY, &self.server.settings);
+        eframe::set_value(storage, RECENT_KEY, &self.recent_projects);
         eframe::set_value(storage, VIEWS_KEY, self.shared.local_views(&self.views));
         eframe::set_value(storage, EXPORT_KEY, &self.export.choice);
         if !self.layout_key.is_empty() {
@@ -3225,6 +3322,23 @@ pub(crate) fn decode_png(bytes: &[u8]) -> Result<egui::ColorImage, String> {
 
 
 impl ViewerApp {
+    /// Khoá "lần mở gần nhất" của dự án `id` (âm: dự án chỉ trong máy).
+    pub(crate) fn recent_key(&self, id: i64) -> String {
+        let user = self.server.me.as_ref().map(|m| m.user.username.as_str()).unwrap_or("");
+        format!("{}|{}|{}", self.server.settings.base_url, user, id)
+    }
+
+    /// Ghi lại lúc mở dự án `id`.
+    pub(crate) fn touch_recent(&mut self, id: i64) {
+        let k = self.recent_key(id);
+        self.recent_projects.insert(k, crate::bcf::now());
+    }
+
+    /// Lần mở gần nhất của dự án `id` (0: chưa mở trên máy / trình duyệt này).
+    pub(crate) fn last_opened(&self, id: i64) -> i64 {
+        self.recent_projects.get(&self.recent_key(id)).copied().unwrap_or(0)
+    }
+
     fn session_key(&self) -> Option<String> {
         let s = &self.server.settings;
         if !s.accounts || s.project == 0 {
@@ -3320,6 +3434,7 @@ impl ViewerApp {
     /// Mở một dự án trong máy: cảnh chỉ gồm các file của nó.
     pub(crate) fn open_local_project(&mut self, p: crate::store::LocalProject) {
         let Some(uid) = self.server.me.as_ref().map(|m| m.user.id) else { return };
+        self.touch_recent(-p.id);
         self.leave_scene();
         self.server.in_project = false;
         self.server.local_project = Some(p.clone());

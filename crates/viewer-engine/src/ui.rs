@@ -210,6 +210,17 @@ pub fn left_panel(app: &mut ViewerApp, root: &mut egui::Ui) {
                 } else {
                     Default::default()
                 };
+                // Con mắt "một phần": file đang hiện nhưng có cấu kiện bị ẩn.
+                app.dir.partial_files = match &app.scene {
+                    Some(scene) => app
+                        .dir
+                        .loaded()
+                        .filter(|f| f.visible)
+                        .filter(|f| f.part.as_ref().is_some_and(|p| scene.range_partly_hidden(&p.elements)))
+                        .map(|f| f.id)
+                        .collect(),
+                    None => Default::default(),
+                };
                 let actions = crate::directory::directory_ui(ui, &mut app.dir, &root, loading, can_delete);
                 app.dir_actions.extend(actions);
             }

@@ -252,7 +252,9 @@ fn signup_form(app: &mut ViewerApp, ui: &mut egui::Ui) {
 }
 
 /// Nhóm dự án theo chủ sở hữu, giữ thứ tự: Của tôi, các nhóm, của người khác.
-fn grouped<'a>(projects: &'a [ProjectInfo], me_name: &str, filter: &str) -> Vec<(String, Vec<&'a ProjectInfo>)> {
+/// Trong mỗi nhóm: dự án mở gần nhất lên đầu (`last`: lần mở gần nhất theo id), chưa mở thì
+/// giữ thứ tự server gửi.
+fn grouped<'a>(projects: &'a [ProjectInfo], me_name: &str, filter: &str, last: &dyn Fn(i64) -> i64) -> Vec<(String, Vec<&'a ProjectInfo>)> {
     let mut groups: Vec<(u8, String, Vec<&ProjectInfo>)> = Vec::new();
     for p in projects.iter().filter(|p| filter.is_empty() || p.name.to_lowercase().contains(filter) || p.owner.to_lowercase().contains(filter)) {
         let (rank, name) = match p.kind {
@@ -266,6 +268,9 @@ fn grouped<'a>(projects: &'a [ProjectInfo], me_name: &str, filter: &str) -> Vec<
         }
     }
     groups.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for g in &mut groups {
+        g.2.sort_by_key(|p| std::cmp::Reverse(last(p.id)));
+    }
     groups.into_iter().map(|(_, n, l)| (n, l)).collect()
 }
 
@@ -355,7 +360,7 @@ fn projects(app: &mut ViewerApp, ui: &mut egui::Ui) {
 
             let filter = app.server.project_filter.to_lowercase();
             let projects = app.server.projects.clone();
-            let groups = grouped(&projects, &me.user.display_name, &filter);
+            let groups = grouped(&projects, &me.user.display_name, &filter, &|id| app.last_opened(id));
             if projects.is_empty() {
                 ui.spinner();
             }
@@ -557,7 +562,8 @@ fn local_projects_ui(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me)
         return;
     }
     let base = app.server.settings.base_url.clone();
-    let list = app.store.local_projects(&base, me.user.id);
+    let mut list = app.store.local_projects(&base, me.user.id);
+    list.sort_by_key(|p| std::cmp::Reverse(app.last_opened(-p.id)));
     if list.is_empty() {
         return;
     }
@@ -764,6 +770,7 @@ fn new_project_form(app: &mut ViewerApp, ui: &mut egui::Ui, me: &api_types::Me) 
 impl ViewerApp {
     /// Mở dự án từ trang danh sách: vào viewer, tab Dự án hiện file của dự án.
     pub(crate) fn open_project(&mut self, id: i64) {
+        self.touch_recent(id);
         if self.server.local_project.is_some() {
             self.leave_scene();
         }

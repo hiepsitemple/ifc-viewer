@@ -64,11 +64,13 @@ pub struct Prefs {
     pub show_grid: bool,
     /// Chiếu song song (orthographic).
     pub ortho: bool,
+    /// Màu của đã chế tạo / đã giao / đã lắp (tab Công trường).
+    pub stage_colors: [[u8; 3]; 3],
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { ui_scale: 1.0, background: Background::Light, orbit_speed: 1.0, zoom_speed: 1.0, invert_zoom: false, reopen_last_project: false, lang: crate::i18n::Lang::En, select_assemblies: false, show_grid: true, ortho: false }
+        Self { ui_scale: 1.0, background: Background::Light, orbit_speed: 1.0, zoom_speed: 1.0, invert_zoom: false, reopen_last_project: false, lang: crate::i18n::Lang::En, select_assemblies: false, show_grid: true, ortho: false, stage_colors: crate::site::DEFAULT_STAGE_COLORS }
     }
 }
 

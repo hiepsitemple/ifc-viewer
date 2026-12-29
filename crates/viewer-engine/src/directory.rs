@@ -138,6 +138,16 @@ pub struct Directory {
     pub can_manage_access: bool,
     /// Thư mục có quyền đặt riêng (`0` = thư mục gốc), hiện biểu tượng khoá cho Quản lý dự án.
     pub locked: std::collections::HashSet<u64>,
+    /// File đang mở nhưng có cấu kiện bị ẩn (lọc, ẩn phần tử, cô lập): app cập nhật mỗi khung hình.
+    pub partial_files: std::collections::HashSet<u64>,
+}
+
+/// Trạng thái con mắt: hiện hết / hiện một phần / tắt hết.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Eye {
+    Full,
+    Partial,
+    Off,
 }
 
 /// Quyền của người đang xem trong dự án trên server.
@@ -182,6 +192,8 @@ impl Directory {
 pub enum DirAction {
     /// Bật/tắt hoặc xếp lại: áp lại phần bị ẩn vào cảnh.
     VisibilityChanged,
+    /// Hiện lại mọi cấu kiện bị ẩn của các file này (con mắt "một phần" được bấm).
+    ShowElements(Vec<u64>),
     /// Lưu file IFC ra máy (tải xuống).
     SaveAs(u64),
     /// Mở cửa sổ quyền truy cập của thư mục (`None` = gốc) và tên của nó.
@@ -365,6 +377,45 @@ impl Directory {
         f.part.is_some() && f.visible && self.folder_shown(f.folder)
     }
 
+    /// Con mắt của một file: tắt (chưa nạp / đang ẩn), một phần (có cấu kiện bị ẩn), hiện hết.
+    pub fn file_eye(&self, f: &ModelFile) -> Eye {
+        if !self.is_shown(f) {
+            Eye::Off
+        } else if self.partial_files.contains(&f.id) {
+            Eye::Partial
+        } else {
+            Eye::Full
+        }
+    }
+
+    /// Mọi file trong thư mục `folder` và các thư mục con (`None` = cả dự án).
+    pub fn files_under(&self, folder: Option<u64>) -> Vec<u64> {
+        let mut out = Vec::new();
+        let mut stack = vec![folder];
+        while let Some(p) = stack.pop() {
+            out.extend(self.files.iter().filter(|f| f.folder == p).map(|f| f.id));
+            stack.extend(self.folders.iter().filter(|f| f.parent == p).map(|f| Some(f.id)));
+        }
+        out
+    }
+
+    /// Con mắt của thư mục (`None` = gốc): hiện hết khi mọi file bên trong đã mở và hiện đủ,
+    /// tắt khi không file nào hiện, còn lại là một phần. Thư mục rỗng theo cờ của chính nó.
+    pub fn folder_eye(&self, folder: Option<u64>) -> Eye {
+        let ids = self.files_under(folder);
+        if ids.is_empty() {
+            return if self.folder_shown(folder) { Eye::Full } else { Eye::Off };
+        }
+        let eyes: Vec<Eye> = ids.iter().filter_map(|id| self.file(*id)).map(|f| self.file_eye(f)).collect();
+        if eyes.iter().all(|e| *e == Eye::Full) {
+            Eye::Full
+        } else if eyes.iter().all(|e| *e == Eye::Off) {
+            Eye::Off
+        } else {
+            Eye::Partial
+        }
+    }
+
     pub fn loaded(&self) -> impl Iterator<Item = &ModelFile> {
         self.files.iter().filter(|f| f.part.is_some())
     }
@@ -492,7 +543,6 @@ impl Directory {
 /// Lệnh thu thập khi vẽ, áp dụng sau (tránh mượn `Directory` hai lần).
 enum Cmd {
     ToggleFile(u64),
-    ToggleFolder(u64),
     StartRename(Item),
     CommitRename,
     CancelRename,
@@ -505,6 +555,8 @@ enum Cmd {
     /// Bấm tên file; `add`: giữ Ctrl (thêm / bỏ khỏi lựa chọn).
     ClickFile(u64, bool),
     Solo(u64),
+    /// Bấm con mắt thư mục (`None` = gốc).
+    EyeFolder(Option<u64>),
     Action(DirAction),
 }
 
@@ -607,6 +659,9 @@ fn root_block(
     let active = dir.active_folder.is_none();
     let header = ui.horizontal(|ui| {
         state.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
+        if eye(ui, dir.folder_eye(None)).clicked() {
+            cmds.push(Cmd::EyeFolder(None));
+        }
         let mut text = RichText::new(format!("{}  ({})", root.name, dir.files.len())).strong();
         if active && !dir.folders.is_empty() {
             text = text.color(Color32::from_rgb(30, 100, 200));
@@ -693,8 +748,8 @@ fn folder_block(
     let shown = dir.folder_shown(Some(folder.id));
     let header = ui.horizontal(|ui| {
         state.show_toggle_button(ui, egui::collapsing_header::paint_default_icon);
-        if eye(ui, folder.visible).clicked() {
-            cmds.push(Cmd::ToggleFolder(folder.id));
+        if eye(ui, dir.folder_eye(Some(folder.id))).clicked() {
+            cmds.push(Cmd::EyeFolder(Some(folder.id)));
         }
         if let Some(c) = folder.color {
             color_dot(ui, c);
@@ -803,7 +858,7 @@ fn file_row(
     ui.horizontal(|ui| {
         let loaded = f.part.is_some();
         if loaded {
-            if eye(ui, f.visible).clicked() {
+            if eye(ui, dir.file_eye(f)).clicked() {
                 cmds.push(Cmd::ToggleFile(f.id));
             }
         } else {
@@ -1054,10 +1109,26 @@ fn color_dot(ui: &mut egui::Ui, c: [u8; 3]) {
     ui.painter().circle(r.center(), 5.0, Color32::from_rgb(c[0], c[1], c[2]), egui::Stroke::new(1.0, Color32::from_gray(90)));
 }
 
-/// Nút con mắt bật/tắt.
-fn eye(ui: &mut egui::Ui, on: bool) -> egui::Response {
-    let text = if on { RichText::new("\u{E220}") } else { RichText::new("\u{E220}").color(Color32::from_gray(185)) };
-    ui.add(egui::Button::new(text).frame(false)).on_hover_text(if on { tr("Đang hiện – bấm để ẩn") } else { tr("Đang ẩn – bấm để hiện") })
+/// Nút con mắt: tô đậm (hiện hết), nửa đậm nửa xám (hiện một phần), xám (tắt).
+fn eye(ui: &mut egui::Ui, state: Eye) -> egui::Response {
+    let on = ui.visuals().text_color();
+    let off = Color32::from_gray(185);
+    let color = if state == Eye::Full { on } else { off };
+    let r = ui.add(egui::Button::new(RichText::new("\u{E220}").color(color)).frame(false));
+    if state == Eye::Partial && ui.is_rect_visible(r.rect) {
+        // Vẽ lại nửa trái bằng màu đậm.
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let g = ui.painter().layout_no_wrap("\u{E220}".into(), font, on);
+        let pos = r.rect.center() - g.size() / 2.0;
+        let mut half = r.rect;
+        half.max.x = r.rect.center().x;
+        ui.painter().with_clip_rect(half.intersect(ui.clip_rect())).galley(pos, g, on);
+    }
+    r.on_hover_text(match state {
+        Eye::Full => tr("Đang hiện – bấm để ẩn"),
+        Eye::Partial => tr("Đang hiện một phần – bấm để hiện hết"),
+        Eye::Off => tr("Đang ẩn – bấm để hiện"),
+    })
 }
 
 /// Áp các lệnh đã thu thập; trả về thao tác cho app.
@@ -1066,14 +1137,68 @@ fn apply(dir: &mut Directory, cmds: Vec<Cmd>) -> Vec<DirAction> {
     for cmd in cmds {
         match cmd {
             Cmd::ToggleFile(id) => {
-                if let Some(f) = dir.file_mut(id) {
+                let eye = dir.file(id).map(|f| dir.file_eye(f));
+                if eye == Some(Eye::Partial) {
+                    out.push(DirAction::ShowElements(vec![id]));
+                } else if let Some(f) = dir.file_mut(id) {
                     f.visible = !f.visible;
+                    // Bật file nằm trong thư mục đang tắt: bật luôn các thư mục chứa nó.
+                    if f.visible {
+                        let mut p = f.folder;
+                        while let Some(fid) = p {
+                            let Some(fo) = dir.folders.iter_mut().find(|x| x.id == fid) else { break };
+                            fo.visible = true;
+                            p = fo.parent;
+                        }
+                    }
                 }
                 out.push(DirAction::VisibilityChanged);
             }
-            Cmd::ToggleFolder(id) => {
-                if let Some(f) = dir.folders.iter_mut().find(|f| f.id == id) {
-                    f.visible = !f.visible;
+            Cmd::EyeFolder(folder) => {
+                let ids = dir.files_under(folder);
+                if dir.folder_eye(folder) == Eye::Full {
+                    // Tắt hết: tắt từng file (giữ cờ thư mục bật để bật lại từng file được).
+                    for id in &ids {
+                        if let Some(f) = dir.file_mut(*id) {
+                            f.visible = false;
+                        }
+                    }
+                    if ids.is_empty() {
+                        if let Some(fid) = folder {
+                            if let Some(fo) = dir.folders.iter_mut().find(|x| x.id == fid) {
+                                fo.visible = false;
+                            }
+                        }
+                    }
+                } else {
+                    // Hiện hết: bật thư mục (và thư mục cha, con), bật file, nạp file chưa mở,
+                    // hiện lại cấu kiện bị ẩn.
+                    let mut p = folder;
+                    while let Some(fid) = p {
+                        let Some(fo) = dir.folders.iter_mut().find(|x| x.id == fid) else { break };
+                        fo.visible = true;
+                        p = fo.parent;
+                    }
+                    let mut stack = vec![folder];
+                    while let Some(p) = stack.pop() {
+                        for fo in dir.folders.iter_mut().filter(|f| f.parent == p) {
+                            fo.visible = true;
+                            stack.push(Some(fo.id));
+                        }
+                    }
+                    let mut partial = Vec::new();
+                    for id in &ids {
+                        let Some(f) = dir.file_mut(*id) else { continue };
+                        f.visible = true;
+                        if f.part.is_none() {
+                            out.push(DirAction::Reload(*id));
+                        } else if dir.partial_files.contains(id) {
+                            partial.push(*id);
+                        }
+                    }
+                    if !partial.is_empty() {
+                        out.push(DirAction::ShowElements(partial));
+                    }
                 }
                 out.push(DirAction::VisibilityChanged);
             }

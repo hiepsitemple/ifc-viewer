@@ -20,13 +20,8 @@ use crate::scene::{Overlay, Scene};
 
 /// Màu theo giai đoạn: chưa có trạng thái, đã chế tạo, đã giao, đã lắp.
 pub const NONE_COLOR: [u8; 3] = [200, 200, 200];
-pub fn stage_color(s: Stage) -> [u8; 3] {
-    match s {
-        Stage::Fab => [240, 170, 30],
-        Stage::Del => [40, 120, 220],
-        Stage::Ere => [60, 170, 90],
-    }
-}
+/// Màu mặc định của đã chế tạo, đã giao, đã lắp (người dùng đổi được trong tab Công trường).
+pub const DEFAULT_STAGE_COLORS: [[u8; 3]; 3] = [[240, 170, 30], [40, 120, 220], [60, 170, 90]];
 
 /// Độ trong suốt (%) của cấu kiện chưa tới giai đoạn nào trong mô phỏng 4D.
 const FUTURE_GHOST: u8 = 88;
@@ -115,6 +110,10 @@ pub struct SiteState {
     pub date: String,
     /// Tô màu theo trạng thái.
     pub show_status: bool,
+    /// Màu của từng giai đoạn (theo `Stage as usize`).
+    pub colors: [[u8; 3]; 3],
+    /// Cửa sổ chia sẻ view đang mở: (id view trên server, tên view).
+    pub share_view: Option<(i64, String)>,
     /// Mô phỏng 4D.
     pub sim: bool,
     pub sim_day: i64,
@@ -127,7 +126,7 @@ pub struct SiteState {
     /// (rev, dấu hiệu cảnh) → trạng thái từng cấu kiện có hình.
     resolved: Option<((u64, usize), Vec<(ElementIndex, Days)>)>,
     /// Cấu hình đã áp lên lớp tạm của cảnh.
-    applied: Option<(u64, usize, bool, bool, i64, bool)>,
+    applied: Option<(u64, usize, bool, bool, i64, bool, [[u8; 3]; 3])>,
     /// Lớp tạm của cảnh đang là của công cụ này (không phải của So sánh).
     owns_overlay: bool,
     pub legend: Option<Legend>,
@@ -155,6 +154,8 @@ impl Default for SiteState {
             flush: Default::default(),
             date: today(),
             show_status: false,
+            colors: DEFAULT_STAGE_COLORS,
+            share_view: None,
             sim: false,
             sim_day: 0,
             playing: false,
@@ -233,6 +234,15 @@ impl SiteState {
         c
     }
 
+    pub fn with_colors(colors: [[u8; 3]; 3]) -> Self {
+        Self { colors, ..Default::default() }
+    }
+
+    /// Màu của giai đoạn `s`.
+    pub fn color(&self, s: Stage) -> [u8; 3] {
+        self.colors[s as usize]
+    }
+
     /// Khoảng ngày có đánh dấu (để chạy 4D).
     pub fn day_range(&self) -> Option<(i64, i64)> {
         let days = self.marks.values().flat_map(|m| Stage::ALL.map(|s| m.date(s).and_then(day_number))).flatten();
@@ -243,6 +253,7 @@ impl SiteState {
         let (sim, at, hide) = (self.sim, self.sim.then_some(self.sim_day), self.hide_future);
         let mut o = Overlay::default();
         let mut c = [0; 4];
+        let colors = self.colors;
         for &(e, d) in self.resolve(scene) {
             match stage_at(&d, at) {
                 None => {
@@ -261,7 +272,7 @@ impl SiteState {
                 }
                 Some(s) => {
                     c[s as usize + 1] += 1;
-                    o.colors.insert(e, stage_color(s));
+                    o.colors.insert(e, colors[s as usize]);
                 }
             }
         }
@@ -375,7 +386,7 @@ impl ViewerApp {
             self.site.legend = None;
             return;
         }
-        let key = (self.site.rev, scene_stamp(scene), self.site.show_status, self.site.sim, self.site.sim_day, self.site.hide_future);
+        let key = (self.site.rev, scene_stamp(scene), self.site.show_status, self.site.sim, self.site.sim_day, self.site.hide_future, self.site.colors);
         if self.site.applied == Some(key) && self.site.owns_overlay {
             return;
         }
@@ -386,7 +397,7 @@ impl ViewerApp {
         self.site.applied = Some(key);
         let mut rows = Vec::new();
         for s in Stage::ALL.into_iter().rev() {
-            rows.push((tr(s.label()).to_owned(), stage_color(s), c[s as usize + 1]));
+            rows.push((tr(s.label()).to_owned(), self.site.color(s), c[s as usize + 1]));
         }
         let none_label = if self.site.sim { tr("Chưa bắt đầu (mờ)") } else { tr("Chưa có trạng thái") };
         rows.push((none_label.to_owned(), NONE_COLOR, c[0]));
@@ -539,9 +550,21 @@ fn progress_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     for s in Stage::ALL.into_iter().rev() {
         // Đã lắp ⊂ đã giao ⊂ đã chế tạo: đếm dồn.
         let n: usize = (s as usize + 1..4).map(|i| c[i]).sum();
-        let col = stage_color(s);
+        let col = app.site.color(s);
         let col = Color32::from_rgb(col[0], col[1], col[2]);
         ui.horizontal(|ui| {
+            // Ô màu trước tên: bấm để chọn màu của giai đoạn.
+            let mut c = app.site.colors[s as usize];
+            if ui.color_edit_button_srgb(&mut c).on_hover_text(tr("Chọn màu")).changed() {
+                app.site.colors[s as usize] = c;
+                app.prefs.stage_colors = app.site.colors;
+            }
+            if app.site.colors[s as usize] != DEFAULT_STAGE_COLORS[s as usize]
+                && ui.small_button(crate::icons::rich("↺")).on_hover_text(tr("Về màu mặc định")).clicked()
+            {
+                app.site.colors[s as usize] = DEFAULT_STAGE_COLORS[s as usize];
+                app.prefs.stage_colors = app.site.colors;
+            }
             ui.label(tr(s.label()));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(RichText::new(format!("{n} / {total} · {:.0} %", pct(n) * 100.0)).small());
@@ -614,7 +637,7 @@ fn mark_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
     let mut chosen = None;
     ui.horizontal_wrapped(|ui| {
         for s in Stage::ALL {
-            let col = stage_color(s);
+            let col = app.site.color(s);
             let b = egui::Button::new(RichText::new(tr(s.label())).color(Color32::WHITE)).fill(Color32::from_rgb(col[0], col[1], col[2]));
             if ui.add(b).clicked() {
                 chosen = Some(Some(s));
@@ -735,6 +758,65 @@ pub fn shares_ui(app: &mut ViewerApp, ui: &mut egui::Ui) {
             }
         });
     });
+}
+
+/// Cửa sổ "Chia sẻ view": link xem chỉ đọc của dự án, mở thẳng view đã chọn.
+pub fn share_view_window(app: &mut ViewerApp, ctx: &egui::Context) {
+    let Some((view_id, name)) = app.site.share_view.clone() else { return };
+    let Some(project) = app.site_project() else {
+        app.site.share_view = None;
+        return;
+    };
+    if app.site.shares_asked != project {
+        app.site.shares_asked = project;
+        app.io.list_shares(&app.server.settings, project);
+    }
+    let mut open = true;
+    egui::Window::new(crate::icons::rich(tr("🔗 Chia sẻ view")))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(false)
+        .default_width(380.0)
+        .show(ctx, |ui| {
+            ui.label(RichText::new(&name).strong());
+            hint(ui, tr("Người nhận mở link là vào thẳng view này, không cần tài khoản. Link xem chỉ đọc cả dự án (mô hình, view, ghi chú), không sửa được gì; hết hạn thì thôi dùng được."));
+            let links = app.site.shares.as_ref().filter(|(p, _)| *p == project).map(|(_, l)| l.clone()).unwrap_or_default();
+            let base = app.server.settings.base_url.trim_end_matches('/').to_owned();
+            let now = crate::bcf::now();
+            for l in links.iter().filter(|l| l.expires > now) {
+                ui.horizontal(|ui| {
+                    let label = if l.label.is_empty() { tr("(không tên)").to_owned() } else { l.label.clone() };
+                    ui.label(label);
+                    let left = ((l.expires - now) as f64 / 86_400.0).ceil().max(0.0);
+                    ui.weak(trf!("còn {} ngày", left));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button(crate::icons::rich(tr("📋 Chép link view"))).clicked() {
+                            ui.ctx().copy_text(format!("{base}/?{}={}&view={view_id}", api_types::SHARE_QUERY, l.token));
+                            app.notify(tr("Đã chép link vào bộ nhớ tạm").to_owned(), false);
+                        }
+                    });
+                });
+            }
+            if links.iter().all(|l| l.expires <= now) {
+                hint(ui, tr("Chưa có link nào: tạo một link bên dưới."));
+            }
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::TextEdit::singleline(&mut app.site.share_label).desired_width(140.0).hint_text(tr("Gửi cho ai (tuỳ chọn)")));
+                egui::ComboBox::from_id_salt("share-view-days").selected_text(trf!("{} ngày", app.site.share_days)).show_ui(ui, |ui| {
+                    for d in [1u32, 7, 30, 90, 365] {
+                        ui.selectable_value(&mut app.site.share_days, d, trf!("{} ngày", d));
+                    }
+                });
+                if ui.button(crate::icons::rich(tr("➕ Tạo link"))).clicked() {
+                    let label = std::mem::take(&mut app.site.share_label);
+                    app.io.create_share(&app.server.settings, project, &label, app.site.share_days);
+                }
+            });
+        });
+    if !open {
+        app.site.share_view = None;
+    }
 }
 
 // ---------------------------------------------------------------------------

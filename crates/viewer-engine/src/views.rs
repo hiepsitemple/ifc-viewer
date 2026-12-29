@@ -81,11 +81,26 @@ pub struct SavedView {
     /// các file của view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<String>,
+    /// Ghi chú có đang hiện lúc lưu view không (view cũ: không có, giữ nguyên khi mở).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<bool>,
+    /// Tô màu theo trạng thái lắp dựng lúc lưu view (view cũ: không có, giữ nguyên khi mở).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub site: Option<ViewSite>,
     /// Ảnh thu nhỏ trên GPU (không lưu; vẽ lại khi cần).
     #[serde(skip)]
     pub thumb: Option<egui::TextureId>,
     #[serde(skip)]
     pub thumb_failed: bool,
+}
+
+/// Trạng thái tab Công trường lưu kèm view.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ViewSite {
+    /// Đang tô màu theo trạng thái.
+    pub status: bool,
+    /// Màu đã chế tạo / đã giao / đã lắp lúc lưu.
+    pub colors: [[u8; 3]; 3],
 }
 
 impl SavedView {
@@ -103,6 +118,8 @@ impl SavedView {
             author: None,
             author_id: None,
             image: None,
+            notes: None,
+            site: None,
             thumb: None,
             thumb_failed: false,
         };
@@ -194,6 +211,8 @@ pub enum ViewAction {
     ProjectImage(usize),
     /// Vẽ ảnh thu nhỏ còn thiếu của view `i`.
     Thumb(usize),
+    /// Mở cửa sổ chia sẻ view `i` (link xem không cần tài khoản).
+    Share(usize),
 }
 
 /// Trạng thái tạm của dải (đang đổi tên…).
@@ -203,7 +222,7 @@ pub struct StripState {
 }
 
 /// Vẽ dải view trong vùng `rect` (đáy khung 3D). Trả về thao tác nếu có.
-pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState, can_set_project_image: bool) -> Option<ViewAction> {
+pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState, can_set_project_image: bool, can_share: bool) -> Option<ViewAction> {
     let mut action = None;
     if ui
         .button(crate::icons::rich(tr("📷 Lưu view hiện tại")))
@@ -223,7 +242,7 @@ pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState, 
     let cols = if avail >= 2.0 * 150.0 + 8.0 { 2 } else { 1 };
     let w = ((avail - 8.0 * (cols as f32 - 1.0)) / cols as f32).clamp(110.0, 260.0);
     let size = Vec2::new(w, w * THUMB.y / THUMB.x);
-    egui::ScrollArea::vertical().auto_shrink([false; 2]).id_salt("saved-views").show(ui, |ui| {
+    ui.scope(|ui| {
         egui::Grid::new("saved-views-grid").spacing([8.0, 8.0]).show(ui, |ui| {
             for (i, v) in views.iter().enumerate() {
                 ui.vertical(|ui| {
@@ -252,6 +271,10 @@ pub fn panel_ui(ui: &mut egui::Ui, views: &[SavedView], state: &mut StripState, 
                                 .clicked()
                         {
                             action = Some(ViewAction::ProjectImage(i));
+                            ui.close();
+                        }
+                        if can_share && ui.button(crate::icons::rich(tr("🔗 Chia sẻ view…"))).clicked() {
+                            action = Some(ViewAction::Share(i));
                             ui.close();
                         }
                         if ui.button(crate::icons::rich(tr("🗑 Xoá"))).clicked() {
