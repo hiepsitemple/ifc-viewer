@@ -156,6 +156,7 @@ impl ViewerApp {
     pub(super) fn capture_view_extras(&self, v: &mut SavedView) {
         v.notes = Some(self.notes.visible);
         v.site = Some(views::ViewSite { status: self.site.show_status, colors: self.site.colors });
+        v.off_files = Some(self.dir.off_files());
     }
 
     /// Áp phần ghi thêm của view. View cũ không ghi ghi chú: giữ nguyên; không ghi tô màu trạng
@@ -173,6 +174,12 @@ impl ViewerApp {
                 }
             }
             None => self.site.show_status = false,
+        }
+        // Con mắt trong Directory như lúc lưu (view cũ: bật mọi file của view).
+        self.dir.apply_off_files(v.off_files.as_deref().unwrap_or_default());
+        if let Some(scene) = &mut self.scene {
+            scene.hidden_ranges = self.dir.hidden_ranges();
+            scene.touch();
         }
     }
 
@@ -296,8 +303,7 @@ impl ViewerApp {
         self.pending_view = None;
         let Some(v) = self.views.by_file.get(&key).and_then(|l| l.iter().find(|v| v.uid == uid)).cloned() else { return };
         let Some(scene) = &mut self.scene else { return };
-        let same_order = self.dir.key().as_deref() == Some(key.as_str());
-        v.restore_mapped(&mut self.camera, &mut self.section, scene, &|i| views::remap_index(i, &now), same_order);
+        v.restore_mapped(&mut self.camera, &mut self.section, scene, &|i| views::remap_index(i, &now));
         self.restore_view_extras(&v);
         self.notify(trf!("Đã mở view \"{}\"", v.name), false);
     }
@@ -313,6 +319,8 @@ impl ViewerApp {
                 let n = list.len() + 1;
                 let name = (n..).map(|k| format!("View {k}")).find(|nm| !list.iter().any(|v| &v.name == nm)).unwrap_or_default();
                 let mut v = SavedView::capture(name.clone(), &self.camera, self.section, scene);
+                let ranges = self.dir.key_ranges();
+                v.map_indices(&|i| views::to_key_index(i, &ranges));
                 self.capture_view_extras(&mut v);
                 v.thumb = self.render_thumb(&v, rs, ppp);
                 let uid = v.uid;
@@ -324,7 +332,8 @@ impl ViewerApp {
             ViewAction::Restore(i) => {
                 let Some(scene) = &mut self.scene else { return };
                 if let Some(v) = self.views.by_file.get(&key).and_then(|l| l.get(i)).cloned() {
-                    v.restore(&mut self.camera, &mut self.section, scene);
+                    let ranges = self.dir.key_ranges();
+                    v.restore_mapped(&mut self.camera, &mut self.section, scene, &|i| views::remap_index(i, &ranges));
                     self.restore_view_extras(&v);
                 }
             }
@@ -353,6 +362,8 @@ impl ViewerApp {
                     return self.notify(tr("Chỉ người tạo view hoặc người Sửa mới cập nhật được"), true);
                 }
                 let mut v = SavedView::capture(old.name.clone(), &self.camera, self.section, scene);
+                let ranges = self.dir.key_ranges();
+                v.map_indices(&|i| views::to_key_index(i, &ranges));
                 self.capture_view_extras(&mut v);
                 v.thumb = self.render_thumb(&v, rs, ppp);
                 (v.uid, v.server_id, v.author, v.author_id) = (old.uid, old.server_id, old.author.clone(), old.author_id);
@@ -405,11 +416,12 @@ impl ViewerApp {
 
     /// Chụp view `v` thành ảnh (đọc từ GPU về), cho ảnh đại diện dự án.
     pub(super) fn capture_view(&mut self, v: &SavedView, rs: Option<&egui_wgpu::RenderState>, size: [u32; 2]) -> Option<crate::gpu::Capture> {
+        let ranges = self.dir.key_ranges();
         let (Some(gpu), Some(rs), Some(scene)) = (&mut self.gpu, rs, &mut self.scene) else { return None };
         let current = SavedView::capture(String::new(), &self.camera, self.section, scene);
         let mut cam = self.camera.clone();
         let mut section = self.section;
-        v.restore(&mut cam, &mut section, scene);
+        v.restore_mapped(&mut cam, &mut section, scene, &|i| views::remap_index(i, &ranges));
         if let Some(state) = scene.take_state_update() {
             gpu.write_state(&rs.queue, &state);
         }
@@ -469,11 +481,12 @@ impl ViewerApp {
 
     /// Vẽ ảnh thu nhỏ cho view `v`: tạm áp trạng thái ẩn/hiện của view, vẽ, rồi trả lại như cũ.
     pub(super) fn render_thumb(&mut self, v: &SavedView, rs: Option<&egui_wgpu::RenderState>, ppp: f32) -> Option<egui::TextureId> {
+        let ranges = self.dir.key_ranges();
         let (Some(gpu), Some(rs), Some(scene)) = (&mut self.gpu, rs, &mut self.scene) else { return None };
         let current = SavedView::capture(String::new(), &self.camera, self.section, scene);
         let mut cam = self.camera.clone();
         let mut section = self.section;
-        v.restore(&mut cam, &mut section, scene);
+        v.restore_mapped(&mut cam, &mut section, scene, &|i| views::remap_index(i, &ranges));
         // View không tô màu theo trạng thái: vẽ ảnh với màu gốc (bỏ tạm lớp tô màu đang bật).
         let view_status = v.site.is_some_and(|s| s.status);
         let saved_overlay = if view_status { None } else { scene.take_layer(crate::scene::Layer::Site) };

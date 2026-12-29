@@ -97,10 +97,15 @@ IFC_DATA_DIR=./data IFC_WEB_DIR=crates/viewer-app/dist cargo run -p server --rel
 | `IFC_BIND` / `IFC_PORT` | `0.0.0.0` / `8080` | Địa chỉ lắng nghe |
 | `IFC_AUTH_TOKEN` | *(trống)* | Đặt giá trị thì API yêu cầu `Authorization: Bearer …` hoặc `?token=` |
 | `IFC_ADMIN_USER` / `IFC_ADMIN_PASSWORD` | *(trống)* | Bật tài khoản; tạo admin này ở lần chạy đầu (mật khẩu ≥ 8 ký tự) |
-| `IFC_ALLOW_SIGNUP` | `false` | Cho người dùng tự tạo tài khoản miễn phí trên trang đăng nhập (tối đa 3 tài khoản / IP / giờ) |
+| `IFC_ALLOW_SIGNUP` | `false` | Cho người dùng tự tạo tài khoản miễn phí trên trang đăng nhập |
+| `IFC_SIGNUPS_PER_HOUR` | `10` | Số tài khoản một IP được tự tạo mỗi giờ (chống spam) |
+| `IFC_TRUST_PROXY` | `false` | Server nằm sau Cloudflare Tunnel / reverse proxy: đọc IP thật của người dùng từ `CF-Connecting-IP` (rồi `X-Forwarded-For`). Chỉ bật khi có proxy, nếu không ai cũng giả được IP |
+| `IFC_TRUSTED_PROXIES` | *(trống)* | Chỉ tin header IP khi kết nối đến từ các IP / dải CIDR này, cách nhau dấu phẩy (vd. IP của `cloudflared`). Trống = tin mọi kết nối khi đã bật `IFC_TRUST_PROXY` |
 | `IFC_FREE_PROJECTS` | `5` | Số dự án tối đa của tài khoản miễn phí (tính cả dự án trên server lẫn dự án chỉ trong máy) |
 | `IFC_STRIPE_PAYMENT_LINK` | *(trống)* | Link thanh toán Stripe (Payment Link) cho nút *Nâng cấp Pro* |
 | `IFC_STRIPE_WEBHOOK_SECRET` | *(trống)* | Khoá ký webhook Stripe (`whsec_…`) để tự bật / tắt Pro |
+
+Chống dò mật khẩu: đăng nhập sai 5 lần trong 15 phút thì cặp *IP + tên đăng nhập* đó bị chặn 15 phút (người khác cùng văn phòng vẫn vào được). Thêm hai ngưỡng rộng hơn: 100 lần sai / IP và 50 lần sai / tên đăng nhập trên mọi IP.
 | `IFC_ENABLE_UPLOAD` | `true` | Cho phép tải file lên |
 | `IFC_MAX_UPLOAD_MB` | `2048` | Giới hạn kích thước file tải lên |
 | `IFC_WORKERS` | `2` | Số luồng tokio (DS218+ có 2 nhân) |

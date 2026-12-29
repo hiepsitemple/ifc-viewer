@@ -6,13 +6,22 @@ impl ViewerApp {
     pub(super) fn handle_io(&mut self, ctx: &egui::Context) {
         while let Ok(ev) = self.io_rx.try_recv() {
             match ev {
-                IoEvent::FileOpened { name, bytes, remote, add, folder } => {
+                IoEvent::FileOpened { name, bytes, remote, add, folder, geo_missing } => {
                     self.server.busy = false;
                     if let Some(key) = &remote {
+                        self.downloads = self.downloads.saturating_sub(1);
                         self.server.status.clear();
                         self.keep_remote_copy(key, &bytes);
                     }
-                    self.open_bytes(name, bytes, remote, add, folder, ctx);
+                    let p = PendingLoad { name, bytes: Arc::new(bytes), remote, add, folder, cached: None, geo_missing };
+                    self.enqueue(p, ctx);
+                }
+                IoEvent::GeometryOpened { name, bytes, size, remote, add, folder } => {
+                    self.server.busy = false;
+                    self.downloads = self.downloads.saturating_sub(1);
+                    self.server.status.clear();
+                    let p = PendingLoad { name, bytes: Arc::new(bytes), remote: Some(remote), add, folder, cached: Some(size), geo_missing: false };
+                    self.enqueue(p, ctx);
                 }
                 IoEvent::UploadPicked { name, bytes, folder } => {
                     let folder = folder.or(self.dir.active_folder);
@@ -424,6 +433,12 @@ impl ViewerApp {
                 IoEvent::DataUploaded { key, result } => self.on_data_uploaded(key, result),
                 IoEvent::Error(e) => {
                     self.server.busy = false;
+                    self.pending_compare = None;
+                    self.notify(e, true);
+                }
+                IoEvent::DownloadFailed(e) => {
+                    self.downloads = self.downloads.saturating_sub(1);
+                    self.server.busy = self.downloads > 0;
                     self.pending_compare = None;
                     self.notify(e, true);
                 }

@@ -112,6 +112,12 @@ pub struct GeometryShared {
 }
 
 impl GeometryShared {
+    /// Chuẩn bị từ nội dung file khi chưa có chỉ mục (worker dựng hình: không cần phân tích
+    /// thuộc tính, chỉ cần chỉ mục bản ghi + lỗ mở + màu).
+    pub fn from_content(content: &[u8]) -> Self {
+        Self::prepare(content, Arc::new(ifc_lite_core::build_entity_index(content)))
+    }
+
     pub fn prepare(content: &[u8], index: Arc<EntityIndex>) -> Self {
         let mut decoder = EntityDecoder::with_arc_index(content, index.clone());
         let voids = ifc_lite_geometry::void_index_from_content(content, &mut decoder);
@@ -187,8 +193,12 @@ impl Accumulator {
 
     /// Gộp một bộ đệm khác (cùng gốc) vào bộ này.
     pub fn merge(&mut self, other: Accumulator) {
+        self.merge_geometry(other.geom);
+    }
+
+    /// Gộp hình đã dựng ở nơi khác (luồng / worker khác, cùng gốc toạ độ) vào bộ này.
+    pub fn merge_geometry(&mut self, o: ModelGeometry) {
         let base = self.geom.vertices.len() as u32;
-        let o = other.geom;
         let (ob, tb) = (self.geom.opaque_indices.len() as u32, self.geom.transparent_indices.len() as u32);
         self.geom.ranges.extend(o.ranges.iter().map(|r| MeshRange {
             start: r.start + if r.transparent { tb } else { ob },

@@ -36,6 +36,21 @@ Không nên mở thẳng cổng 8080 ra internet. Dùng Reverse Proxy của DSM:
 
 > Tải file IFC lớn lên qua Reverse Proxy: DSM mặc định không giới hạn kích thước body, nhưng nếu gặp lỗi 413 thì kiểm tra lại cấu hình proxy.
 
+### Qua Cloudflare Tunnel (cloudflared)
+
+Nếu đã có tunnel: thêm một *Public Hostname* (vd. `ifc.ten-mien.com`) trỏ tới `http://<ip-nas>:8080`. Không cần Reverse Proxy của DSM.
+
+Qua tunnel, mọi kết nối tới server đều đến từ `cloudflared`, nên server thấy mọi người dùng chung một IP. Để chống dò mật khẩu theo đúng người dùng, bật đọc IP thật trong compose:
+
+```yaml
+      IFC_TRUST_PROXY: "true"
+      IFC_TRUSTED_PROXIES: "172.16.0.0/12"   # dải mạng Docker; hoặc đúng IP của cloudflared
+```
+
+- Tìm IP của `cloudflared`: đăng nhập một lần qua tên miền, rồi xem **Log** của container `ifc-viewer`. Dòng `đăng nhập` có `peer=…` là địa chỉ của `cloudflared`, còn `ip=…` là IP thật của người dùng.
+- Khi đặt `IFC_TRUSTED_PROXIES`, chỉ kết nối từ các địa chỉ đó mới được tin header `CF-Connecting-IP`. Người trong mạng LAN vào thẳng `http://<ip-nas>:8080` vẫn bị tính theo IP thật của máy họ, không giả được IP.
+- Cloudflare giới hạn mỗi request 100 MB: file IFC lớn hơn nên tải lên trong mạng LAN.
+
 ## 4. Cập nhật phiên bản mới
 
 **Tự động (mặc định):** `docker-compose.yml` có sẵn container **Watchtower** (`ifc-viewer-watchtower`). Mỗi đêm lúc 3:00 nó kiểm tra `ghcr.io/hiepsitemple/ifc-viewer:stable`; có bản mới thì tải về, khởi động lại `ifc-viewer` với cấu hình cũ và xoá image cũ. Dữ liệu trong thư mục `data` (file IFC, tài khoản) không bị ảnh hưởng.

@@ -2,22 +2,21 @@
 
 use super::*;
 
-/// Số tài khoản tối đa một IP tự tạo trong cửa sổ 15 phút (chống spam).
-const MAX_SIGNUPS_PER_IP: u32 = 3;
-
 pub async fn signup(State(app): State<AppState>, req: Request) -> Result<Response, AppError> {
     let db = db(&app)?;
     if !app.cfg.signup {
         return Err(AppError::new(StatusCode::FORBIDDEN, "server không cho tự tạo tài khoản: liên hệ quản trị viên"));
     }
-    let ip: Option<IpAddr> = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+    let ip = client_ip(&app.cfg, &req);
     let https = is_https(req.headers());
     let bytes = axum::body::to_bytes(req.into_body(), 16 * 1024)
         .await
         .map_err(|_| AppError::new(StatusCode::BAD_REQUEST, "yêu cầu quá lớn"))?;
     let body: SignupRequest = serde_json::from_slice(&bytes).map_err(|_| AppError::new(StatusCode::BAD_REQUEST, "dữ liệu không hợp lệ"))?;
     let ip_key = ip.map(|i| format!("signup:{i}"));
-    if let Some(secs) = ip_key.as_deref().and_then(|k| app.limiter.blocked(k, MAX_SIGNUPS_PER_IP)) {
+    // Số tài khoản một IP tự tạo mỗi giờ (`IFC_SIGNUPS_PER_HOUR`, chống spam).
+    let max = app.cfg.signups_per_hour.max(1);
+    if let Some(secs) = ip_key.as_deref().and_then(|k| app.limiter.blocked_for(k, max, SIGNUP_WINDOW_SECS)) {
         return Err(AppError::new(
             StatusCode::TOO_MANY_REQUESTS,
             format!("tạo quá nhiều tài khoản, thử lại sau {} phút", (secs + 59) / 60),
@@ -37,7 +36,7 @@ pub async fn signup(State(app): State<AppState>, req: Request) -> Result<Respons
         db.set_email(user.id, Some(&email))?;
     }
     if let Some(k) = &ip_key {
-        app.limiter.fail(k);
+        app.limiter.fail_for(k, SIGNUP_WINDOW_SECS);
     }
     let token = db.create_session(user.id)?;
     tracing::info!(user = %user.username, ip = ?ip, "tự tạo tài khoản");

@@ -1,6 +1,6 @@
 //! Cấu hình server, đọc từ biến môi trường (hợp với docker-compose).
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 #[derive(Clone)]
@@ -31,6 +31,56 @@ pub struct Config {
     pub stripe_payment_link: Option<String>,
     /// Khoá ký webhook của Stripe (`whsec_…`). Env: `IFC_STRIPE_WEBHOOK_SECRET`.
     pub stripe_webhook_secret: Option<String>,
+    /// Đọc IP thật của người dùng từ header do proxy gửi kèm (`CF-Connecting-IP`, rồi
+    /// `X-Forwarded-For`). Env: `IFC_TRUST_PROXY` (mặc định `false`): chỉ bật khi server nằm sau
+    /// proxy (Cloudflare Tunnel, reverse proxy), nếu không ai cũng giả được IP.
+    pub trust_proxy: bool,
+    /// Chỉ tin header IP khi kết nối đến từ các địa chỉ / dải này (vd. IP của container
+    /// `cloudflared`). Env: `IFC_TRUSTED_PROXIES`, danh sách cách nhau bởi dấu phẩy, mỗi mục là
+    /// IP hoặc dải CIDR (`172.16.0.0/12`). Rỗng = tin mọi kết nối (khi đã bật `IFC_TRUST_PROXY`).
+    pub trusted_proxies: Vec<IpNet>,
+    /// Số tài khoản một IP được tự tạo mỗi giờ. Env: `IFC_SIGNUPS_PER_HOUR` (mặc định `10`).
+    pub signups_per_hour: u32,
+}
+
+/// Một IP hoặc dải CIDR.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IpNet {
+    pub addr: IpAddr,
+    pub prefix: u8,
+}
+
+impl IpNet {
+    pub fn parse(s: &str) -> anyhow::Result<Self> {
+        let s = s.trim();
+        let (a, p) = s.split_once('/').map_or((s, None), |(a, p)| (a, Some(p)));
+        let addr: IpAddr = a.parse().map_err(|_| anyhow::anyhow!("IFC_TRUSTED_PROXIES: \"{s}\" không phải IP / CIDR"))?;
+        let max = if addr.is_ipv4() { 32 } else { 128 };
+        let prefix = match p {
+            Some(p) => p.parse::<u8>().ok().filter(|&p| p <= max).ok_or_else(|| anyhow::anyhow!("IFC_TRUSTED_PROXIES: \"{s}\" sai độ dài dải"))?,
+            None => max,
+        };
+        Ok(Self { addr, prefix })
+    }
+
+    pub fn contains(&self, ip: IpAddr) -> bool {
+        // So IPv4 bọc trong IPv6 (::ffff:a.b.c.d) như IPv4.
+        let ip = match ip {
+            IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(ip),
+            v4 => v4,
+        };
+        match (self.addr, ip) {
+            (IpAddr::V4(n), IpAddr::V4(i)) => {
+                let mask = if self.prefix == 0 { 0 } else { u32::MAX << (32 - self.prefix as u32) };
+                u32::from(n) & mask == u32::from(i) & mask
+            }
+            (IpAddr::V6(n), IpAddr::V6(i)) => {
+                let mask = if self.prefix == 0 { 0 } else { u128::MAX << (128 - self.prefix as u32) };
+                u128::from(n) & mask == u128::from(i) & mask
+            }
+            _ => false,
+        }
+    }
 }
 
 impl Config {
@@ -58,6 +108,12 @@ impl Config {
             free_projects: get("IFC_FREE_PROJECTS").map(|v| v.parse()).transpose()?.unwrap_or(5),
             stripe_payment_link: get("IFC_STRIPE_PAYMENT_LINK"),
             stripe_webhook_secret: get("IFC_STRIPE_WEBHOOK_SECRET"),
+            trust_proxy: get("IFC_TRUST_PROXY").map(|v| parse_bool(&v)).unwrap_or(false),
+            trusted_proxies: get("IFC_TRUSTED_PROXIES")
+                .map(|v| v.split(',').filter(|s| !s.trim().is_empty()).map(IpNet::parse).collect::<anyhow::Result<Vec<_>>>())
+                .transpose()?
+                .unwrap_or_default(),
+            signups_per_hour: get("IFC_SIGNUPS_PER_HOUR").map(|v| v.parse()).transpose()?.unwrap_or(10),
         })
     }
 }

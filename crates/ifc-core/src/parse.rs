@@ -119,31 +119,53 @@ pub fn parse_model(content: &[u8]) -> Result<ParsedModel, Error> {
     }
 
     // ---- 4. Property Set & Type ----
-    let mut pset_memo: FxHashMap<(u32, bool), Option<u32>> = FxHashMap::default();
+    // Đọc các quan hệ trước, rồi decode mọi Pset (phần tốn thời gian) song song, cuối cùng gán
+    // theo đúng thứ tự gặp đầu tiên: kết quả giống hệt khi chạy một luồng.
+    let mut prop_rels: Vec<(Vec<ElementIndex>, Vec<u32>)> = Vec::new();
     for &(start, end) in &by_props {
         let Ok(rel) = decoder.decode_at(start, end) else { continue };
         let targets: Vec<ElementIndex> = refs(&rel, 4).into_iter().filter_map(|id| model.by_express_id(id)).collect();
-        if targets.is_empty() {
-            continue;
+        if !targets.is_empty() {
+            prop_rels.push((targets, refs(&rel, 5)));
         }
-        for pset_id in refs(&rel, 5) {
-            if let Some(p) = intern_pset(&mut decoder, &mut model, &mut pset_memo, pset_id, false) {
+    }
+    let mut type_rels: Vec<(TypeObject, Vec<u32>, Vec<u32>)> = Vec::new();
+    for &(start, end) in &by_type {
+        let Ok(rel) = decoder.decode_at(start, end) else { continue };
+        let Some(type_id) = rel.get_ref(5) else { continue };
+        let Ok(ty) = decoder.decode_by_id(type_id) else { continue };
+        let type_object = TypeObject { express_id: type_id, ifc_type: ty.ifc_type.name().to_owned(), name: text(&ty, 2) };
+        type_rels.push((type_object, refs(&ty, 5), refs(&rel, 4)));
+    }
+    let mut order: Vec<(u32, bool)> = Vec::new();
+    let mut seen: rustc_hash::FxHashSet<(u32, bool)> = Default::default();
+    let keys = prop_rels.iter().flat_map(|(_, ids)| ids.iter().map(|&id| (id, false)));
+    for key in keys.chain(type_rels.iter().flat_map(|(_, ids, _)| ids.iter().map(|&id| (id, true)))) {
+        if seen.insert(key) {
+            order.push(key);
+        }
+    }
+    let decoded = par_decode(content, &index, &order, |d, &(id, from_type)| decode_pset(d, id, from_type));
+    let mut pset_memo: FxHashMap<(u32, bool), Option<u32>> = FxHashMap::default();
+    for (key, pset) in order.into_iter().zip(decoded) {
+        let idx = pset.map(|p| {
+            model.property_sets.push(p);
+            (model.property_sets.len() - 1) as u32
+        });
+        pset_memo.insert(key, idx);
+    }
+    for (targets, ids) in prop_rels {
+        for id in ids {
+            if let Some(p) = pset_memo[&(id, false)] {
                 for &t in &targets {
                     model.elements[t as usize].property_sets.push(p);
                 }
             }
         }
     }
-    for &(start, end) in &by_type {
-        let Ok(rel) = decoder.decode_at(start, end) else { continue };
-        let Some(type_id) = rel.get_ref(5) else { continue };
-        let Ok(ty) = decoder.decode_by_id(type_id) else { continue };
-        let type_object = TypeObject { express_id: type_id, ifc_type: ty.ifc_type.name().to_owned(), name: text(&ty, 2) };
-        let type_psets: Vec<u32> = refs(&ty, 5)
-            .into_iter()
-            .filter_map(|id| intern_pset(&mut decoder, &mut model, &mut pset_memo, id, true))
-            .collect();
-        for id in refs(&rel, 4) {
+    for (type_object, ids, targets) in type_rels {
+        let type_psets: Vec<u32> = ids.iter().filter_map(|&id| pset_memo[&(id, true)]).collect();
+        for id in targets {
             if let Some(t) = model.by_express_id(id) {
                 let el = &mut model.elements[t as usize];
                 el.type_object = Some(type_object.clone());
@@ -182,7 +204,7 @@ pub fn parse_model(content: &[u8]) -> Result<ParsedModel, Error> {
 
     // ---- 6. Profile theo hình học (Tekla, …: tên tiết diện nằm trong IfcProfileDef của
     // hình khối, không trong vật liệu) → thêm "Profile" vào nhóm "Material (IFC)". ----
-    add_geometry_profiles(&mut decoder, &mut model);
+    add_geometry_profiles(content, &index, &mut model);
 
     finish_tree(&mut model);
     Ok(ParsedModel { model, jobs, index })
@@ -216,23 +238,23 @@ fn decode_element(e: &DecodedEntity) -> Element {
     }
 }
 
-/// Decode một Pset/Qto (một lần, dùng chung giữa các phần tử).
-fn intern_pset(
-    decoder: &mut EntityDecoder,
-    model: &mut IfcModel,
-    memo: &mut FxHashMap<(u32, bool), Option<u32>>,
-    id: u32,
-    from_type: bool,
-) -> Option<u32> {
-    if let Some(r) = memo.get(&(id, from_type)) {
-        return *r;
-    }
-    let result = decode_pset(decoder, id, from_type).map(|pset| {
-        model.property_sets.push(pset);
-        (model.property_sets.len() - 1) as u32
-    });
-    memo.insert((id, from_type), result);
-    result
+/// Áp `f` cho từng mục, mỗi luồng một bộ decode riêng (song song khi bật tính năng `parallel`,
+/// tức bản desktop / server). Kết quả theo đúng thứ tự `items`.
+#[cfg(feature = "parallel")]
+fn par_decode<T: Sync, R: Send>(
+    content: &[u8],
+    index: &Arc<EntityIndex>,
+    items: &[T],
+    f: impl Fn(&mut EntityDecoder, &T) -> R + Sync + Send,
+) -> Vec<R> {
+    use rayon::prelude::*;
+    items.par_iter().map_init(|| EntityDecoder::with_arc_index(content, index.clone()), |d, t| f(d, t)).collect()
+}
+
+#[cfg(not(feature = "parallel"))]
+fn par_decode<T, R>(content: &[u8], index: &Arc<EntityIndex>, items: &[T], f: impl Fn(&mut EntityDecoder, &T) -> R) -> Vec<R> {
+    let mut d = EntityDecoder::with_arc_index(content, index.clone());
+    items.iter().map(|t| f(&mut d, t)).collect()
 }
 
 fn decode_pset(decoder: &mut EntityDecoder, id: u32, from_type: bool) -> Option<PropertySet> {
@@ -469,9 +491,9 @@ pub const MATERIAL_PSET: &str = "Material (IFC)";
 /// Với phần tử có hình mà nhóm "Material (IFC)" chưa có "Profile": lấy tên IfcProfileDef của
 /// khối quét (IPE300, PL6*40, L50*5…). Nhóm vật liệu dùng chung giữa nhiều phần tử nên không
 /// sửa tại chỗ: tạo bản sao có thêm Profile (mỗi cặp vật liệu + profile một bản).
-fn add_geometry_profiles(decoder: &mut EntityDecoder, model: &mut IfcModel) {
-    let mut memo: FxHashMap<(Option<u32>, String), u32> = FxHashMap::default();
-    let mut rep_memo: FxHashMap<u32, Option<String>> = FxHashMap::default();
+fn add_geometry_profiles(content: &[u8], index: &Arc<EntityIndex>, model: &mut IfcModel) {
+    // Phần tử cần tìm profile: (chỉ số, nhóm vật liệu, profile từ thuộc tính nếu có).
+    let mut todo: Vec<(usize, Option<u32>, Option<String>)> = Vec::new();
     for i in 0..model.elements.len() {
         if !model.elements[i].has_geometry {
             continue;
@@ -489,22 +511,19 @@ fn add_geometry_profiles(decoder: &mut EntityDecoder, model: &mut IfcModel) {
                 (named && !v.trim().is_empty() && v != "—").then_some(v)
             })
         });
-        let profile = match from_props {
-            Some(p) => Some(p),
-            None => {
-                let Ok(e) = decoder.decode_by_id(model.elements[i].express_id) else { continue };
-                let Some(rep) = e.get_ref(6) else { continue };
-                match rep_memo.get(&rep) {
-                    Some(p) => p.clone(),
-                    None => {
-                        let p = representation_profile(decoder, rep);
-                        rep_memo.insert(rep, p.clone());
-                        p
-                    }
-                }
-            }
-        };
-        let Some(profile) = profile else { continue };
+        todo.push((i, mat, from_props));
+    }
+    // Đọc hình khối (phần tốn thời gian) song song cho phần tử chưa có profile từ thuộc tính.
+    let from_geometry = par_decode(content, index, &todo, |d, (i, _, from_props)| {
+        if from_props.is_some() {
+            return None;
+        }
+        let e = d.decode_by_id(model.elements[*i].express_id).ok()?;
+        representation_profile(d, e.get_ref(6)?)
+    });
+    let mut memo: FxHashMap<(Option<u32>, String), u32> = FxHashMap::default();
+    for ((i, mat, from_props), geo) in todo.into_iter().zip(from_geometry) {
+        let Some(profile) = from_props.or(geo) else { continue };
         let pset = *memo.entry((mat, profile.clone())).or_insert_with(|| {
             let mut ps = match mat {
                 Some(p) => model.property_sets[p as usize].clone(),

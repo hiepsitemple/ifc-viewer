@@ -41,7 +41,20 @@ impl ViewerApp {
             return;
         }
         let camera = self.scene.as_ref().map(|_| crate::views::CameraState::of(&self.camera));
-        self.sessions.insert(key, ProjectSession { files, camera });
+        let paint = self
+            .scene
+            .as_ref()
+            .filter(|s| !s.element_colors.is_empty() || !s.element_transparency.is_empty())
+            .zip(self.dir.key())
+            .map(|(s, k)| {
+                // Chỉ số theo thứ tự file của khoá (thứ tự nạp lần sau có thể khác).
+                let ranges = self.dir.key_ranges();
+                let mut p = crate::views::ViewPaint::capture(s);
+                p.map_indices(&|i| crate::views::to_key_index(i, &ranges));
+                (k, p)
+            });
+        let off_files = self.dir.off_files();
+        self.sessions.insert(key, ProjectSession { files, camera, paint, off_files });
     }
 
     /// Mở dự án: chuẩn bị nạp lại phiên trước (chờ danh sách file của dự án).
@@ -182,7 +195,35 @@ impl ViewerApp {
             return;
         }
         self.server.busy = true;
+        self.downloads += 1;
+        // Web: thử hình dựng sẵn trên server trước (không phải tải IFC, không phải dựng hình).
+        // Desktop tải file IFC (giữ bản offline trong máy) và tự dựng hình nhiều luồng.
+        #[cfg(target_arch = "wasm32")]
+        self.io.download_geometry(&settings, path, add, folder);
+        #[cfg(not(target_arch = "wasm32"))]
         self.io.download(&settings, path, add, folder);
+    }
+
+    /// Có nên gửi hình đã dựng của file NAS `key` lên server: file của dự án đang mở trên server,
+    /// người dùng có quyền Sửa (khách, người Xem, lúc offline thì không).
+    pub(super) fn may_share_geometry(&self, key: Option<&str>) -> bool {
+        let Some(key) = key else { return false };
+        let s = &self.server.settings;
+        if !s.accounts || self.server.offline || self.server.is_guest() || self.server.local_project.is_some() {
+            return false;
+        }
+        s.for_remote(key).0.project == s.project && self.server.role().is_some_and(|r| r >= api_types::Role::Editor)
+    }
+
+    /// Gửi hình đã dựng (`body`: [`ifc_core::cache::encode_body`]) của file NAS `key` lên server
+    /// nếu được Sửa trong thư mục chứa file. `known_missing`: server vừa báo chưa có, khỏi hỏi lại.
+    pub(super) fn share_geometry(&mut self, key: &str, size: usize, body: Vec<u8>, known_missing: bool) {
+        let folder = self.dir.files.iter().find(|f| f.remote.as_deref() == Some(key)).and_then(|f| f.folder);
+        if !self.dir.can_edit_in(folder) {
+            return;
+        }
+        let (settings, path) = self.server.settings.for_remote(key);
+        self.io.put_geometry(&settings, path, size, body, !known_missing);
     }
 
     /// Vừa tải file NAS `key` về: giữ một bản trong kho (kèm kích thước / ngày sửa trên NAS).
@@ -377,13 +418,33 @@ impl ViewerApp {
     /// Các file của phiên trước đã nạp xong: đặt lại góc camera đã nhớ.
     pub(super) fn finish_restore(&mut self) {
         let Some((session, true)) = &self.restoring else { return };
-        if self.loading.is_some() || !self.load_queue.is_empty() || self.pending_fit || self.server.busy || !self.dir_actions.is_empty() {
+        if self.loading.is_some() || !self.load_queue.is_empty() || self.pending_fit || self.server.busy || self.downloads > 0 || !self.dir_actions.is_empty() {
             return;
         }
         // Mọi file đã nạp xong (file nào lỗi thì bỏ qua): đặt camera nếu đã có mô hình.
         if let (Some(c), true) = (&session.camera, self.scene.is_some()) {
             c.apply(&mut self.camera);
         }
+        // Màu riêng của cấu kiện (đặt bằng "Màu và trong suốt"): khi đủ các file lúc ghi. File có
+        // thể về theo thứ tự khác (hình dựng sẵn về nhanh hơn): đổi chỉ số theo từng file.
+        if let Some((key, paint)) = &session.paint {
+            let now: Option<Vec<_>> = crate::views::key_files(key)
+                .iter()
+                .map(|k| self.dir.loaded().find(|f| crate::views::file_key(&f.name, f.size) == *k).and_then(|f| f.part.as_ref()).map(|p| p.elements.clone()))
+                .collect();
+            if let (Some(now), Some(scene)) = (now, self.scene.as_mut()) {
+                paint.apply(scene, &|i| crate::views::remap_index(i, &now));
+            }
+        }
+        // Con mắt: file nào đang tắt lúc ghi thì tắt lại.
+        let off = session.off_files.clone();
         self.restoring = None;
+        if !off.is_empty() {
+            self.dir.apply_off_files(&off);
+            if let Some(scene) = &mut self.scene {
+                scene.hidden_ranges = self.dir.hidden_ranges();
+                scene.touch();
+            }
+        }
     }
 }

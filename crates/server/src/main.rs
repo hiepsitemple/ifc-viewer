@@ -9,6 +9,7 @@ mod accounts;
 mod api;
 mod config;
 mod db;
+mod geometry;
 mod gz;
 mod paths;
 mod site;
@@ -193,6 +194,10 @@ pub fn build_router(cfg: Arc<App>) -> Router {
             &format!("{API_PROJECTS}/{{id}}/data/{{*path}}"),
             get(site::get_data).put(site::put_data).layer(DefaultBodyLimit::disable()),
         )
+        .route(
+            &format!("{API_PROJECTS}/{{id}}/geometry/{{*path}}"),
+            get(geometry::get_geometry).put(geometry::put_geometry).layer(DefaultBodyLimit::disable()),
+        )
         .route(API_TOKENS, get(site::list_tokens).post(site::create_token))
         .route(&format!("{API_TOKENS}/{{id}}"), axum::routing::delete(site::delete_token))
         .route(API_ADMIN_USERS, get(accounts::admin_users).post(accounts::admin_create_user))
@@ -288,6 +293,9 @@ mod tests {
             free_projects: 5,
             stripe_payment_link: None,
             stripe_webhook_secret: None,
+            trust_proxy: false,
+            trusted_proxies: Vec::new(),
+            signups_per_hour: 10,
         };
         f(&mut cfg);
         let db = accounts::open_accounts(&cfg).unwrap();
@@ -414,14 +422,117 @@ mod tests {
         assert_eq!(call(&app, Method::GET, "/api/auth/tokens", Some(&api), None).await.0, StatusCode::FORBIDDEN);
         let (_, toks) = call(&app, Method::GET, "/api/auth/tokens", Some(&xem_t), None).await;
         assert!(toks["tokens"][0]["last_used"].is_i64());
+        // Hình dựng sẵn: người Xem không gửi được, người Sửa gửi được; ai xem file cũng tải được.
+        let geo = format!("/api/projects/{pid}/geometry/a.ifc");
+        let mut blob = b"IFCG".to_vec();
+        blob.extend_from_slice(&1u32.to_le_bytes());
+        blob.extend_from_slice(b"du lieu");
+        assert_eq!(raw(&app, Method::GET, &format!("{geo}?v=1"), Some(&xem_t), Vec::new(), false).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(raw(&app, Method::PUT, &format!("{geo}?v=1&size=17"), Some(&xem_t), blob.clone(), false).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(raw(&app, Method::PUT, &format!("{geo}?v=1&size=17"), Some(&admin), b"rac".to_vec(), false).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(raw(&app, Method::PUT, &format!("{geo}?v=2&size=17"), Some(&admin), blob.clone(), false).await.0, StatusCode::BAD_REQUEST);
+        assert_eq!(raw(&app, Method::PUT, &format!("{geo}?v=1&size=99"), Some(&admin), blob.clone(), false).await.0, StatusCode::CONFLICT);
+        assert_eq!(raw(&app, Method::PUT, &format!("{geo}?v=1&size=17"), Some(&admin), blob.clone(), false).await.0, StatusCode::NO_CONTENT);
+        let (code, body, _) = raw(&app, Method::GET, &format!("{geo}?v=1"), Some(&xem_t), Vec::new(), false).await;
+        assert_eq!((code, body), (StatusCode::OK, blob.clone()));
+        assert_eq!(raw(&app, Method::GET, &format!("{geo}?v=1&check=true"), Some(&xem_t), Vec::new(), false).await.0, StatusCode::NO_CONTENT);
+        // Client dựng hình kiểu khác (phiên bản khác): coi như chưa có.
+        assert_eq!(raw(&app, Method::GET, &format!("{geo}?v=2"), Some(&xem_t), Vec::new(), false).await.0, StatusCode::NOT_FOUND);
+        // Dự án khác không đọc được.
+        assert_ne!(raw(&app, Method::GET, &format!("/api/projects/{pid2}/geometry/a.ifc?v=1"), Some(&xem_t), Vec::new(), false).await.0, StatusCode::OK);
         // File IFC đổi: bảng báo cũ.
         raw(&app, Method::PUT, &format!("{up}?overwrite=true"), Some(&admin), b"ISO-10303-21; ban moi dai hon".to_vec(), false).await;
+        // ... và hình dựng sẵn của bản cũ hết hiệu lực.
+        assert_eq!(raw(&app, Method::GET, &format!("{geo}?v=1"), Some(&xem_t), Vec::new(), false).await.0, StatusCode::NOT_FOUND);
         let (_, idx) = call(&app, Method::GET, &format!("/api/projects/{pid}/data"), Some(&api), None).await;
         assert_eq!(idx["tables"][0]["stale"], true);
         // Xoá token: hết dùng được.
         let tid = tok["id"].as_i64().unwrap();
         assert_eq!(call(&app, Method::DELETE, &format!("/api/auth/tokens/{tid}"), Some(&xem_t), None).await.0, StatusCode::NO_CONTENT);
         assert_eq!(call(&app, Method::GET, &format!("/api/projects/{pid}/data"), Some(&api), None).await.0, StatusCode::UNAUTHORIZED);
+    }
+
+    /// Đăng nhập từ một IP cụ thể (giả kết nối đến từ `peer`, kèm header `CF-Connecting-IP` nếu có).
+    async fn login_from(app: &Router, peer: &str, cf: Option<&str>, user: &str, pw: &str) -> StatusCode {
+        let mut b = Request::builder().method(Method::POST).uri("/api/auth/login").header("content-type", "application/json");
+        if let Some(ip) = cf {
+            b = b.header("cf-connecting-ip", ip);
+        }
+        let mut req = b.body(Body::from(serde_json::json!({"username": user, "password": pw}).to_string())).unwrap();
+        let addr: std::net::SocketAddr = format!("{peer}:5000").parse().unwrap();
+        req.extensions_mut().insert(axum::extract::ConnectInfo(addr));
+        app.clone().oneshot(req).await.unwrap().status()
+    }
+
+    /// Sai mật khẩu khoá theo cặp IP + tên: người khác cùng IP và cùng người ở máy khác vẫn vào được.
+    /// Sau Cloudflare: IP lấy từ `CF-Connecting-IP`, chỉ khi kết nối đến từ proxy được tin.
+    #[tokio::test]
+    async fn wrong_password_locks_only_that_ip_and_user() {
+        use serde_json::json;
+        let dir = temp_dir();
+        let app = app_with(&dir, |c| {
+            c.trust_proxy = true;
+            c.trusted_proxies = vec![config::IpNet::parse("172.16.0.0/12").unwrap()];
+        });
+        let admin = login(&app, "admin", "mat-khau-admin").await;
+        for u in ["an", "binh"] {
+            let body = json!({"username": u, "display_name": u, "password": format!("mat-khau-{u}"), "is_admin": false});
+            assert_eq!(call(&app, Method::POST, "/api/admin/users", Some(&admin), Some(body)).await.0, StatusCode::CREATED);
+        }
+        // Qua cloudflared (172.18.0.5): An ở văn phòng (IP 1.1.1.1) gõ sai 5 lần.
+        for _ in 0..5 {
+            assert_eq!(login_from(&app, "172.18.0.5", Some("1.1.1.1"), "an", "sai-sai-sai").await, StatusCode::UNAUTHORIZED);
+        }
+        assert_eq!(login_from(&app, "172.18.0.5", Some("1.1.1.1"), "an", "mat-khau-an").await, StatusCode::TOO_MANY_REQUESTS);
+        // Bình cùng văn phòng vẫn vào được; An ở nhà (IP khác) cũng vậy.
+        assert_eq!(login_from(&app, "172.18.0.5", Some("1.1.1.1"), "binh", "mat-khau-binh").await, StatusCode::OK);
+        assert_eq!(login_from(&app, "172.18.0.5", Some("2.2.2.2"), "an", "mat-khau-an").await, StatusCode::OK);
+        // Kết nối không đến từ proxy được tin: header bị bỏ qua, dùng IP kết nối (8.8.8.8).
+        for _ in 0..5 {
+            login_from(&app, "8.8.8.8", Some("3.3.3.3"), "binh", "sai-sai-sai").await;
+        }
+        assert_eq!(login_from(&app, "8.8.8.8", Some("4.4.4.4"), "binh", "mat-khau-binh").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(login_from(&app, "172.18.0.5", Some("3.3.3.3"), "binh", "mat-khau-binh").await, StatusCode::OK);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Số tài khoản tự tạo mỗi giờ theo IP chỉnh được (`IFC_SIGNUPS_PER_HOUR`).
+    #[tokio::test]
+    async fn signups_per_hour_is_configurable() {
+        let dir = temp_dir();
+        let app = app_with(&dir, |c| {
+            c.signup = true;
+            c.signups_per_hour = 2;
+        });
+        let signup = |name: &str, peer: &str| {
+            let mut req = Request::builder()
+                .method(Method::POST)
+                .uri("/api/auth/signup")
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::json!({"username": name, "display_name": name, "password": "mat-khau-dai", "email": ""}).to_string()))
+                .unwrap();
+            req.extensions_mut().insert(axum::extract::ConnectInfo::<std::net::SocketAddr>(format!("{peer}:1").parse().unwrap()));
+            let app = app.clone();
+            async move { app.oneshot(req).await.unwrap().status() }
+        };
+        assert_eq!(signup("k1", "5.5.5.5").await, StatusCode::CREATED);
+        assert_eq!(signup("k2", "5.5.5.5").await, StatusCode::CREATED);
+        assert_eq!(signup("k3", "5.5.5.5").await, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(signup("k3", "6.6.6.6").await, StatusCode::CREATED);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ip_ranges() {
+        let n = config::IpNet::parse("172.16.0.0/12").unwrap();
+        assert!(n.contains("172.18.0.5".parse().unwrap()));
+        assert!(n.contains("::ffff:172.20.1.1".parse().unwrap()));
+        assert!(!n.contains("172.32.0.1".parse().unwrap()));
+        assert!(config::IpNet::parse("10.0.0.7").unwrap().contains("10.0.0.7".parse().unwrap()));
+        assert!(!config::IpNet::parse("10.0.0.7").unwrap().contains("10.0.0.8".parse().unwrap()));
+        assert!(config::IpNet::parse("fd00::/8").unwrap().contains("fd12::1".parse().unwrap()));
+        assert!(config::IpNet::parse("1.2.3.4/40").is_err());
+        assert!(config::IpNet::parse("cloudflared").is_err());
     }
 
     #[tokio::test]

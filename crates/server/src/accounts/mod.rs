@@ -42,30 +42,48 @@ pub use projects::*;
 // ---------------------------------------------------------------------------
 
 const WINDOW_SECS: i64 = 15 * 60;
-const MAX_FAILS_PER_USER: u32 = 5;
-const MAX_FAILS_PER_IP: u32 = 20;
+/// Sai mật khẩu: theo cặp IP + tên đăng nhập (một người gõ sai chỉ khoá chính họ trên máy đó, không
+/// khoá cả văn phòng dùng chung IP), theo IP (dò nhiều tài khoản từ một nơi) và theo tên đăng nhập
+/// trên mọi IP (dò một tài khoản từ nhiều nơi).
+const MAX_FAILS_PER_IP_USER: u32 = 5;
+const MAX_FAILS_PER_IP: u32 = 100;
+const MAX_FAILS_PER_USER: u32 = 50;
+/// Cửa sổ đếm số tài khoản tự tạo.
+pub(super) const SIGNUP_WINDOW_SECS: i64 = 3600;
 
-/// Đếm số lần đăng nhập sai theo tên đăng nhập và theo IP trong cửa sổ 15 phút.
+/// Đếm số lần (đăng nhập sai, tự tạo tài khoản) theo khoá trong một cửa sổ thời gian.
 #[derive(Default)]
 pub struct Limiter {
     fails: Mutex<HashMap<String, (u32, i64)>>,
 }
 
 impl Limiter {
-    /// Số giây còn phải chờ nếu `key` đang bị chặn.
-    fn blocked(&self, key: &str, max: u32) -> Option<i64> {
+    /// Số giây còn phải chờ nếu `key` đang bị chặn (đã `max` lần trong cửa sổ `window` giây).
+    fn blocked_for(&self, key: &str, max: u32, window: i64) -> Option<i64> {
         let map = self.fails.lock().unwrap_or_else(|e| e.into_inner());
         let (n, start) = *map.get(key)?;
-        let left = start + WINDOW_SECS - db::now();
+        let left = start + window - db::now();
         (n >= max && left > 0).then_some(left)
     }
 
-    fn fail(&self, key: &str) {
+    fn blocked(&self, key: &str, max: u32) -> Option<i64> {
+        self.blocked_for(key, max, WINDOW_SECS)
+    }
+
+    fn fail_for(&self, key: &str, window: i64) {
         let now = db::now();
         let mut map = self.fails.lock().unwrap_or_else(|e| e.into_inner());
-        map.retain(|_, (_, start)| *start + WINDOW_SECS > now);
+        // Khoá cũ: mọi cửa sổ đều không quá 1 giờ.
+        map.retain(|_, (_, start)| *start + SIGNUP_WINDOW_SECS.max(WINDOW_SECS) > now);
         let e = map.entry(key.to_owned()).or_insert((0, now));
+        if e.1 + window <= now {
+            *e = (0, now);
+        }
         e.0 += 1;
+    }
+
+    fn fail(&self, key: &str) {
+        self.fail_for(key, WINDOW_SECS)
     }
 
     fn reset(&self, key: &str) {
@@ -76,6 +94,23 @@ impl Limiter {
 // ---------------------------------------------------------------------------
 // Xác thực mọi /api/*
 // ---------------------------------------------------------------------------
+
+/// IP của người dùng. Sau proxy (`IFC_TRUST_PROXY`), lấy từ `CF-Connecting-IP` rồi
+/// `X-Forwarded-For` (mục đầu), nhưng chỉ khi kết nối đến từ proxy được tin (`IFC_TRUSTED_PROXIES`,
+/// rỗng = mọi kết nối). Không thì dùng địa chỉ của kết nối.
+pub(crate) fn client_ip(cfg: &crate::config::Config, req: &Request) -> Option<IpAddr> {
+    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+    if !cfg.trust_proxy {
+        return peer;
+    }
+    let trusted = cfg.trusted_proxies.is_empty() || peer.is_some_and(|p| cfg.trusted_proxies.iter().any(|n| n.contains(p)));
+    if !trusted {
+        return peer;
+    }
+    let h = req.headers();
+    let from = |name: &str| h.get(name).and_then(|v| v.to_str().ok()).and_then(|v| v.split(',').next()).and_then(|v| v.trim().parse::<IpAddr>().ok());
+    from("cf-connecting-ip").or_else(|| from("x-forwarded-for")).or(peer)
+}
 
 pub(crate) fn db(app: &AppState) -> Result<&Db, AppError> {
     app.db.as_ref().ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "server chưa bật tài khoản"))
@@ -212,19 +247,24 @@ fn plan(app: &AppState, db: &Db, user: &UserInfo) -> Result<PlanInfo, AppError> 
 pub async fn login(State(app): State<AppState>, req: Request) -> Result<Response, AppError> {
     let db_ok = db(&app)?;
     let _ = db_ok;
-    let ip: Option<IpAddr> = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
+    let ip = client_ip(&app.cfg, &req);
+    // Địa chỉ kết nối (proxy nếu có): ghi vào log để biết IP của cloudflared khi đặt IFC_TRUSTED_PROXIES.
+    let peer = req.extensions().get::<ConnectInfo<SocketAddr>>().map(|c| c.0.ip());
     let https = is_https(req.headers());
     let bytes = axum::body::to_bytes(req.into_body(), 16 * 1024)
         .await
         .map_err(|_| AppError::new(StatusCode::BAD_REQUEST, "yêu cầu quá lớn"))?;
     let body: LoginRequest = serde_json::from_slice(&bytes).map_err(|_| AppError::new(StatusCode::BAD_REQUEST, "dữ liệu không hợp lệ"))?;
     let username = body.username.trim().to_owned();
-    let user_key = format!("u:{}", username.to_lowercase());
+    let name = username.to_lowercase();
+    let user_key = format!("u:{name}");
     let ip_key = ip.map(|i| format!("ip:{i}"));
+    let pair_key = format!("iu:{}:{name}", ip.map(|i| i.to_string()).unwrap_or_default());
 
     let wait = app
         .limiter
-        .blocked(&user_key, MAX_FAILS_PER_USER)
+        .blocked(&pair_key, MAX_FAILS_PER_IP_USER)
+        .or_else(|| app.limiter.blocked(&user_key, MAX_FAILS_PER_USER))
         .or_else(|| ip_key.as_deref().and_then(|k| app.limiter.blocked(k, MAX_FAILS_PER_IP)));
     if let Some(secs) = wait {
         return Err(AppError::new(
@@ -246,20 +286,21 @@ pub async fn login(State(app): State<AppState>, req: Request) -> Result<Response
     .await?;
 
     let Some(user) = ok else {
+        app.limiter.fail(&pair_key);
         app.limiter.fail(&user_key);
         if let Some(k) = &ip_key {
             app.limiter.fail(k);
         }
-        tracing::warn!(user = %username, ip = ?ip, "đăng nhập sai");
+        tracing::warn!(user = %username, ip = ?ip, peer = ?peer, "đăng nhập sai");
         return Err(AppError::new(StatusCode::UNAUTHORIZED, "sai tên đăng nhập hoặc mật khẩu"));
     };
     if user.disabled {
         return Err(AppError::new(StatusCode::FORBIDDEN, "tài khoản đã bị khoá"));
     }
-    app.limiter.reset(&user_key);
+    app.limiter.reset(&pair_key);
     let db = db(&app)?;
     let token = db.create_session(user.id)?;
-    tracing::info!(user = %user.username, "đăng nhập");
+    tracing::info!(user = %user.username, ip = ?ip, peer = ?peer, "đăng nhập");
     let body = LoginResponse { token: token.clone(), me: me(&app, db, user)? };
     let mut res = Json(body).into_response();
     res.headers_mut().insert(header::SET_COOKIE, session_cookie(&token, db::SESSION_SECONDS, https));

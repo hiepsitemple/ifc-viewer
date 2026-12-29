@@ -420,6 +420,11 @@ impl Directory {
         self.files.iter().filter(|f| f.part.is_some())
     }
 
+    /// Đoạn phần tử của các file đã nạp, theo thứ tự của khoá ([`Self::key`]).
+    pub fn key_ranges(&self) -> Vec<Range<u32>> {
+        self.loaded().filter_map(|f| f.part.as_ref().map(|p| p.elements.clone())).collect()
+    }
+
     /// Đoạn phần tử của các file đang tắt.
     pub fn hidden_ranges(&self) -> Vec<Range<u32>> {
         self.loaded().filter(|f| !self.is_shown(f)).filter_map(|f| f.part.as_ref().map(|p| p.elements.clone())).collect()
@@ -459,6 +464,35 @@ impl Directory {
     }
 
     /// Khoá của tập file đang nạp (để lưu view theo tập file).
+    /// Các file đã nạp nhưng đang tắt (con mắt của file hoặc của thư mục chứa nó), theo khoá
+    /// `tên#cỡ` như khoá view.
+    pub fn off_files(&self) -> Vec<String> {
+        self.loaded().filter(|f| !self.is_shown(f)).map(|f| crate::views::file_key(&f.name, f.size)).collect()
+    }
+
+    /// Bật / tắt con mắt các file đã nạp theo view: file trong `off` tắt, các file khác hiện (bật
+    /// cả các thư mục chứa chúng). File chưa nạp không đổi.
+    pub fn apply_off_files(&mut self, off: &[String]) {
+        let mut show_folders = Vec::new();
+        for f in self.files.iter_mut().filter(|f| f.part.is_some()) {
+            let k = crate::views::file_key(&f.name, f.size);
+            f.visible = !off.contains(&k);
+            if f.visible {
+                show_folders.push(f.folder);
+            }
+        }
+        for start in show_folders {
+            let mut cur = start;
+            let mut guard = 0;
+            while let (Some(id), true) = (cur, guard < 64) {
+                let Some(fo) = self.folders.iter_mut().find(|fo| fo.id == id) else { break };
+                fo.visible = true;
+                cur = fo.parent;
+                guard += 1;
+            }
+        }
+    }
+
     pub fn key(&self) -> Option<String> {
         let keys: Vec<String> = self.loaded().map(|f| crate::views::file_key(&f.name, f.size)).collect();
         (!keys.is_empty()).then(|| keys.join("|"))
@@ -1420,5 +1454,33 @@ mod tests {
         let l = d.layout();
         assert_eq!(l.files["1:a.ifc"].folder, None);
         assert_eq!(l.files["1:a.ifc"].label.as_deref(), Some("Móng"));
+    }
+
+    /// View nhớ con mắt: tắt đúng file đã tắt lúc lưu; file cần hiện thì bật cả thư mục chứa nó.
+    #[test]
+    fn view_eyes_round_trip() {
+        let folder = |id, parent| Folder { id, name: format!("F{id}"), visible: true, parent, color: None, transparency: None };
+        let mut d = Directory::with_folders(vec![folder(1, None), folder(2, Some(1))]);
+        let part = |a: u32, b: u32| ifc_core::merge::Part { elements: a..b, property_sets: 0..0, vertices: 0..0, opaque: 0..0, transparent: 0..0 };
+        for (i, (name, folder, p)) in [("a.ifc", None, part(0, 3)), ("b.ifc", Some(2), part(3, 5)), ("c.ifc", Some(2), part(5, 9))].into_iter().enumerate() {
+            let mut f = ModelFile::remote_unloaded(i as u64 + 1, format!("1:{name}"), name.into(), 10);
+            f.folder = folder;
+            f.part = Some(p);
+            d.files.push(f);
+        }
+        // Lúc lưu: tắt thư mục 1 (chứa b, c).
+        d.folders[0].visible = false;
+        let off = d.off_files();
+        assert_eq!(off, ["b.ifc#10", "c.ifc#10"]);
+        assert_eq!(d.hidden_ranges(), [3..5, 5..9]);
+        // Sau đó bật lại hết, rồi mở view: b, c tắt lại.
+        d.folders[0].visible = true;
+        d.apply_off_files(&off);
+        assert_eq!(d.hidden_ranges(), [3..5, 5..9]);
+        // View chỉ tắt a: thư mục 1 đang tắt phải bật lại để b, c hiện.
+        d.folders[0].visible = false;
+        d.apply_off_files(&["a.ifc#10".to_owned()]);
+        assert_eq!(d.hidden_ranges(), [0..3]);
+        assert!(d.folders.iter().all(|f| f.visible));
     }
 }

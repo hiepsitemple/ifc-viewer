@@ -69,6 +69,13 @@ const RECENT_KEY: &str = "ifc-viewer/recent-projects";
 pub struct ProjectSession {
     pub files: Vec<String>,
     pub camera: Option<crate::views::CameraState>,
+    /// Màu / độ trong suốt riêng của cấu kiện và khoá file (`tên#cỡ`, theo thứ tự nạp) lúc ghi:
+    /// áp lại khi đủ các file đó (thứ tự nạp lại có thể khác: đổi chỉ số theo từng file).
+    #[serde(default)]
+    pub paint: Option<(String, crate::views::ViewPaint)>,
+    /// File đã nạp nhưng đang tắt (con mắt), khoá `tên#cỡ`.
+    #[serde(default)]
+    pub off_files: Vec<String>,
 }
 
 /// Trạng thái font tiếng Nhật.
@@ -130,11 +137,16 @@ pub enum LeftTab {
 /// File chờ nạp. `add`: thêm vào cảnh đang xem (false: mở mới, thay cảnh cũ).
 pub(crate) struct PendingLoad {
     pub name: String,
+    /// Nội dung file IFC, hoặc hình dựng sẵn khi `cached` có giá trị.
     pub bytes: Arc<Vec<u8>>,
     pub remote: Option<String>,
     pub add: bool,
     /// Thư mục trong tab Directory để đặt file vào.
     pub folder: Option<u64>,
+    /// `bytes` là hình dựng sẵn trên server của file IFC dung lượng này.
+    pub cached: Option<usize>,
+    /// Server chắc chắn chưa có hình dựng sẵn (vừa hỏi thì 404): khỏi hỏi lại trước khi gửi.
+    pub geo_missing: bool,
 }
 
 /// Chuyển góc nhìn mượt (ViewCube).
@@ -288,6 +300,8 @@ pub struct ViewerApp {
     /// File NAS chờ tải về kho (dự án ghim offline), tải lần lượt từng file.
     cache_queue: std::collections::VecDeque<String>,
     cache_busy: bool,
+    /// Số file đang tải từ server (nhiều file tải song song, `server.busy` chỉ là một cờ).
+    pub(crate) downloads: usize,
     /// Thao tác từ tab Directory, thực hiện ở đầu khung hình sau (cần GPU).
     pub(crate) dir_actions: Vec<DirAction>,
     /// Màu tuỳ chỉnh theo loại IFC (lưu lại giữa các lần mở).
@@ -476,6 +490,7 @@ impl ViewerApp {
             egui_ctx: cc.egui_ctx.clone(),
             cache_queue: Default::default(),
             cache_busy: false,
+            downloads: 0,
             dir_actions: Vec::new(),
             type_colors,
             pending_fit: false,
@@ -693,10 +708,14 @@ impl ViewerApp {
         folder: Option<u64>,
         ctx: &egui::Context,
     ) {
-        if !add {
+        self.enqueue(PendingLoad { name, bytes: Arc::new(bytes), remote, add, folder, cached: None, geo_missing: false }, ctx);
+    }
+
+    pub(crate) fn enqueue(&mut self, p: PendingLoad, ctx: &egui::Context) {
+        if !p.add {
             self.load_queue.clear();
         }
-        self.load_queue.push_back(PendingLoad { name, bytes: Arc::new(bytes), remote, add, folder });
+        self.load_queue.push_back(p);
         self.pump_queue(ctx);
     }
 
@@ -706,7 +725,10 @@ impl ViewerApp {
             return;
         }
         if let Some(next) = self.load_queue.pop_front() {
-            self.loading = Some(loader::spawn(next.name.clone(), next.bytes.clone(), ctx.clone()));
+            self.loading = Some(match next.cached {
+                Some(size) => loader::spawn_cached(next.name.clone(), next.bytes.to_vec(), size, ctx.clone()),
+                None => loader::spawn(next.name.clone(), next.bytes.clone(), ctx.clone()),
+            });
             self.loading_meta = Some(next);
         }
     }
@@ -735,11 +757,14 @@ impl ViewerApp {
                     self.section = SectionMode::Off;
                 }
                 let first = self.scene.is_none();
+                let remote = meta.as_ref().and_then(|m| m.remote.clone());
+                // File NAS vừa dựng hình (không phải nạp từ hình dựng sẵn): giữ phần thân để gửi lên.
+                let geo_body = (!l.from_cache && self.may_share_geometry(remote.as_deref()))
+                    .then(|| ifc_core::cache::encode_body(&l.model, &l.geometry));
                 let scene = self.scene.get_or_insert_with(|| Scene::empty(String::new()));
                 let part = scene.append(l.model, l.geometry);
-                let remote = meta.as_ref().and_then(|m| m.remote.clone());
                 let wanted_folder = meta.as_ref().and_then(|m| m.folder).filter(|fo| self.dir.folders.iter().any(|x| x.id == *fo));
-                if let Some(f) = self.dir.unloaded_match(remote.as_deref(), &l.name, l.bytes.len()).and_then(|id| self.dir.file_mut(id)) {
+                if let Some(f) = self.dir.unloaded_match(remote.as_deref(), &l.name, l.size).and_then(|id| self.dir.file_mut(id)) {
                     // Nạp lại file đã unload: gắn vào mục cũ (giữ tên, thư mục, màu).
                     f.part = Some(part);
                     f.triangles = tris;
@@ -758,10 +783,10 @@ impl ViewerApp {
                         id,
                         name: l.name.clone(),
                         label: None,
-                        size: l.bytes.len(),
+                        size: l.size,
                         bytes: if remote.is_none() && stored.is_none() { Some(l.bytes.clone()) } else { None },
                         stored,
-                        remote,
+                        remote: remote.clone(),
                         part: Some(part),
                         visible: true,
                         folder,
@@ -770,6 +795,9 @@ impl ViewerApp {
                         transparency: None,
                     });
                     self.dir.apply_meta(id);
+                }
+                if let (Some(body), Some(key)) = (geo_body, remote.as_deref()) {
+                    self.share_geometry(key, l.size, body, meta.as_ref().is_some_and(|m| m.geo_missing));
                 }
                 self.after_files_changed(frame);
                 if first {
@@ -782,6 +810,9 @@ impl ViewerApp {
                 }
                 let verb = if add { tr("Đã thêm") } else { tr("Đã mở") };
                 let mut msg = trf!("{verb} {} trong {:.1} s: {} tam giác", l.name, l.seconds, tris; verb = verb);
+                if l.from_cache {
+                    msg.push_str(&tr(" (hình dựng sẵn trên server)"));
+                }
                 if fails > 0 {
                     msg.push_str(&trf!(", {fails} phần tử không dựng được hình"; fails = fails));
                 }
@@ -1022,7 +1053,7 @@ impl ViewerApp {
                 if to_project {
                     IoEvent::UploadPicked { name, bytes, folder: target }
                 } else {
-                    IoEvent::FileOpened { name, bytes, remote: None, add: true, folder: target }
+                    IoEvent::FileOpened { name, bytes, remote: None, add: true, folder: target, geo_missing: false }
                 }
             };
             #[cfg(not(target_arch = "wasm32"))]

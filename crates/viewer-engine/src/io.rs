@@ -21,7 +21,9 @@ pub enum IoEvent {
     /// Đã đọc xong một file (từ máy hoặc từ server). `remote`: đường dẫn trên NAS nếu có.
     /// `add`: thêm vào cảnh đang xem thay vì mở mới.
     /// `folder`: thư mục trong tab Directory để đặt file vào.
-    FileOpened { name: String, bytes: Vec<u8>, remote: Option<String>, add: bool, folder: Option<u64> },
+    FileOpened { name: String, bytes: Vec<u8>, remote: Option<String>, add: bool, folder: Option<u64>, geo_missing: bool },
+    /// Hình dựng sẵn của file NAS `remote` (dung lượng file IFC gốc `size`).
+    GeometryOpened { name: String, bytes: Vec<u8>, size: usize, remote: String, add: bool, folder: Option<u64> },
     /// File chọn (hoặc kéo thả trong dự án) để upload. `folder`: thư mục Directory để đặt file
     /// vào; `None` là thư mục đang chọn.
     UploadPicked { name: String, bytes: Vec<u8>, folder: Option<u64> },
@@ -78,6 +80,8 @@ pub enum IoEvent {
     /// Đã gửi bảng thuộc tính của file `key` (hoặc lỗi).
     DataUploaded { key: String, result: Result<(), String> },
     Error(String),
+    /// Tải file mô hình từ server lỗi (để đếm số file còn đang tải).
+    DownloadFailed(String),
 }
 
 /// Thao tác không trả dữ liệu, để biết làm gì tiếp khi xong.
@@ -126,8 +130,8 @@ impl Io {
         let io = self.clone();
         let make = move |name: String, bytes: Vec<u8>| match mode {
             Pick::Upload(folder) => IoEvent::UploadPicked { name, bytes, folder },
-            Pick::Open => IoEvent::FileOpened { name, bytes, remote: None, add: false, folder: None },
-            Pick::Add(folder) => IoEvent::FileOpened { name, bytes, remote: None, add: true, folder },
+            Pick::Open => IoEvent::FileOpened { name, bytes, remote: None, add: false, folder: None, geo_missing: false },
+            Pick::Add(folder) => IoEvent::FileOpened { name, bytes, remote: None, add: true, folder, geo_missing: false },
         };
         let many = matches!(mode, Pick::Add(_) | Pick::Upload(_));
         #[cfg(not(target_arch = "wasm32"))]
@@ -363,16 +367,42 @@ impl Io {
 
     /// Tải file từ NAS. `add`: thêm vào cảnh đang xem thay vì mở mới.
     pub fn download(&self, s: &ServerSettings, path: &str, add: bool, folder: Option<u64>) {
+        self.download_ifc(s, path, add, folder, false);
+    }
+
+    /// Mở file NAS trong dự án: thử hình dựng sẵn trên server trước (nhỏ hơn file IFC và không phải
+    /// dựng hình), chưa có thì tải file IFC.
+    pub fn download_geometry(&self, s: &ServerSettings, path: &str, add: bool, folder: Option<u64>) {
+        if !s.accounts {
+            return self.download(s, path, add, folder);
+        }
+        let url = format!("{}?v={}", geometry_path(s, path), ifc_core::cache::VERSION);
+        let (io, s2, path) = (self.clone(), s.clone(), path.to_owned());
+        ehttp::fetch(s.request("GET", &url, Vec::new()), move |r| {
+            let size = r.as_ref().ok().filter(|r| r.status == 200).and_then(|r| r.headers.get(GEOMETRY_SIZE_HEADER)?.parse::<usize>().ok());
+            match (r, size) {
+                (Ok(r), Some(size)) => {
+                    let remote = remote_key(&s2, &path);
+                    io.send(IoEvent::GeometryOpened { name: path_name(&remote), bytes: r.bytes, size, remote, add, folder });
+                }
+                // Chưa có (404): tải IFC, dựng hình xong thì gửi hình lên.
+                (Ok(r), None) => io.download_ifc(&s2, &path, add, folder, r.status == 404),
+                (Err(_), _) => io.download_ifc(&s2, &path, add, folder, false),
+            }
+        });
+    }
+
+    fn download_ifc(&self, s: &ServerSettings, path: &str, add: bool, folder: Option<u64>, geo_missing: bool) {
         let io = self.clone();
         let remote = remote_key(s, path);
         let url_path = s.file_path(path);
         ehttp::fetch(s.request("GET", &url_path, Vec::new()), move |r| match r {
             Ok(r) if r.ok => {
                 let name = path_name(&remote);
-                io.send(IoEvent::FileOpened { name, bytes: r.bytes, remote: Some(remote), add, folder });
+                io.send(IoEvent::FileOpened { name, bytes: r.bytes, remote: Some(remote), add, folder, geo_missing });
             }
-            Ok(r) => io.send(IoEvent::Error(trf!("Tải file lỗi: HTTP {} {}", r.status, r.status_text))),
-            Err(e) => io.send(IoEvent::Error(trf!("Tải file lỗi: {e}"; e = e))),
+            Ok(r) => io.send(IoEvent::DownloadFailed(trf!("Tải file lỗi: HTTP {} {}", r.status, r.status_text))),
+            Err(e) => io.send(IoEvent::DownloadFailed(trf!("Tải file lỗi: {e}"; e = e))),
         });
     }
 
@@ -415,7 +445,7 @@ impl Io {
         let io = self.clone();
         let url = format!("{}/{}?path={}", s.versions_path(), api_types::encode_path(id), api_types::encode_path(path));
         ehttp::fetch(s.request("GET", &url, Vec::new()), move |r| match r {
-            Ok(r) if r.ok => io.send(IoEvent::FileOpened { name, bytes: r.bytes, remote: None, add: true, folder }),
+            Ok(r) if r.ok => io.send(IoEvent::FileOpened { name, bytes: r.bytes, remote: None, add: true, folder, geo_missing: false }),
             Ok(r) => io.send(IoEvent::Error(trf!("Tải file lỗi: HTTP {} {}", r.status, r.status_text))),
             Err(e) => io.send(IoEvent::Error(trf!("Tải file lỗi: {e}"; e = e))),
         });
@@ -892,6 +922,77 @@ impl Io {
             Err(e) => io.send(IoEvent::DataUploaded { key, result: Err(e) }),
         });
     }
+}
+
+/// Header server trả kèm hình dựng sẵn: dung lượng file IFC gốc.
+const GEOMETRY_SIZE_HEADER: &str = "x-ifc-size";
+
+fn geometry_path(s: &ServerSettings, path: &str) -> String {
+    format!("{}/{}/geometry/{}", api_types::API_PROJECTS, s.project, api_types::encode_path(path))
+}
+
+impl Io {
+    /// Gửi hình đã dựng của file NAS `path` (dung lượng IFC `size`) lên server, để người sau mở
+    /// ngay. `body`: [`ifc_core::cache::encode_body`]. `check_first`: hỏi server trước, đã có thì
+    /// thôi. Chạy nền, lỗi chỉ ghi log (không ảnh hưởng việc xem).
+    pub fn put_geometry(&self, s: &ServerSettings, path: &str, size: usize, body: Vec<u8>, check_first: bool) {
+        if !s.accounts {
+            return;
+        }
+        let base = geometry_path(s, path);
+        let v = ifc_core::cache::VERSION;
+        let put_url = format!("{base}?v={v}&size={size}");
+        let s2 = s.clone();
+        let upload = move |body: Vec<u8>| {
+            compress_geometry(body, move |data: Vec<u8>| {
+                let n = data.len();
+                ehttp::fetch(s2.request("PUT", &put_url, data), move |r| match check(r) {
+                    Ok(()) => log::info!("đã gửi hình dựng sẵn ({:.1} MB)", n as f64 / 1e6),
+                    Err(e) => log::warn!("không gửi được hình dựng sẵn: {e}"),
+                });
+            });
+        };
+        if !check_first {
+            return upload(body);
+        }
+        ehttp::fetch(s.request("GET", &format!("{base}?v={v}&check=true"), Vec::new()), move |r| {
+            if matches!(&r, Ok(r) if r.status == 404) {
+                upload(body);
+            }
+        });
+    }
+}
+
+/// Nén hình đã dựng rồi gọi `done`. Native: ngay trên luồng gọi (luồng nền của ehttp / app).
+#[cfg(not(target_arch = "wasm32"))]
+fn compress_geometry(body: Vec<u8>, done: impl FnOnce(Vec<u8>) + Send + 'static) {
+    std::thread::spawn(move || {
+        use std::io::Write;
+        let mut z = ifc_core::cache::compressor();
+        if z.write_all(&body).is_ok() {
+            if let Ok(data) = z.finish() {
+                done(data);
+            }
+        }
+    });
+}
+
+/// Web: nén từng đoạn 1 MB, nhường trình duyệt giữa các đoạn để giao diện không bị đứng.
+#[cfg(target_arch = "wasm32")]
+fn compress_geometry(body: Vec<u8>, done: impl FnOnce(Vec<u8>) + 'static) {
+    wasm_bindgen_futures::spawn_local(async move {
+        use std::io::Write;
+        let mut z = ifc_core::cache::compressor();
+        for chunk in body.chunks(1 << 20) {
+            if z.write_all(chunk).is_err() {
+                return;
+            }
+            crate::loader::yield_now().await;
+        }
+        if let Ok(data) = z.finish() {
+            done(data);
+        }
+    });
 }
 
 /// Lỗi HTTP của một thao tác không trả dữ liệu.

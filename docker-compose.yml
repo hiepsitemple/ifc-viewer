@@ -28,6 +28,11 @@ services:
       IFC_ADMIN_PASSWORD: ""
       # Gói: tự tạo tài khoản miễn phí (giới hạn dự án), Premium qua Stripe. Xem README.
       IFC_ALLOW_SIGNUP: "false"
+      IFC_SIGNUPS_PER_HOUR: "10"   # số tài khoản một IP được tự tạo mỗi giờ
+      # Sau Cloudflare Tunnel / reverse proxy: đọc IP thật của người dùng (chống dò mật khẩu
+      # theo đúng người). Chỉ bật khi có proxy. Xem docs/synology.md mục 3.
+      IFC_TRUST_PROXY: "false"
+      IFC_TRUSTED_PROXIES: ""      # vd. "172.16.0.0/12" hoặc IP của cloudflared; trống = tin mọi kết nối
       IFC_FREE_PROJECTS: "5"
       IFC_STRIPE_PAYMENT_LINK: ""
       IFC_STRIPE_WEBHOOK_SECRET: ""

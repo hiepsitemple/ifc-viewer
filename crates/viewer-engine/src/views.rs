@@ -91,6 +91,10 @@ pub struct SavedView {
     /// thuộc tính). View cũ không có: mở ra thì về màu gốc.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paint: Option<ViewPaint>,
+    /// File đang tắt (con mắt trong tab Directory) lúc lưu, theo khoá `tên#cỡ`. View cũ không
+    /// có: mở ra thì bật mọi file của view.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub off_files: Option<Vec<String>>,
     /// Ảnh thu nhỏ trên GPU (không lưu; vẽ lại khi cần).
     #[serde(skip)]
     pub thumb: Option<egui::TextureId>,
@@ -129,6 +133,20 @@ impl ViewPaint {
         }
     }
 
+    /// Đổi chỉ số cấu kiện (bỏ cấu kiện không đổi được).
+    pub fn map_indices(&mut self, f: &dyn Fn(u32) -> Option<u32>) {
+        for (_, l) in self.colors.iter_mut() {
+            *l = l.iter().filter_map(|&e| f(e)).collect();
+            l.sort_unstable();
+        }
+        for (_, l) in self.alpha.iter_mut() {
+            *l = l.iter().filter_map(|&e| f(e)).collect();
+            l.sort_unstable();
+        }
+        self.colors.retain(|(_, l)| !l.is_empty());
+        self.alpha.retain(|(_, l)| !l.is_empty());
+    }
+
     /// Đặt màu / độ trong suốt riêng của cảnh theo view (thay hẳn cái đang có).
     pub fn apply(&self, scene: &mut Scene, map: &dyn Fn(u32) -> Option<u32>) {
         scene.element_colors = self.colors.iter().flat_map(|(c, l)| l.iter().filter_map(|&e| map(e)).map(move |e| (e, *c))).collect();
@@ -164,6 +182,7 @@ impl SavedView {
             notes: None,
             site: None,
             paint: Some(ViewPaint::capture(scene)),
+            off_files: None,
             thumb: None,
             thumb_failed: false,
         };
@@ -176,27 +195,35 @@ impl SavedView {
         v
     }
 
-    /// Khôi phục view; bỏ qua chỉ số phần tử không còn hợp lệ.
-    pub fn restore(&self, camera: &mut OrbitCamera, section: &mut SectionMode, scene: &mut Scene) {
-        let n = scene.model.elements.len() as u32;
-        self.restore_mapped(camera, section, scene, &|i| (i < n).then_some(i), true);
+    /// Đổi mọi chỉ số cấu kiện của view (bỏ cấu kiện không đổi được). Dùng để ghi view theo thứ
+    /// tự file của khoá thay vì thứ tự nạp vào cảnh (xem [`to_key_index`]).
+    pub fn map_indices(&mut self, f: &dyn Fn(u32) -> Option<u32>) {
+        fn map(l: &mut Vec<u32>, f: &dyn Fn(u32) -> Option<u32>) {
+            *l = l.iter().filter_map(|&e| f(e)).collect();
+            l.sort_unstable();
+        }
+        map(&mut self.hidden_storeys, f);
+        map(&mut self.hidden_elements, f);
+        if let Some(i) = &mut self.isolated {
+            map(i, f);
+        }
+        if let Some(p) = &mut self.paint {
+            p.map_indices(f);
+        }
     }
 
-    /// Khôi phục view khi các file được nạp theo thứ tự khác lúc lưu: `map` đổi chỉ số phần tử
-    /// lúc lưu sang chỉ số hiện tại. `storeys`: giữ tầng bị ẩn (chỉ đúng khi cùng thứ tự file).
-    pub fn restore_mapped(
-        &self,
-        camera: &mut OrbitCamera,
-        section: &mut SectionMode,
-        scene: &mut Scene,
-        map: &dyn Fn(u32) -> Option<u32>,
-        storeys: bool,
-    ) {
+    /// Khôi phục view với chỉ số đúng như lúc chụp (cùng cảnh); bỏ chỉ số không còn hợp lệ.
+    pub fn restore(&self, camera: &mut OrbitCamera, section: &mut SectionMode, scene: &mut Scene) {
+        let n = scene.model.elements.len() as u32;
+        self.restore_mapped(camera, section, scene, &|i| (i < n).then_some(i));
+    }
+
+    /// Khôi phục view: `map` đổi chỉ số phần tử đã lưu sang chỉ số trong cảnh hiện tại.
+    pub fn restore_mapped(&self, camera: &mut OrbitCamera, section: &mut SectionMode, scene: &mut Scene, map: &dyn Fn(u32) -> Option<u32>) {
         self.camera.apply(camera);
         *section = self.section;
-        let n = scene.model.elements.len() as u32;
         scene.hidden_types = self.hidden_types.iter().cloned().collect();
-        scene.hidden_storeys = if storeys { self.hidden_storeys.iter().copied().filter(|&i| i < n).collect() } else { Default::default() };
+        scene.hidden_storeys = self.hidden_storeys.iter().filter_map(|&i| map(i)).collect();
         scene.hidden_elements = self.hidden_elements.iter().filter_map(|&i| map(i)).collect();
         scene.isolated = self.isolated.as_ref().map(|v| v.iter().filter_map(|&i| map(i)).collect());
         // View cũ (chưa lưu màu): về màu gốc, không giữ màu của view mở trước.
@@ -217,6 +244,19 @@ pub fn key_file_name(entry: &str) -> &str {
 
 /// Đổi chỉ số phần tử lúc lưu (file nạp theo thứ tự `saved`, mỗi file `len` phần tử) sang chỉ số
 /// hiện tại (`now[k]` = đoạn phần tử hiện tại của file thứ k trong `saved`).
+/// Ngược với [`remap_index`]: chỉ số `i` trong cảnh → chỉ số khi ghép các file theo thứ tự
+/// `ranges` (đoạn phần tử của từng file, theo thứ tự trong khoá).
+pub fn to_key_index(i: u32, ranges: &[std::ops::Range<u32>]) -> Option<u32> {
+    let mut start = 0u32;
+    for r in ranges {
+        if r.contains(&i) {
+            return Some(start + (i - r.start));
+        }
+        start += r.end - r.start;
+    }
+    None
+}
+
 pub fn remap_index(i: u32, now: &[std::ops::Range<u32>]) -> Option<u32> {
     let mut start = 0u32;
     for r in now {
@@ -382,6 +422,26 @@ pub fn panel_ui(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_index_is_inverse_of_remap() {
+        // Khoá: A (3 phần tử) rồi B (2), nhưng trong cảnh B được nạp trước (B 0..2, A 2..5).
+        let scene_ranges = [2..5u32, 0..2];
+        for i in 0..5 {
+            let k = to_key_index(i, &scene_ranges).unwrap();
+            assert_eq!(remap_index(k, &scene_ranges), Some(i));
+        }
+        assert_eq!(to_key_index(2, &scene_ranges), Some(0)); // phần tử đầu của A
+        assert_eq!(to_key_index(0, &scene_ranges), Some(3)); // phần tử đầu của B
+        assert_eq!(to_key_index(9, &scene_ranges), None);
+        // Màu lưu khi B nạp trước, mở lại khi A nạp trước (A 0..3, B 3..5): vẫn đúng cấu kiện.
+        let mut p = ViewPaint { colors: vec![([1, 2, 3], vec![0, 4])], alpha: vec![] };
+        p.map_indices(&|i| to_key_index(i, &scene_ranges));
+        let later = [0..3u32, 3..5];
+        let got: Vec<u32> = p.colors[0].1.iter().filter_map(|&k| remap_index(k, &later)).collect();
+        // Trước: phần tử 0 của B và phần tử 2 của A → sau: B0 = 3, A2 = 2.
+        assert_eq!(got, vec![2, 3]);
+    }
 
     #[test]
     fn remap_follows_file_order() {

@@ -5,6 +5,7 @@ members = [
     "crates/ifc-core",
     "crates/viewer-engine",
     "crates/viewer-app",
+    "crates/mesh-worker",
     "crates/server",
     "crates/ifc-cli",
 ]

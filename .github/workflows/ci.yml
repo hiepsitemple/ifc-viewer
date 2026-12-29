@@ -25,6 +25,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --locked
       - run: cargo check -p viewer-app --target wasm32-unknown-unknown --locked
+      - run: cargo check -p mesh-worker --target wasm32-unknown-unknown --locked
 
   docker:
     name: Docker image (linux/amd64)

@@ -15,6 +15,7 @@
 //! println!("{} phần tử, {} tam giác", loaded.model.elements.len(), loaded.geometry.triangle_count());
 //! ```
 
+pub mod cache;
 pub mod geometry;
 pub mod grid;
 pub mod merge;

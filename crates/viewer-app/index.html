@@ -6,6 +6,8 @@
   <title>IFC Viewer</title>
   <!-- trunk: build crate viewer-app (bin ifc-viewer) ra WASM -->
   <link data-trunk rel="rust" data-bin="ifc-viewer" data-wasm-opt="s" data-weak-refs />
+  <!-- Worker dựng hình song song (tên file cố định, trang chính tạo worker theo tên này) -->
+  <link data-trunk rel="rust" href="../mesh-worker/Cargo.toml" data-bin="ifc-mesh-worker" data-type="worker" data-loader-shim data-wasm-opt="s" />
   <!-- Font tiếng Nhật: chỉ tải khi người dùng chọn 日本語 -->
   <link data-trunk rel="copy-file" href="../viewer-engine/assets/fonts/MPLUS1p-Regular.ttf" data-target-path="fonts" />
   <style>
