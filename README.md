@@ -43,7 +43,7 @@ Việc parse và dựng hình chạy ở **máy người xem**, nên NAS chỉ p
 
 ## Bản desktop Windows và chế độ offline
 
-Tải `ifc-viewer-windows-x64.zip` ở trang [Releases](https://github.com/hiepsitemple/ifc-viewer/releases) (bản `desktop-latest` luôn là bản build mới nhất), giải nén rồi chạy `ifc-viewer.exe`, không cần cài.
+Tải `ifc-viewer-windows-x64.zip` ở release [desktop-stable](https://github.com/hiepsitemple/ifc-viewer/releases/tag/desktop-stable) (bản ổn định, chỉ đổi khi chạy workflow **Phát hành bản ổn định**), giải nén rồi chạy `ifc-viewer.exe`, không cần cài. Bản `desktop-latest` là bản thử, build lại ở mỗi lần đẩy code.
 
 Bản desktop mở ra trang đăng nhập; người dùng chọn đăng nhập (hoặc tạo tài khoản) hay *mở file IFC trên máy, không đăng nhập*. Địa chỉ server của dịch vụ được gắn lúc build: `IFC_VIEWER_SERVER=https://ten-mien-cua-ban cargo build --release -p viewer-app` (mặc định `http://localhost:8080`; đặt biến này lúc chạy để đổi tạm). Tài khoản có thể tạo dự án **chỉ trong máy** (không lên server, dùng offline).
 
@@ -139,7 +139,7 @@ Nếu mở ra internet, nên đặt `IFC_AUTH_TOKEN` và dùng Reverse Proxy c�
 
 ## Docker / NAS
 
-Image `ghcr.io/hiepsitemple/ifc-viewer:latest` (linux/amd64, khoảng 22 MB, trong đó phần lớn là web app WASM) được GitHub Actions tự build mỗi khi đẩy code lên `main`. NAS nên dùng `:stable`: tag này chỉ đổi khi bạn chạy workflow **Phát hành bản ổn định (NAS)** (xem [docs/synology.md](docs/synology.md)).
+Image `ghcr.io/hiepsitemple/ifc-viewer:latest` (linux/amd64, khoảng 22 MB, trong đó phần lớn là web app WASM) được GitHub Actions tự build mỗi khi đẩy code lên `main`. NAS nên dùng `:stable`: tag này chỉ đổi khi bạn chạy workflow **Phát hành bản ổn định** (xem [docs/synology.md](docs/synology.md)).
 
 ```bash
 docker run -d -p 8080:8080 -v /duong/dan/ifc:/data ghcr.io/hiepsitemple/ifc-viewer:latest

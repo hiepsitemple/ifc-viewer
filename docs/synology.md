@@ -48,9 +48,11 @@ Không nên mở thẳng cổng 8080 ra internet. Dùng Reverse Proxy của DSM:
 
 **Chỉ nhận bản bạn đã duyệt:** NAS dùng tag `:stable`, không phải `:latest`. Mỗi lần đẩy code lên, CI chỉ build `:latest` (bản thử), nên NAS không đổi gì. Khi đã thử bản mới và thấy ổn:
 
-1. GitHub → repo → **Actions** → **Phát hành bản ổn định (NAS)** → **Run workflow**.
+1. GitHub → repo → **Actions** → **Phát hành bản ổn định** → **Run workflow**.
 2. Để trống ô *Commit* để phát hành bản mới nhất, hoặc nhập mã commit (ví dụ `c537fd5`) để phát hành đúng bản đó. Muốn quay lại bản cũ cũng làm như vậy với mã commit cũ.
 3. Workflow chỉ gắn lại tag, không build lại, xong trong vài giây. Watchtower cài bản đó ở lần kiểm tra kế tiếp; muốn cài ngay thì cập nhật tay như dưới.
+
+Cùng lúc đó, bản exe Windows của commit này được đăng lên release `desktop-stable` (lấy đúng file CI đã build, không build lại).
 
 Làm được từ điện thoại qua app GitHub hoặc trình duyệt.
 

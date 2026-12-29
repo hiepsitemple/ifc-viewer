@@ -84,7 +84,7 @@ jobs:
         with:
           name: ifc-viewer-windows-x64
           path: dist/ifc-viewer-windows-x64.zip
-      # Nhánh main: cập nhật bản "desktop-latest" (bản thử mới nhất); tag v*: đăng bản chính thức.
+      # Nhánh main: cập nhật bản thử "desktop-latest"; bản ổn định "desktop-stable" do workflow release.yml đăng.
       - name: Đăng lên GitHub Releases
         shell: pwsh
         env:

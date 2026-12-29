@@ -8,7 +8,7 @@
 services:
   ifc-viewer:
     # Image dựng sẵn bởi GitHub Actions. `:stable` chỉ đổi khi bạn phát hành bản ổn định
-    # (GitHub → Actions → "Phát hành bản ổn định (NAS)"); `:latest` là bản thử mới nhất.
+    # (GitHub → Actions → "Phát hành bản ổn định"); `:latest` là bản thử mới nhất.
     # Muốn tự build: bỏ dòng image, dùng `build: .`
     image: ghcr.io/hiepsitemple/ifc-viewer:stable
     container_name: ifc-viewer

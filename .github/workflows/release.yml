@@ -1,10 +1,12 @@
-# Phát hành bản ổn định cho NAS: gắn tag `:stable` cho một image đã build sẵn.
+# Phát hành bản ổn định: NAS (tag `:stable` của image) và bản exe Windows (release `desktop-stable`).
 #
 # CI build `:latest` (và `:sha-xxxxxxx`) mỗi lần đẩy code lên main. NAS dùng `:stable`, nên chỉ nhận
-# bản mới khi bạn chạy workflow này: GitHub → Actions → "Phát hành bản ổn định (NAS)" → Run workflow.
+# bản mới khi bạn chạy workflow này: GitHub → Actions → "Phát hành bản ổn định" → Run workflow.
 # Không build lại: chỉ trỏ `:stable` vào đúng image đã có, mất vài giây. Watchtower trên NAS cài bản
 # đó ở lần kiểm tra kế tiếp (mặc định 3:00 sáng).
-name: Phát hành bản ổn định (NAS)
+# Bản exe: lấy đúng file CI đã build cho commit đó (artifact của lần chạy CI thành công mới nhất)
+# và đăng lên release `desktop-stable`. Bản `desktop-latest` vẫn là bản thử của mỗi lần đẩy code.
+name: Phát hành bản ổn định
 
 on:
   workflow_dispatch:
@@ -15,8 +17,9 @@ on:
         default: ""
 
 permissions:
-  contents: read
-  packages: write
+  contents: write    # đăng exe lên release desktop-stable
+  packages: write    # gắn tag :stable
+  actions: read      # tải artifact exe của lần chạy CI
 
 concurrency:
   group: release-stable
@@ -56,4 +59,37 @@ jobs:
             echo "- Image: \`$image:stable\` ← \`$src\`"
             [ -n "$rev" ] && echo "- Commit: \`$rev\`"
             echo "- NAS (Watchtower) sẽ cài bản này ở lần kiểm tra kế tiếp."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  desktop:
+    name: Đăng bản exe ổn định
+    runs-on: ubuntu-latest
+    steps:
+      - name: Lấy exe CI đã build và đăng lên desktop-stable
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ inputs.commit }}
+        run: |
+          set -euo pipefail
+          commit="$(echo "$COMMIT" | tr -d '[:space:]')"
+          [ -z "$commit" ] && commit="main"
+          sha="$(gh api "repos/$GH_REPO/commits/$commit" -q .sha)" || { echo "::error::Không tìm thấy commit $commit"; exit 1; }
+          echo "Commit: $sha"
+          # Lần chạy CI thành công mới nhất của commit này (lần chạy lại sau khi đổi biến repo thắng lần cũ)
+          run="$(gh run list -w ci.yml --commit "$sha" --status success --json databaseId -q '.[0].databaseId')"
+          [ -n "$run" ] || { echo "::error::Chưa có lần chạy CI thành công cho commit ${sha:0:7}"; exit 1; }
+          mkdir -p dist
+          gh run download "$run" -n ifc-viewer-windows-x64 -D dist || { echo "::error::Không tải được exe của lần chạy CI $run (artifact chỉ giữ 90 ngày; chạy lại CI cho commit này)"; exit 1; }
+          notes="Bản desktop Windows (x64) ổn định, build từ commit $sha. Giải nén rồi chạy ifc-viewer.exe, không cần cài đặt."
+          if gh release view desktop-stable > /dev/null 2>&1; then
+            gh release edit desktop-stable --notes "$notes" --latest
+          else
+            gh release create desktop-stable --title "IFC Viewer desktop (bản ổn định)" --notes "$notes" --target "$sha" --latest
+          fi
+          gh release upload desktop-stable dist/ifc-viewer-windows-x64.zip --clobber
+          {
+            echo "### Bản exe ổn định"
+            echo ""
+            echo "- Release \`desktop-stable\` ← commit \`${sha:0:7}\` (CI run $run)"
           } >> "$GITHUB_STEP_SUMMARY"
