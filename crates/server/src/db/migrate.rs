@@ -11,11 +11,12 @@ use super::*;
 /// 1: dự án nhóm không còn mở cho cả nhóm; chỉ thành viên dự án mới thấy.
 /// 2: gói Premium, email, khách hàng Stripe; người tạo dự án (tính hạn mức gói miễn phí).
 /// 3: công ty và licence Pro; mỗi nhóm cũ thành một công ty; quyền tải xuống, ngày tham gia dự án.
-pub const DB_VERSION: i64 = 3;
+/// 4: cài đặt dashboard của dự án (vị trí công trường, ghi chú, hiện trên dashboard).
+pub const DB_VERSION: i64 = 4;
 
 
 /// Các bước nâng cấp, theo thứ tự: (phiên bản sau bước, hàm).
-const STEPS: &[(i64, fn(&Connection) -> rusqlite::Result<()>)] = &[(1, v1), (2, v2), (3, v3)];
+const STEPS: &[(i64, fn(&Connection) -> rusqlite::Result<()>)] = &[(1, v1), (2, v2), (3, v3), (4, v4)];
 
 /// Nâng dữ liệu lên `DB_VERSION`; luôn dọn dấu vết admin hệ thống.
 pub(super) fn run(conn: &Connection, backup: Option<&Path>) -> anyhow::Result<()> {
@@ -95,6 +96,18 @@ fn v3(conn: &Connection) -> rusqlite::Result<()> {
     migrate_companies(conn)
 }
 
+/// 4: cài đặt dashboard của dự án.
+fn v4(conn: &Connection) -> rusqlite::Result<()> {
+    if !has_column(conn, "projects", "dash_location")? {
+        conn.execute_batch(
+            "ALTER TABLE projects ADD COLUMN dash_location TEXT NOT NULL DEFAULT '';
+             ALTER TABLE projects ADD COLUMN dash_note TEXT NOT NULL DEFAULT '';
+             ALTER TABLE projects ADD COLUMN dash_show INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    Ok(())
+}
+
 /// Phiên bản 3: thêm công ty và licence. Mỗi nhóm cũ thành một công ty cùng tên; thành viên
 /// nhóm vào công ty đó và được gán licence Pro (số licence = số người), nên không ai mất quyền.
 /// Admin trước đây là Quản lý mọi dự án nhóm: ghi thành thành viên dự án để giữ quyền đó (từ
@@ -147,6 +160,8 @@ pub(super) fn scrub_system_admins(conn: &Connection) -> rusqlite::Result<()> {
          UPDATE project_layouts SET updated_by = NULL WHERE updated_by IN (SELECT id FROM users WHERE is_admin = 1);
          UPDATE erection SET updated_by = NULL WHERE updated_by IN (SELECT id FROM users WHERE is_admin = 1);
          UPDATE share_links SET created_by = NULL WHERE created_by IN (SELECT id FROM users WHERE is_admin = 1);
+         UPDATE project_photos SET added_by = NULL WHERE added_by IN (SELECT id FROM users WHERE is_admin = 1);
+         UPDATE dashboard_links SET created_by = NULL WHERE created_by IN (SELECT id FROM users WHERE is_admin = 1);
          -- Dự án nhóm không còn ai Quản lý (trước đây chỉ admin quản lý): giao cho quản trị
          -- công ty sở hữu nhóm.
          INSERT INTO project_members (project_id, user_id, role, added)

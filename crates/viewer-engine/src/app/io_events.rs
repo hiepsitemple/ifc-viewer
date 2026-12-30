@@ -413,6 +413,14 @@ impl ViewerApp {
                     self.server.project_images.insert(id, (updated, tex));
                 }
                 IoEvent::Erection(p, r) => self.on_erection(p, r),
+                IoEvent::Photos(p, r) => self.on_photos(p, r),
+                IoEvent::Photo { project, id, thumb, result } => self.on_photo(ctx, project, id, thumb, result),
+                IoEvent::PhotoUploaded(p, r) => self.on_photo_uploaded(p, r),
+                IoEvent::ProjectDash(p, r) => self.on_project_dash(p, r),
+                IoEvent::DashLinks(c, r) => match r {
+                    Ok(l) => self.photos.links = Some((c, l.links)),
+                    Err(e) => self.notify(trf!("Lỗi tải link dashboard: {e}"; e = e), true),
+                },
                 IoEvent::Shares(p, r) => match r {
                     Ok(l) => self.site.shares = Some((p, l.links)),
                     Err(e) => self.notify(trf!("Lỗi tải link chia sẻ: {e}"; e = e), true),

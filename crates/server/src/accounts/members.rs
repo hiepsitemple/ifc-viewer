@@ -3,7 +3,7 @@
 use super::*;
 
 /// Quyền của người đang đăng nhập trong dự án `id` (404 nếu không được xem).
-pub(super) fn project_role(app: &AppState, u: &CurrentUser, id: i64) -> Result<Role, AppError> {
+pub(crate) fn project_role(app: &AppState, u: &CurrentUser, id: i64) -> Result<Role, AppError> {
     db(app)?.role_in_id(&u.info, id)?.ok_or_else(|| AppError::new(StatusCode::NOT_FOUND, "không tìm thấy dự án"))
 }
 
@@ -82,7 +82,11 @@ pub async fn update_shared_item(
     } else {
         return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ người tạo hoặc người Sửa mới sửa được view này"));
     };
-    Ok(Json(db.update_shared_item(id, item, &data)?))
+    let saved = db.update_shared_item(id, item, &data)?;
+    if old.kind == api_types::ITEM_VIEW && old.data.get("big") != saved.data.get("big") {
+        crate::dashboard::remove_view_image(&app, id, &old.data);
+    }
+    Ok(Json(saved))
 }
 
 /// Xoá ghi chú / view: người tạo hoặc người Sửa trở lên.
@@ -98,6 +102,9 @@ pub async fn delete_shared_item(
         return Err(AppError::new(StatusCode::FORBIDDEN, "chỉ người tạo hoặc người Sửa mới xoá được"));
     }
     db.delete_shared_item(id, item)?;
+    if old.kind == api_types::ITEM_VIEW {
+        crate::dashboard::remove_view_image(&app, id, &old.data);
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

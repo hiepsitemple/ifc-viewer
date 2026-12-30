@@ -174,6 +174,8 @@ pub fn company_window(app: &mut ViewerApp, ctx: &egui::Context) {
                 team = Some(std::mem::take(&mut st.new_team));
             }
         });
+        ui.separator();
+        crate::photos::company_dashboard_ui(app, ui, id);
     });
     if !open {
         app.server.company.open = None;

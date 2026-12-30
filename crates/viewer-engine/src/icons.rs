@@ -52,6 +52,7 @@ const MAP: &[(&str, &str, Color32)] = &[
     ("📷", ph::CAMERA, BLUE),
     ("📥", ph::DOWNLOAD_SIMPLE, GREEN),
     ("📤", ph::UPLOAD_SIMPLE, BLUE),
+    ("📺", ph::TELEVISION_SIMPLE, BLUE),
     ("✖", ph::X_CIRCLE, RED),
     ("✕", ph::X, NONE),
     ("👤", ph::USER, INDIGO),

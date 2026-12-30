@@ -18,6 +18,7 @@ use argon2::{Argon2, PasswordHasher, PasswordVerifier};
 use rusqlite::{params, Connection, OptionalExtension};
 
 mod companies;
+mod dashboard;
 mod migrate;
 mod projects;
 mod shared;
@@ -137,6 +138,25 @@ CREATE TABLE IF NOT EXISTS share_links (
     created_by INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
 -- Token API cho script (chỉ đọc). Chỉ lưu bản băm SHA-256.
+-- Ảnh công trường của dự án (file JPEG trong .ifc-viewer/photos/<dự án>/).
+CREATE TABLE IF NOT EXISTS project_photos (
+    id         INTEGER PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL,
+    added      INTEGER NOT NULL,
+    added_by   INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    width      INTEGER NOT NULL DEFAULT 0,
+    height     INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS project_photos_project ON project_photos(project_id);
+-- Link dashboard của công ty (mở trên màn hình, không cần đăng nhập, thu hồi được).
+CREATE TABLE IF NOT EXISTS dashboard_links (
+    token      TEXT PRIMARY KEY,
+    company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    label      TEXT NOT NULL,
+    created    INTEGER NOT NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
 CREATE TABLE IF NOT EXISTS api_tokens (
     id         INTEGER PRIMARY KEY,
     hash       TEXT NOT NULL UNIQUE,
@@ -150,6 +170,8 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 /// Độ dài (ký tự hex) của token link chia sẻ và token API; phiên đăng nhập dài 64.
 pub const SHARE_TOKEN_LEN: usize = 48;
 pub const API_TOKEN_LEN: usize = 56;
+/// Độ dài (ký tự hex) của mã link dashboard.
+pub const DASHBOARD_TOKEN_LEN: usize = 40;
 
 fn is_hex(t: &str, len: usize) -> bool {
     t.len() == len && t.bytes().all(|b| b.is_ascii_hexdigit())

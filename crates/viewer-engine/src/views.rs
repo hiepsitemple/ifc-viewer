@@ -17,6 +17,23 @@ pub const THUMB: Vec2 = Vec2::new(144.0, 81.0);
 
 /// Kích thước ảnh lưu kèm view (điểm ảnh).
 pub const IMAGE_SIZE: [u32; 2] = [256, 144];
+/// Ảnh lớn của view cho dashboard công ty (gửi riêng lên server, không lưu trong view).
+pub const BIG_SIZE: [u32; 2] = [1600, 900];
+
+/// Khoá mới cho ảnh lớn của view.
+pub fn new_big_key() -> String {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    crate::bcf::guid(crate::bcf::now(), n ^ 0xda5b).replace('-', "")
+}
+
+/// Ảnh RGBA → JPEG (bytes), chất lượng `quality`.
+pub fn encode_jpeg(rgba: &[u8], size: [u32; 2], quality: u8) -> Option<Vec<u8>> {
+    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality).encode(&rgb, size[0], size[1], image::ExtendedColorType::Rgb8).ok()?;
+    Some(out)
+}
 
 /// Nén ảnh RGBA thành JPEG base64 (lưu kèm view).
 pub fn encode_image(rgba: &[u8], size: [u32; 2]) -> Option<String> {
@@ -94,6 +111,9 @@ pub struct SavedView {
     /// đã có vị trí, theo thứ tự tạo trên server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order: Option<f64>,
+    /// Khoá ảnh lớn của view trên server (32 ký tự hex ngẫu nhiên): dashboard công ty tải ảnh này.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub big: Option<String>,
     /// File đang tắt (con mắt trong tab Directory) lúc lưu, theo khoá `tên#cỡ`. View cũ không
     /// có: mở ra thì bật mọi file của view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -186,6 +206,7 @@ impl SavedView {
             site: None,
             paint: Some(ViewPaint::capture(scene)),
             order: None,
+            big: None,
             off_files: None,
             thumb: None,
             thumb_failed: false,

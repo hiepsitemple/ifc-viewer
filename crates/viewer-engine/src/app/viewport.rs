@@ -54,6 +54,7 @@ impl ViewerApp {
         if let Some(action) = self.view_action.take() {
             self.apply_view_action(action, frame, ui.ctx().pixels_per_point());
         }
+        self.poll_photos();
         let picked = self.image_incoming.lock().ok().and_then(|mut g| g.take());
         if let Some((project, bytes)) = picked {
             match project_image_png(&bytes) {
@@ -68,7 +69,7 @@ impl ViewerApp {
             self.poll_project_capture(frame);
             ui.ctx().request_repaint();
         }
-        if !self.view_captures.is_empty() {
+        if !self.view_captures.is_empty() || !self.view_big_captures.is_empty() {
             self.poll_view_captures(frame);
             ui.ctx().request_repaint();
         }

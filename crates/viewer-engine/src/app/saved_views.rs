@@ -376,6 +376,12 @@ impl ViewerApp {
         if let Some(c) = self.capture_view(v, rs, views::IMAGE_SIZE) {
             self.view_captures.push((v.uid, c));
         }
+        // Ảnh lớn cho dashboard công ty: chỉ khi view thuộc dự án trên server và được sửa view.
+        if self.site_project().is_some() && self.can_edit_shared(v.author_id) && !self.view_big_captures.iter().any(|(u, _)| *u == v.uid) {
+            if let Some(c) = self.capture_view(v, rs, views::BIG_SIZE) {
+                self.view_big_captures.push((v.uid, c));
+            }
+        }
     }
 
     /// Ảnh lưu kèm view đọc xong: nén JPEG, gắn vào view và gửi lên server (nếu được sửa view).
@@ -389,12 +395,40 @@ impl ViewerApp {
             }
             None => true,
         });
+        let mut big = Vec::new();
+        self.view_big_captures.retain(|(uid, c)| match c.try_take(&rs.device) {
+            Some(rgba) => {
+                big.push((*uid, views::encode_jpeg(&rgba, c.size(), 82)));
+                false
+            }
+            None => true,
+        });
+        // Gắn cả ảnh nhỏ và khoá ảnh lớn trước, rồi gửi mỗi view một lần: hai lần gửi song song
+        // có thể đến server sai thứ tự và lần thiếu ảnh ghi đè lần đủ ảnh.
+        let mut push: Vec<u64> = Vec::new();
         for (uid, image) in done {
             let Some(image) = image else { continue };
             let Some(v) = self.views.by_file.values_mut().flatten().find(|v| v.uid == uid) else { continue };
             v.image = Some(image);
-            let author = v.author_id;
-            if self.can_edit_shared(author) {
+            push.push(uid);
+        }
+        let project = self.site_project();
+        for (uid, jpeg) in big {
+            let (Some(jpeg), Some(project)) = (jpeg, project) else { continue };
+            let Some(v) = self.views.by_file.values_mut().flatten().find(|v| v.uid == uid) else { continue };
+            let fresh = v.big.is_none();
+            let key = v.big.get_or_insert_with(views::new_big_key).clone();
+            self.io.put_view_image(&self.server.settings, project, &key, jpeg);
+            // Khoá mới phải lưu vào view; ảnh nhỏ còn đang chụp thì để lần gửi của ảnh nhỏ mang theo.
+            if fresh && !self.view_captures.iter().any(|(u, _)| *u == uid) {
+                push.push(uid);
+            }
+        }
+        push.sort_unstable();
+        push.dedup();
+        for uid in push {
+            let author = self.views.by_file.values().flatten().find(|v| v.uid == uid).map(|v| v.author_id);
+            if author.is_some_and(|a| self.can_edit_shared(a)) {
                 self.push_view(uid);
             }
         }

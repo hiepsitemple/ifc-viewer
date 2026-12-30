@@ -41,7 +41,7 @@ pub async fn admin_delete_company(
 }
 
 /// Quản trị công ty `id` (hoặc admin hệ thống).
-pub(super) fn require_company_admin(app: &AppState, u: &CurrentUser, id: i64) -> Result<(), AppError> {
+pub(crate) fn require_company_admin(app: &AppState, u: &CurrentUser, id: i64) -> Result<(), AppError> {
     if u.kind != AuthKind::Session {
         return Err(AppError::new(StatusCode::FORBIDDEN, "cần đăng nhập"));
     }

@@ -547,6 +547,107 @@ mod tests {
     }
 }
 
+// ---- Dashboard công ty: ảnh công trường, ảnh view lớn, link dashboard ----
+//
+// `GET|PUT /api/projects/{id}/dashboard` [`ProjectDashboard`] (đọc: thành viên; sửa: Quản lý).
+// `GET /api/projects/{id}/photos` → [`PhotoList`]; `POST /api/projects/{id}/photos?name=&w=&h=`
+// (thân: JPEG) → [`PhotoInfo`]; `PUT /api/projects/{id}/photos/{photo}/thumb` (JPEG nhỏ);
+// `GET /api/projects/{id}/photos/{photo}[?thumb=1]`; `DELETE /api/projects/{id}/photos/{photo}`.
+// `GET|PUT /api/projects/{id}/view-images/{key}`: ảnh lớn của view (JPEG, khoá = `SavedView.big`).
+// `GET|POST /api/companies/{id}/dashboards` [`DashboardLinks`] / [`NewDashboardLink`],
+// `DELETE /api/companies/{id}/dashboards/{token}` (quản trị công ty).
+// Không cần đăng nhập, chỉ cần mã link: `GET /api/dashboard/{token}` → [`DashboardFeed`],
+// `GET /api/dashboard/{token}/projects/{id}/views/{item}`, `.../photos/{photo}[?thumb=1]`.
+// Trang hiển thị: `/dashboard#<token>`.
+
+pub const API_DASHBOARD: &str = "/api/dashboard";
+/// Đường dẫn trang dashboard (mã link đặt sau dấu `#`, không gửi lên server).
+pub const DASHBOARD_PAGE: &str = "/dashboard";
+
+/// Cài đặt dashboard của một dự án.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProjectDashboard {
+    /// Vị trí công trường để lấy thời tiết: tên thành phố ("Reims") hoặc toạ độ "49.25, 4.03".
+    #[serde(default)]
+    pub location: String,
+    /// Ghi chú hiện ở khung Ghi chú của dashboard.
+    #[serde(default)]
+    pub note: String,
+    /// Hiện dự án này trên dashboard của công ty.
+    #[serde(default)]
+    pub show: bool,
+}
+
+/// Một ảnh công trường của dự án.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PhotoInfo {
+    pub id: i64,
+    pub name: String,
+    /// Giờ tải lên (giây Unix).
+    pub added: i64,
+    /// Người tải lên (trống với admin hệ thống / người đã xoá).
+    #[serde(default)]
+    pub by: String,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PhotoList {
+    pub photos: Vec<PhotoInfo>,
+}
+
+/// Link dashboard của công ty (mở trên màn hình công ty, không cần đăng nhập).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DashboardLink {
+    pub token: String,
+    pub label: String,
+    pub created: i64,
+    #[serde(default)]
+    pub by: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DashboardLinks {
+    pub links: Vec<DashboardLink>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct NewDashboardLink {
+    pub label: String,
+}
+
+/// Dữ liệu trang dashboard: các dự án công ty cho hiện, theo thứ tự tên.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DashboardFeed {
+    pub company: String,
+    pub projects: Vec<DashboardProject>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DashboardProject {
+    pub id: i64,
+    pub name: String,
+    pub location: String,
+    pub note: String,
+    pub views: Vec<DashboardView>,
+    /// Id ảnh công trường, mới nhất trước.
+    pub photos: Vec<i64>,
+}
+
+/// Một view đã lưu trên dashboard. `big`: có ảnh lớn (tải ở `.../views/{id}`); không có thì
+/// dùng ảnh nhỏ `thumb` (JPEG base64) lưu kèm view.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DashboardView {
+    pub id: i64,
+    pub name: String,
+    pub big: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumb: Option<String>,
+}
+
 // ---- Dữ liệu dùng chung trong dự án: ghi chú, view đã lưu, cây thư mục Directory ----
 //
 // `GET|POST /api/projects/{id}/items`, `PUT|DELETE /api/projects/{id}/items/{item}`,

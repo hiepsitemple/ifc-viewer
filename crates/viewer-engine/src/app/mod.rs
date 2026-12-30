@@ -132,6 +132,8 @@ pub enum LeftTab {
     Export,
     /// Công trường: trạng thái lắp dựng, 4D.
     Site,
+    /// Ảnh công trường của dự án.
+    Photos,
 }
 
 /// File chờ nạp. `add`: thêm vào cảnh đang xem (false: mở mới, thay cảnh cũ).
@@ -296,7 +298,7 @@ pub struct ViewerApp {
     loading_meta: Option<PendingLoad>,
     /// Kho dữ liệu trong máy (bản desktop; bản web: rỗng).
     pub(crate) store: crate::store::Store,
-    egui_ctx: egui::Context,
+    pub(crate) egui_ctx: egui::Context,
     /// File NAS chờ tải về kho (dự án ghim offline), tải lần lượt từng file.
     cache_queue: std::collections::VecDeque<String>,
     cache_busy: bool,
@@ -325,6 +327,8 @@ pub struct ViewerApp {
     pending_view: Option<(String, u64)>,
     /// Ảnh lưu kèm view đang đọc từ GPU về (theo uid của view).
     view_captures: Vec<(u64, crate::gpu::Capture)>,
+    /// Ảnh lớn của view (cho dashboard công ty) đang đọc từ GPU.
+    view_big_captures: Vec<(u64, crate::gpu::Capture)>,
     /// Texture của ảnh lưu kèm view (uid → (độ dài chuỗi ảnh, texture)), cho view bộ file khác.
     view_images: std::collections::HashMap<u64, (usize, egui::TextureHandle)>,
     /// Đang đổi tên một view của bộ file khác: (uid, tên đang gõ, đã giành focus).
@@ -395,6 +399,7 @@ pub struct ViewerApp {
     /// Màn hình hẹp (điện thoại) lúc mở app.
     pub(crate) narrow_screen: bool,
     pub(crate) site: crate::site::SiteState,
+    pub(crate) photos: crate::photos::PhotoState,
     /// X-ray: mọi phần tử trong suốt (trừ phần tử đang chọn); độ đục khi trong suốt.
     pub(crate) view_anim: Option<ViewAnim>,
 }
@@ -502,6 +507,7 @@ impl ViewerApp {
             view_action: None,
             pending_view: None,
             view_captures: Vec::new(),
+            view_big_captures: Vec::new(),
             view_images: Default::default(),
             view_grid: views::GridState::default(),
             project_capture: None,
@@ -539,6 +545,7 @@ impl ViewerApp {
             list_filter: Default::default(),
             color_by: Default::default(),
             site: crate::site::SiteState::with_colors(stage_colors),
+            photos: Default::default(),
             touch_ui: false,
             touch_styled: false,
             touch_checked: false,
@@ -1261,6 +1268,7 @@ impl eframe::App for ViewerApp {
         crate::folder_access::folder_access_window(self, ctx);
         crate::members::members_window(self, ctx);
         crate::site::share_view_window(self, ctx);
+        crate::photos::photo_windows(self, ctx);
         crate::members::teams_window(self, ctx);
         crate::compare::compare_window(self, ctx);
         crate::history::history_window(self, ctx);

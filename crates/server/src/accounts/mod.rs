@@ -136,7 +136,9 @@ fn query_token(req: &Request) -> Option<String> {
 /// - Có: phải có phiên hợp lệ (header Bearer, cookie hoặc `?token=`), trừ `/api/info` và đăng nhập.
 pub async fn require_auth(State(app): State<AppState>, mut req: Request, next: Next) -> Response {
     let path = req.uri().path();
-    if path == api_types::API_INFO || path == api_types::API_LOGIN || path == api_types::API_SIGNUP || path == api_types::API_STRIPE_WEBHOOK {
+    // Dashboard: tự kiểm tra mã link (không cần đăng nhập).
+    let dashboard = path.strip_prefix(api_types::API_DASHBOARD).is_some_and(|r| r.starts_with('/'));
+    if dashboard || path == api_types::API_INFO || path == api_types::API_LOGIN || path == api_types::API_SIGNUP || path == api_types::API_STRIPE_WEBHOOK {
         return next.run(req).await;
     }
     let Some(db) = app.db.as_ref() else {
@@ -185,7 +187,7 @@ fn read_only_guard(kind: &AuthKind, method: &axum::http::Method, path: &str) -> 
             || path == api_types::API_PROJECTS
             || path
                 .strip_prefix(&format!("{}/{}/", api_types::API_PROJECTS, scope.project))
-                .is_some_and(|rest| ["files", "items", "layout", "image", "erection"].iter().any(|p| rest == *p || rest.starts_with(&format!("{p}/"))));
+                .is_some_and(|rest| ["files", "items", "layout", "image", "erection", "photos", "dashboard", "view-images"].iter().any(|p| rest == *p || rest.starts_with(&format!("{p}/"))));
         if !allowed {
             return Err(AppError::new(StatusCode::FORBIDDEN, "link chia sẻ không xem được mục này"));
         }

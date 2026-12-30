@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Dashboard</title>
+<style>
+  :root {
+    --bg: #0e1726; --panel: #16233a; --panel2: #1c2c47; --line: #2b3f63;
+    --text: #eef3fb; --weak: #93a4c3; --accent: #4aa3ff; --focus: #ffb020;
+    --gap: 1.1vh; --radius: 1.2vh;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font-family: "Inter", "Noto Sans", "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  body.idle { cursor: none; }
+  #grid { position: absolute; inset: var(--gap); display: grid; gap: var(--gap);
+    grid-template-columns: minmax(0,69fr) minmax(0,31fr); grid-template-rows: 7vh minmax(0,1fr) 26vh;
+    grid-template-areas: "title date" "view side" "photos note"; }
+  .panel { background: var(--panel); border-radius: var(--radius); position: relative; overflow: hidden;
+    outline: none; border: 0.3vh solid transparent; transition: border-color .15s, transform .15s; }
+  .panel:focus, .panel.focus { border-color: var(--focus); box-shadow: 0 0 0 0.4vh rgba(255,176,32,.25); }
+  .panel h2 { margin: 0; font-size: 1.7vh; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--weak); }
+  #title { grid-area: title; display: flex; align-items: center; justify-content: center; padding: 0 2vh; }
+  #title .name { font-size: 4vh; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #date { grid-area: date; display: flex; align-items: center; justify-content: center; gap: 2vh; }
+  #date .clock { font-size: 4vh; font-weight: 700; font-variant-numeric: tabular-nums; }
+  #date .day { font-size: 2.2vh; color: var(--weak); text-transform: capitalize; }
+  #view { grid-area: view; background: #0a111d; }
+  #view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; opacity: 0; transition: opacity 1.2s; }
+  #view img.on { opacity: 1; }
+  #view .caption { position: absolute; left: 0; right: 0; bottom: 0; padding: 1.4vh 2vh; display: flex; justify-content: space-between;
+    align-items: end; background: linear-gradient(transparent, rgba(0,0,0,.65)); font-size: 2.4vh; }
+  #view .caption .count { color: var(--weak); font-size: 1.9vh; }
+  #view .bar { position: absolute; left: 0; bottom: 0; height: .5vh; background: var(--accent); width: 0; }
+  #side { grid-area: side; display: grid; grid-template-rows: auto minmax(0,1fr); min-height: 0; gap: var(--gap); background: none; border: none; }
+  #side > .panel { padding: 1.8vh 2vh; }
+  #weather .now { display: flex; align-items: center; gap: 2vh; margin-top: 1vh; }
+  #weather .now svg { width: 9vh; height: 9vh; flex: none; }
+  #weather .temp { font-size: 6vh; font-weight: 700; line-height: 1; }
+  #weather .desc { font-size: 2vh; color: var(--weak); }
+  #weather .place { font-size: 1.8vh; color: var(--weak); margin-top: .4vh; }
+  #weather .days { display: flex; gap: 1vh; margin-top: 1.6vh; }
+  #weather .days div { flex: 1; background: var(--panel2); border-radius: 1vh; padding: .8vh; text-align: center; font-size: 1.7vh; }
+  #weather .days svg { width: 4vh; height: 4vh; display: block; margin: .3vh auto; }
+  #cost .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--weak);
+    font-size: 2vh; text-align: center; padding: 3vh; }
+  #photos { grid-area: photos; padding: 1.4vh; }
+  #photos .track { position: absolute; inset: 1.4vh; overflow: hidden; }
+  #photos .strip { display: flex; gap: 1.4vh; height: 100%; transition: transform 1s ease; }
+  #photos .ph { flex: 0 0 calc((100% - 2.8vh) / 3); height: 100%; border-radius: 1vh; overflow: hidden; background: var(--panel2); }
+  #photos .ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  #photos .empty, #view .empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--weak); font-size: 2.2vh; }
+  #note { grid-area: note; padding: 1.8vh 2vh; }
+  #note .text { margin-top: 1vh; font-size: 2.3vh; line-height: 1.45; white-space: pre-wrap; overflow: hidden; max-height: calc(100% - 3vh); }
+  /* Phóng to một khung (OK / bấm chuột). */
+  .panel.zoom { position: fixed !important; inset: 2vh; z-index: 10; border-color: var(--focus); }
+  #photos.zoom .track { inset: 0; }
+  #photos.zoom .ph { flex-basis: 100%; }
+  #photos.zoom .ph img { object-fit: contain; background: #0a111d; }
+  #veil { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 9; display: none; }
+  body.zoomed #veil { display: block; }
+  #msg { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; text-align: center;
+    font-size: 3vh; color: var(--weak); padding: 10vh; z-index: 20; background: var(--bg); }
+  #paused { position: fixed; top: 2vh; right: 2vh; z-index: 30; background: var(--focus); color: #000; padding: .6vh 1.4vh;
+    border-radius: 1vh; font-size: 1.8vh; display: none; }
+  body.paused #paused { display: block; }
+</style>
+</head>
+<body>
+<div id="grid">
+  <div class="panel" id="title" tabindex="0"><div class="name"></div></div>
+  <div class="panel" id="date" tabindex="0"><span class="clock"></span><span class="day"></span></div>
+  <div class="panel" id="view" tabindex="0"><img alt=""><img alt=""><div class="empty" hidden></div>
+    <div class="caption"><span class="vname"></span><span class="count"></span></div><div class="bar"></div></div>
+  <div id="side">
+    <div class="panel" id="weather" tabindex="0"><h2 data-t="weather"></h2><div class="body"></div></div>
+    <div class="panel" id="cost" tabindex="0"><h2 data-t="cost"></h2><div class="empty" data-t="costLater"></div></div>
+  </div>
+  <div class="panel" id="photos" tabindex="0"><div class="track"><div class="strip"></div></div><div class="empty" hidden data-t="noPhotos"></div></div>
+  <div class="panel" id="note" tabindex="0"><h2 data-t="note"></h2><div class="text"></div></div>
+</div>
+<div id="veil"></div>
+<div id="msg"></div>
+<div id="paused" data-t="paused"></div>
+<script>
+"use strict";
+// Dashboard công ty: chạy lần lượt các dự án; ảnh view đổi mỗi 2 phút; dải ảnh công trường trượt
+// ngang; thời tiết Open-Meteo. Điều khiển bằng chuột / remote (mũi tên, OK, Back) qua HDMI-CEC.
+const VIEW_MS = 120000, PHOTO_MS = 8000, FEED_MS = 300000, WEATHER_MS = 1800000;
+const params = new URLSearchParams(location.hash.slice(1).replace(/^([0-9a-f]{40})/i, "k=$1"));
+const TOKEN = (params.get("k") || "").toLowerCase();
+const T = {
+  en: { weather: "Weather", cost: "Machinery & labour costs", costLater: "Coming soon", note: "Notes", noPhotos: "No site photos yet",
+        noViews: "No saved views", paused: "Paused", bad: "This dashboard link is wrong or has been revoked.", none: "No projects are shown on this dashboard yet.\nA project manager can turn it on in the Project tab of IFC Viewer.",
+        offline: "Cannot reach the server, retrying…", noPlace: "Set the site location in the Project tab", wx: ["Clear","Mostly clear","Cloudy","Fog","Drizzle","Rain","Snow","Showers","Thunderstorm"] },
+  vi: { weather: "Thời tiết", cost: "Chi phí máy móc & nhân lực", costLater: "Sẽ có sau", note: "Ghi chú", noPhotos: "Chưa có ảnh công trường",
+        noViews: "Chưa có view đã lưu", paused: "Tạm dừng", bad: "Link dashboard không đúng hoặc đã bị thu hồi.", none: "Chưa có dự án nào được hiện trên dashboard.\nQuản lý dự án bật trong tab Dự án của IFC Viewer.",
+        offline: "Không kết nối được server, đang thử lại…", noPlace: "Đặt vị trí công trường trong tab Dự án", wx: ["Trời quang","Ít mây","Nhiều mây","Sương mù","Mưa phùn","Mưa","Tuyết","Mưa rào","Dông"] },
+  fr: { weather: "Météo", cost: "Coûts engins et main-d’œuvre", costLater: "Bientôt disponible", note: "Notes", noPhotos: "Pas encore de photos de chantier",
+        noViews: "Aucune vue enregistrée", paused: "En pause", bad: "Ce lien de tableau de bord est incorrect ou a été révoqué.", none: "Aucun projet n’est encore affiché.\nUn chef de projet peut l’activer dans l’onglet Projet d’IFC Viewer.",
+        offline: "Serveur injoignable, nouvel essai…", noPlace: "Indiquez l’emplacement du chantier dans l’onglet Projet", wx: ["Dégagé","Peu nuageux","Nuageux","Brouillard","Bruine","Pluie","Neige","Averses","Orage"] },
+  es: { weather: "Tiempo", cost: "Costes de maquinaria y mano de obra", costLater: "Próximamente", note: "Notas", noPhotos: "Aún no hay fotos de obra",
+        noViews: "No hay vistas guardadas", paused: "En pausa", bad: "Este enlace del panel es incorrecto o fue revocado.", none: "Aún no se muestra ningún proyecto.\nUn gestor de proyecto puede activarlo en la pestaña Proyecto de IFC Viewer.",
+        offline: "No se puede conectar con el servidor, reintentando…", noPlace: "Indique la ubicación de la obra en la pestaña Proyecto", wx: ["Despejado","Poco nuboso","Nublado","Niebla","Llovizna","Lluvia","Nieve","Chubascos","Tormenta"] },
+  ja: { weather: "天気", cost: "機械・人件費", costLater: "準備中", note: "メモ", noPhotos: "現場写真はまだありません",
+        noViews: "保存ビューはありません", paused: "一時停止", bad: "このダッシュボードのリンクは無効か、取り消されています。", none: "表示するプロジェクトがまだありません。\nIFC Viewer の「プロジェクト」タブで管理者が有効にできます。",
+        offline: "サーバーに接続できません。再試行中…", noPlace: "「プロジェクト」タブで現場の場所を設定してください", wx: ["快晴","晴れ","くもり","霧","霧雨","雨","雪","にわか雨","雷雨"] },
+  ru: { weather: "Погода", cost: "Затраты на технику и персонал", costLater: "Скоро", note: "Заметки", noPhotos: "Фото объекта пока нет",
+        noViews: "Нет сохранённых видов", paused: "Пауза", bad: "Ссылка на панель неверна или отозвана.", none: "На панели пока нет проектов.\nМенеджер проекта может включить показ во вкладке «Проект» IFC Viewer.",
+        offline: "Сервер недоступен, повтор…", noPlace: "Укажите местоположение объекта во вкладке «Проект»", wx: ["Ясно","Малооблачно","Облачно","Туман","Морось","Дождь","Снег","Ливни","Гроза"] },
+};
+const LANG = (() => {
+  const want = (params.get("lang") || navigator.language || "en").slice(0, 2).toLowerCase();
+  return T[want] ? want : "en";
+})();
+const L = T[LANG];
+document.documentElement.lang = LANG;
+document.querySelectorAll("[data-t]").forEach(e => e.textContent = L[e.dataset.t]);
+const $ = s => document.querySelector(s);
+
+let feed = null, pi = 0, vi = 0, photoPos = 0, paused = false, zoomed = null;
+let viewTimer = null, photoTimer = null, viewStart = 0;
+const weatherCache = new Map();
+
+function message(text) {
+  const m = $("#msg");
+  m.textContent = text || "";
+  m.style.display = text ? "flex" : "none";
+}
+
+// ---- Đồng hồ ----
+function tick() {
+  const d = new Date();
+  $("#date .clock").textContent = d.toLocaleTimeString(LANG, { hour: "2-digit", minute: "2-digit" });
+  $("#date .day").textContent = d.toLocaleDateString(LANG, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+}
+setInterval(tick, 1000); tick();
+
+// ---- Dữ liệu ----
+async function loadFeed() {
+  if (!/^[0-9a-f]{40}$/.test(TOKEN)) { message(L.bad); return; }
+  try {
+    const r = await fetch(`/api/dashboard/${TOKEN}`, { cache: "no-store" });
+    if (r.status === 404) { feed = null; message(L.bad); return; }
+    if (!r.ok) throw new Error(r.status);
+    const f = await r.json();
+    const cur = feed && feed.projects[pi] ? feed.projects[pi].id : null;
+    feed = f;
+    if (!feed.projects.length) { message(L.none); return; }
+    message("");
+    const keep = feed.projects.findIndex(p => p.id === cur);
+    if (keep >= 0) { pi = keep; vi = Math.min(vi, Math.max(0, feed.projects[pi].views.length - 1)); render(false); }
+    else { pi = 0; vi = 0; render(true); }
+  } catch (e) {
+    if (!feed) message(L.offline);
+  }
+}
+setInterval(loadFeed, FEED_MS);
+
+const project = () => feed && feed.projects[pi];
+
+let shownView = null, shownPhotos = "";
+function render(newProject) {
+  const p = project(); if (!p) return;
+  $("#title .name").textContent = p.name;
+  $("#note .text").textContent = p.note || "";
+  if (newProject) { photoPos = 0; }
+  // Làm mới dữ liệu (5 phút một lần): chỉ vẽ lại phần đã đổi, không đặt lại giờ đổi view.
+  const v = p.views.length ? p.views[vi % p.views.length] : null;
+  const vkey = v ? `${p.id}:${v.id}:${v.big}` : `${p.id}:-`;
+  if (newProject || vkey !== shownView) showView();
+  else $("#view .count").textContent = v ? `${vi % p.views.length + 1} / ${p.views.length}` : "";
+  const pkey = `${p.id}:${p.photos.join(",")}`;
+  if (newProject || pkey !== shownPhotos) { if (!newProject) photoPos = 0; renderPhotos(); }
+  showWeather(p);
+}
+
+// ---- Ảnh view ----
+let front = 0;
+function viewUrl(p, v) {
+  return v.big ? `/api/dashboard/${TOKEN}/projects/${p.id}/views/${v.id}` : `data:image/jpeg;base64,${v.thumb}`;
+}
+function showView() {
+  const p = project(); if (!p) return;
+  const imgs = document.querySelectorAll("#view img"), empty = $("#view .empty");
+  clearTimeout(viewTimer);
+  viewStart = Date.now();
+  { const v = p.views.length ? p.views[vi % p.views.length] : null; shownView = v ? `${p.id}:${v.id}:${v.big}` : `${p.id}:-`; }
+  if (!p.views.length) {
+    imgs.forEach(i => i.classList.remove("on"));
+    empty.hidden = false; empty.textContent = L.noViews;
+    $("#view .vname").textContent = ""; $("#view .count").textContent = "";
+  } else {
+    empty.hidden = true;
+    const v = p.views[vi % p.views.length];
+    const next = imgs[1 - front];
+    next.onload = () => { next.classList.add("on"); imgs[front].classList.remove("on"); front = 1 - front; };
+    next.src = viewUrl(p, v);
+    $("#view .vname").textContent = v.name;
+    $("#view .count").textContent = `${vi % p.views.length + 1} / ${p.views.length}`;
+    // Tải trước ảnh view kế tiếp.
+    const n = p.views[(vi + 1) % p.views.length];
+    if (n && n.big) { const pre = new Image(); pre.src = viewUrl(p, n); }
+  }
+  if (!paused) viewTimer = setTimeout(nextView, VIEW_MS);
+}
+// Hết view của dự án thì sang dự án sau.
+function nextView() {
+  const p = project(); if (!p) return;
+  if (vi + 1 < p.views.length) { vi++; showView(); return; }
+  nextProject(1);
+}
+function stepView(d) {
+  const p = project(); if (!p || !p.views.length) return;
+  vi = (vi + d + p.views.length) % p.views.length; showView();
+}
+function nextProject(d) {
+  if (!feed || !feed.projects.length) return;
+  pi = (pi + d + feed.projects.length) % feed.projects.length; vi = 0;
+  render(true);
+}
+setInterval(() => {
+  const bar = $("#view .bar");
+  bar.style.width = paused ? bar.style.width : `${Math.min(100, (Date.now() - viewStart) / VIEW_MS * 100)}%`;
+}, 1000);
+
+// ---- Ảnh công trường: 3 ảnh, trượt ngang từng ảnh ----
+function renderPhotos() {
+  const p = project(); const strip = $("#photos .strip"), empty = $("#photos .empty");
+  strip.innerHTML = "";
+  clearInterval(photoTimer);
+  shownPhotos = p ? `${p.id}:${p.photos.join(",")}` : "";
+  if (!p || !p.photos.length) { empty.hidden = false; return; }
+  empty.hidden = true;
+  // Lặp lại ảnh đầu ở cuối để trượt vòng không bị trống.
+  const ids = p.photos.length > 3 ? p.photos.concat(p.photos.slice(0, 3)) : p.photos;
+  for (const id of ids) {
+    const d = document.createElement("div"); d.className = "ph";
+    const img = document.createElement("img"); img.loading = "lazy"; img.alt = "";
+    img.dataset.id = id;
+    img.src = `/api/dashboard/${TOKEN}/projects/${p.id}/photos/${id}?thumb=${zoomed === "photos" ? 0 : 1}`;
+    d.appendChild(img); strip.appendChild(d);
+  }
+  placePhotos(false);
+  photoTimer = setInterval(() => { if (!paused) stepPhoto(1); }, PHOTO_MS);
+}
+function placePhotos(anim) {
+  const strip = $("#photos .strip"), first = strip.firstElementChild; if (!first) return;
+  const step = first.getBoundingClientRect().width + parseFloat(getComputedStyle(strip).gap || 0);
+  strip.style.transition = anim ? "" : "none";
+  strip.style.transform = `translateX(${-photoPos * step}px)`;
+  if (!anim) { void strip.offsetWidth; strip.style.transition = ""; }
+}
+function stepPhoto(d) {
+  const p = project(); if (!p || !p.photos.length) return;
+  const n = p.photos.length;
+  const visible = zoomed === "photos" ? 1 : 3;
+  if (n <= visible) return;
+  photoPos += d;
+  if (photoPos < 0) { photoPos = n; placePhotos(false); photoPos = n - 1; }
+  placePhotos(true);
+  if (photoPos >= n) setTimeout(() => { photoPos -= n; placePhotos(false); }, 1050);
+}
+window.addEventListener("resize", () => placePhotos(false));
+
+// ---- Thời tiết (Open-Meteo, không cần khoá) ----
+const ICON = {
+  sun: '<circle cx="32" cy="32" r="12" fill="#ffcc33"/><g stroke="#ffcc33" stroke-width="4" stroke-linecap="round"><path d="M32 6v8M32 50v8M6 32h8M50 32h8M13.6 13.6l5.7 5.7M44.7 44.7l5.7 5.7M13.6 50.4l5.7-5.7M44.7 19.3l5.7-5.7"/></g>',
+  part: '<circle cx="24" cy="24" r="10" fill="#ffcc33"/><path d="M22 50h26a10 10 0 0 0 0-20 14 14 0 0 0-27 4 8 8 0 0 0 1 16z" fill="#dfe7f3"/>',
+  cloud: '<path d="M18 48h30a11 11 0 0 0 0-22 15 15 0 0 0-29 4 9 9 0 0 0-1 18z" fill="#c7d2e3"/>',
+  fog: '<path d="M18 36h30a11 11 0 0 0 0-22 15 15 0 0 0-29 4 9 9 0 0 0-1 18z" fill="#c7d2e3"/><g stroke="#93a4c3" stroke-width="4" stroke-linecap="round"><path d="M12 46h40M18 54h28"/></g>',
+  rain: '<path d="M18 38h30a11 11 0 0 0 0-22 15 15 0 0 0-29 4 9 9 0 0 0-1 18z" fill="#c7d2e3"/><g stroke="#4aa3ff" stroke-width="4" stroke-linecap="round"><path d="M22 46l-3 8M33 46l-3 8M44 46l-3 8"/></g>',
+  snow: '<path d="M18 38h30a11 11 0 0 0 0-22 15 15 0 0 0-29 4 9 9 0 0 0-1 18z" fill="#c7d2e3"/><g fill="#fff"><circle cx="22" cy="50" r="3"/><circle cx="33" cy="54" r="3"/><circle cx="44" cy="50" r="3"/></g>',
+  storm: '<path d="M18 38h30a11 11 0 0 0 0-22 15 15 0 0 0-29 4 9 9 0 0 0-1 18z" fill="#9fb0c9"/><path d="M34 38l-8 12h7l-4 10 11-14h-7l4-8z" fill="#ffcc33"/>',
+};
+// Mã thời tiết WMO → (biểu tượng, mô tả).
+function wmo(c) {
+  if (c === 0) return ["sun", 0];
+  if (c <= 2) return ["part", 1];
+  if (c === 3) return ["cloud", 2];
+  if (c <= 48) return ["fog", 3];
+  if (c <= 57) return ["rain", 4];
+  if (c <= 67) return ["rain", 5];
+  if (c <= 77) return ["snow", 6];
+  if (c <= 82) return ["rain", 7];
+  if (c <= 86) return ["snow", 6];
+  return ["storm", 8];
+}
+const svg = k => `<svg viewBox="0 0 64 64">${ICON[k]}</svg>`;
+async function place(loc) {
+  const m = loc.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (m) return { lat: +m[1], lon: +m[2], name: "" };
+  const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=${LANG}&name=${encodeURIComponent(loc.split(",")[0].trim())}`);
+  const j = await r.json();
+  const g = j.results && j.results[0];
+  if (!g) throw new Error("not found");
+  return { lat: g.latitude, lon: g.longitude, name: [g.name, g.country].filter(Boolean).join(", ") };
+}
+async function showWeather(p) {
+  const box = $("#weather .body");
+  if (!p.location) { box.innerHTML = `<div class="place">${esc(L.noPlace)}</div>`; return; }
+  const hit = weatherCache.get(p.location);
+  if (hit && Date.now() - hit.at < WEATHER_MS) { box.innerHTML = hit.html; return; }
+  try {
+    const pl = await place(p.location);
+    const u = `https://api.open-meteo.com/v1/forecast?latitude=${pl.lat}&longitude=${pl.lon}&current=temperature_2m,weather_code,wind_speed_10m` +
+      `&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=4&timezone=auto`;
+    const w = await (await fetch(u)).json();
+    const [ic, di] = wmo(w.current.weather_code);
+    const days = w.daily.time.slice(1, 4).map((t, i) => {
+      const [dic] = wmo(w.daily.weather_code[i + 1]);
+      const name = new Date(t + "T12:00").toLocaleDateString(LANG, { weekday: "short" });
+      return `<div>${esc(name)}${svg(dic)}${Math.round(w.daily.temperature_2m_max[i + 1])}° / ${Math.round(w.daily.temperature_2m_min[i + 1])}°</div>`;
+    }).join("");
+    const html = `<div class="now">${svg(ic)}<div><div class="temp">${Math.round(w.current.temperature_2m)}°C</div>` +
+      `<div class="desc">${esc(L.wx[di])} · ${Math.round(w.current.wind_speed_10m)} km/h</div>` +
+      `<div class="place">${esc(pl.name || p.location)}</div></div></div><div class="days">${days}</div>`;
+    weatherCache.set(p.location, { at: Date.now(), html });
+    if (project() === p) box.innerHTML = html;
+  } catch (e) {
+    if (project() === p) box.innerHTML = `<div class="place">${esc(p.location)} · —</div>`;
+  }
+}
+function esc(s) { const d = document.createElement("div"); d.textContent = s; return d.innerHTML; }
+
+// ---- Điều khiển: chuột / remote (HDMI-CEC thành phím mũi tên, OK = Enter, Back) ----
+const ORDER = [["title", "date"], ["view", "weather"], ["view", "cost"], ["photos", "note"]];
+function focusId() { return document.activeElement && document.activeElement.id; }
+function focusPanel(id) { const e = document.getElementById(id); if (e) e.focus(); }
+function move(dx, dy) {
+  const id = focusId();
+  let r = ORDER.findIndex(row => row.includes(id)), c = r >= 0 ? ORDER[r].indexOf(id) : 0;
+  if (r < 0) { focusPanel("view"); return; }
+  if (dy) { let nr = r; do { nr += dy; } while (nr >= 0 && nr < ORDER.length && ORDER[nr][c] === id); if (nr >= 0 && nr < ORDER.length) r = nr; }
+  if (dx) c = Math.max(0, Math.min(1, c + dx));
+  focusPanel(ORDER[r][c]);
+}
+function zoom(id) {
+  unzoom();
+  const e = document.getElementById(id); if (!e || id === "title" || id === "date") return;
+  zoomed = id; e.classList.add("zoom"); document.body.classList.add("zoomed");
+  if (id === "photos") { renderPhotos(); }
+  setTimeout(() => placePhotos(false), 50);
+}
+function unzoom() {
+  if (!zoomed) return;
+  const was = zoomed;
+  document.getElementById(was).classList.remove("zoom"); document.body.classList.remove("zoomed"); zoomed = null;
+  if (was === "photos") renderPhotos();
+  setTimeout(() => placePhotos(false), 50);
+}
+function togglePause() {
+  paused = !paused; document.body.classList.toggle("paused", paused);
+  if (!paused) showView(); else clearTimeout(viewTimer);
+}
+const BACK = new Set(["Escape", "Backspace", "BrowserBack", "GoBack", "XF86Back"]);
+document.addEventListener("keydown", e => {
+  const k = e.key;
+  if (BACK.has(k) || e.keyCode === 461 || e.keyCode === 10009) { e.preventDefault(); unzoom(); return; }
+  if (k === "Enter" || k === "Select" || k === "OK") { e.preventDefault(); const id = focusId() || "view"; zoomed === id ? unzoom() : zoom(id); return; }
+  if (k === " " || k === "MediaPlayPause" || k === "MediaPlay" || k === "MediaPause") { e.preventDefault(); togglePause(); return; }
+  if (k === "PageDown" || k === "ChannelDown" || k === "MediaTrackNext") { e.preventDefault(); nextProject(1); return; }
+  if (k === "PageUp" || k === "ChannelUp" || k === "MediaTrackPrevious") { e.preventDefault(); nextProject(-1); return; }
+  const dir = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[k];
+  if (!dir) return;
+  e.preventDefault();
+  if (zoomed === "view" && dir[0]) { stepView(dir[0]); return; }
+  if (zoomed === "photos" && dir[0]) { stepPhoto(dir[0]); return; }
+  if (zoomed) return;
+  move(dir[0], dir[1]);
+});
+document.querySelectorAll(".panel").forEach(p => p.addEventListener("click", () => {
+  p.focus();
+  zoomed === p.id ? unzoom() : zoom(p.id);
+}));
+$("#veil").addEventListener("click", unzoom);
+// Ẩn con trỏ chuột khi không dùng.
+let idle;
+document.addEventListener("mousemove", () => { document.body.classList.remove("idle"); clearTimeout(idle); idle = setTimeout(() => document.body.classList.add("idle"), 3000); });
+
+focusPanel("view");
+loadFeed();
+</script>
+</body>
+</html>

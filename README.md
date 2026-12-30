@@ -38,6 +38,7 @@ Việc parse và dựng hình chạy ở **máy người xem**, nên NAS chỉ p
 | Công trường | Tab 🏗 Công trường: đánh dấu cấu kiện (hoặc cả cụm) **Đã chế tạo / Đã giao / Đã lắp** theo ngày (người Sửa trở lên, cũng có trong menu chuột phải), thanh tiến độ, tô màu theo trạng thái. **Mô phỏng 4D**: thanh trượt và nút chạy theo ngày đã đánh dấu; cấu kiện chưa tới giai đoạn nào được làm mờ hoặc ẩn |
 | Link xem chỉ đọc | Tab Dự án → 🔗 Link xem chỉ đọc (người Quản lý): tạo link có hạn 1–365 ngày cho chủ đầu tư, kiến trúc sư… xem mô hình, view, ghi chú, tiến độ mà không cần tài khoản; thu hồi bất cứ lúc nào |
 | API cho script | Token API chỉ đọc (cửa sổ Tài khoản) để Python, Excel đọc danh sách file, bảng thuộc tính / khối lượng (do viewer gửi lên khi mở file) và trạng thái lắp dựng. Xem [docs/api.md](docs/api.md) |
+| Dashboard công ty | Trang `/dashboard` cho TV qua Raspberry Pi: chạy lần lượt các dự án, view đổi mỗi 2 phút, thời tiết công trường, dải ảnh công trường (tab 🖼 Ảnh của dự án), ghi chú; điều khiển bằng remote TV. Xem [docs/dashboard.md](docs/dashboard.md) |
 | Máy tính bảng / điện thoại | Một ngón kéo: xoay · hai ngón: chụm để zoom, kéo để dời · chạm: chọn · chạm giữ: menu. Phát hiện màn hình cảm ứng thì nút to hơn; màn hình hẹp thì gập bảng bên |
 | Lịch sử phiên bản | Import đè file cùng tên: server giữ bản cũ trong thư mục ẩn `.versions` của dự án (tối đa 10 bản mỗi file). Chuột phải lên file trong Directory → 🕘 Lịch sử phiên bản: ⚖ So sánh bản cũ với bản hiện tại, hoặc ↺ Khôi phục (người có quyền Sửa; bản đang dùng được giữ lại trong lịch sử) |
 

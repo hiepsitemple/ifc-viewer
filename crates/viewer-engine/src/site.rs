@@ -283,7 +283,7 @@ impl SiteState {
 
 impl ViewerApp {
     /// Dự án server đang mở (đăng nhập hoặc link chia sẻ), không offline.
-    fn site_project(&self) -> Option<i64> {
+    pub(crate) fn site_project(&self) -> Option<i64> {
         let s = &self.server;
         (s.settings.accounts && s.in_project && s.me.is_some() && !s.offline && s.local_project.is_none()).then_some(s.settings.project)
     }

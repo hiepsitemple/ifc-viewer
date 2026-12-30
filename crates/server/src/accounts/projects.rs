@@ -118,6 +118,7 @@ pub async fn delete_project(
         tokio::fs::rename(&dir, trash.join(format!("{} ({})", p.folder, db::now()))).await?;
     }
     db.delete_project(id)?;
+    crate::dashboard::remove_project_media(&app, id);
     tracing::info!(user = %u.info.username, project = %p.name, "xoá dự án");
     Ok(StatusCode::NO_CONTENT)
 }

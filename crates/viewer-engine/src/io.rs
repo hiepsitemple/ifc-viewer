@@ -79,6 +79,16 @@ pub enum IoEvent {
     DataIndex(i64, Result<api_types::DataIndex, String>),
     /// Đã gửi bảng thuộc tính của file `key` (hoặc lỗi).
     DataUploaded { key: String, result: Result<(), String> },
+    /// Ảnh công trường của dự án.
+    Photos(i64, Result<api_types::PhotoList, String>),
+    /// Nội dung một ảnh công trường (`thumb`: ảnh nhỏ).
+    Photo { project: i64, id: i64, thumb: bool, result: Result<Vec<u8>, String> },
+    /// Đã gửi xong (hoặc lỗi) một ảnh công trường.
+    PhotoUploaded(i64, Result<(), String>),
+    /// Cài đặt dashboard của dự án.
+    ProjectDash(i64, Result<api_types::ProjectDashboard, String>),
+    /// Link dashboard của công ty.
+    DashLinks(i64, Result<api_types::DashboardLinks, String>),
     Error(String),
     /// Tải file mô hình từ server lỗi (để đếm số file còn đang tải).
     DownloadFailed(String),
@@ -178,6 +188,32 @@ impl Io {
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move {
             if let Some(file) = rfd::AsyncFileDialog::new().add_filter(&label, &exts).pick_file().await {
+                let bytes = file.read().await;
+                done(file.file_name(), bytes);
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// Chọn nhiều file (ảnh…); `done` được gọi cho từng file.
+    pub fn pick_files(&self, label: &str, exts: &[&str], done: impl Fn(String, Vec<u8>) + Send + 'static) {
+        let ctx = self.ctx.clone();
+        let label = label.to_owned();
+        let exts: Vec<String> = exts.iter().map(|e| e.to_string()).collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(move || {
+            for path in rfd::FileDialog::new().add_filter(&label, &exts).pick_files().unwrap_or_default() {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                match std::fs::read(&path) {
+                    Ok(bytes) => done(name, bytes),
+                    Err(e) => log::error!("không đọc được {}: {e}", path.display()),
+                }
+                ctx.request_repaint();
+            }
+        });
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move {
+            for file in rfd::AsyncFileDialog::new().add_filter(&label, &exts).pick_files().await.unwrap_or_default() {
                 let bytes = file.read().await;
                 done(file.file_name(), bytes);
                 ctx.request_repaint();
@@ -1003,4 +1039,100 @@ fn check(r: Result<ehttp::Response, String>) -> Result<(), String> {
     }
     let msg = serde_json::from_slice::<api_types::ApiError>(&r.bytes).map(|e| crate::i18n::tr_dyn(&e.error)).unwrap_or(r.status_text);
     Err(format!("HTTP {}: {msg}", r.status))
+}
+
+fn jpeg_request(s: &ServerSettings, method: &str, path: &str, jpeg: Vec<u8>) -> ehttp::Request {
+    let mut req = s.request(method, path, jpeg);
+    req.headers.headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
+    req.headers.insert("Content-Type", "image/jpeg");
+    req
+}
+
+/// Dashboard công ty: ảnh công trường, ảnh view lớn, cài đặt dashboard, link dashboard.
+impl Io {
+    pub fn list_photos(&self, s: &ServerSettings, project: i64) {
+        let io = self.clone();
+        let path = format!("{}/{project}/photos", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| io.send(IoEvent::Photos(project, parse_json(r))));
+    }
+
+    pub fn photo(&self, s: &ServerSettings, project: i64, id: i64, thumb: bool) {
+        let io = self.clone();
+        let path = format!("{}/{project}/photos/{id}{}", api_types::API_PROJECTS, if thumb { "?thumb=1" } else { "" });
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| {
+            let result = r.and_then(|r| if r.ok { Ok(r.bytes) } else { Err(format!("HTTP {}", r.status)) });
+            io.send(IoEvent::Photo { project, id, thumb, result })
+        });
+    }
+
+    /// Gửi ảnh lớn rồi ảnh nhỏ của một ảnh công trường.
+    pub fn upload_photo(&self, s: &ServerSettings, project: i64, name: &str, size: [u32; 2], full: Vec<u8>, thumb: Vec<u8>) {
+        let (io, s2) = (self.clone(), s.clone());
+        let enc: String = name.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        let path = format!("{}/{project}/photos?name={enc}&w={}&h={}", api_types::API_PROJECTS, size[0], size[1]);
+        ehttp::fetch(jpeg_request(s, "POST", &path, full), move |r| match parse_json::<api_types::PhotoInfo>(r) {
+            Ok(p) => {
+                let path = format!("{}/{project}/photos/{}/thumb", api_types::API_PROJECTS, p.id);
+                let io2 = io.clone();
+                ehttp::fetch(jpeg_request(&s2, "PUT", &path, thumb), move |r| io2.send(IoEvent::PhotoUploaded(project, parse_empty(r))));
+            }
+            Err(e) => io.send(IoEvent::PhotoUploaded(project, Err(e))),
+        });
+    }
+
+    pub fn delete_photo(&self, s: &ServerSettings, project: i64, id: i64) {
+        let (io, s2) = (self.clone(), s.clone());
+        let path = format!("{}/{project}/photos/{id}", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("DELETE", &path, Vec::new()), move |r| match parse_empty(r) {
+            Ok(()) => io.list_photos(&s2, project),
+            Err(e) => io.send(IoEvent::Error(e)),
+        });
+    }
+
+    /// Ảnh lớn của view (cho dashboard); lỗi chỉ ghi log (view vẫn lưu bình thường).
+    pub fn put_view_image(&self, s: &ServerSettings, project: i64, key: &str, jpeg: Vec<u8>) {
+        let path = format!("{}/{project}/view-images/{key}", api_types::API_PROJECTS);
+        ehttp::fetch(jpeg_request(s, "PUT", &path, jpeg), move |r| {
+            if let Err(e) = parse_empty(r) {
+                log::warn!("không gửi được ảnh lớn của view: {e}");
+            }
+        });
+    }
+
+    pub fn project_dash(&self, s: &ServerSettings, project: i64) {
+        let io = self.clone();
+        let path = format!("{}/{project}/dashboard", api_types::API_PROJECTS);
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| io.send(IoEvent::ProjectDash(project, parse_json(r))));
+    }
+
+    pub fn set_project_dash(&self, s: &ServerSettings, project: i64, d: &api_types::ProjectDashboard) {
+        let io = self.clone();
+        let path = format!("{}/{project}/dashboard", api_types::API_PROJECTS);
+        ehttp::fetch(s.json(ehttp::Method::PUT, &path, d), move |r| io.send(IoEvent::ProjectDash(project, parse_json(r))));
+    }
+
+    pub fn dash_links(&self, s: &ServerSettings, company: i64) {
+        let io = self.clone();
+        let path = format!("{}/{company}/dashboards", api_types::API_COMPANIES);
+        ehttp::fetch(s.request("GET", &path, Vec::new()), move |r| io.send(IoEvent::DashLinks(company, parse_json(r))));
+    }
+
+    pub fn create_dash_link(&self, s: &ServerSettings, company: i64, label: &str) {
+        let (io, s2) = (self.clone(), s.clone());
+        let path = format!("{}/{company}/dashboards", api_types::API_COMPANIES);
+        let body = api_types::NewDashboardLink { label: label.to_owned() };
+        ehttp::fetch(s.json(ehttp::Method::POST, &path, &body), move |r| match parse_json::<api_types::DashboardLink>(r) {
+            Ok(_) => io.dash_links(&s2, company),
+            Err(e) => io.send(IoEvent::Error(e)),
+        });
+    }
+
+    pub fn delete_dash_link(&self, s: &ServerSettings, company: i64, token: &str) {
+        let (io, s2) = (self.clone(), s.clone());
+        let path = format!("{}/{company}/dashboards/{token}", api_types::API_COMPANIES);
+        ehttp::fetch(s.request("DELETE", &path, Vec::new()), move |r| match parse_empty(r) {
+            Ok(()) => io.dash_links(&s2, company),
+            Err(e) => io.send(IoEvent::Error(e)),
+        });
+    }
 }

@@ -128,7 +128,7 @@ fn xyz(p: Vec3) -> String {
 
 /// GUID dạng chuẩn (8-4-4-4-12), phiên bản 4. Trộn 64-bit giống nhau trên mọi nền tảng (bản
 /// web là 32-bit), cộng một hạt giống ngẫu nhiên mỗi lần chạy để hai lần xuất không trùng.
-fn guid(now: i64, n: u64) -> String {
+pub(crate) fn guid(now: i64, n: u64) -> String {
     fn mix(mut z: u64) -> u64 {
         z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);

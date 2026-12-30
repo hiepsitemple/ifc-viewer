@@ -8,6 +8,7 @@ mod access;
 mod accounts;
 mod api;
 mod config;
+mod dashboard;
 mod db;
 mod geometry;
 mod gz;
@@ -198,6 +199,25 @@ pub fn build_router(cfg: Arc<App>) -> Router {
             &format!("{API_PROJECTS}/{{id}}/geometry/{{*path}}"),
             get(geometry::get_geometry).put(geometry::put_geometry).layer(DefaultBodyLimit::disable()),
         )
+        .route(&format!("{API_PROJECTS}/{{id}}/dashboard"), get(dashboard::get_project_dashboard).put(dashboard::put_project_dashboard))
+        .route(
+            &format!("{API_PROJECTS}/{{id}}/photos"),
+            get(dashboard::list_photos).post(dashboard::upload_photo).layer(DefaultBodyLimit::disable()),
+        )
+        .route(&format!("{API_PROJECTS}/{{id}}/photos/{{photo}}"), get(dashboard::get_photo).delete(dashboard::delete_photo))
+        .route(
+            &format!("{API_PROJECTS}/{{id}}/photos/{{photo}}/thumb"),
+            put(dashboard::put_photo_thumb).layer(DefaultBodyLimit::disable()),
+        )
+        .route(
+            &format!("{API_PROJECTS}/{{id}}/view-images/{{key}}"),
+            get(dashboard::get_view_image).put(dashboard::put_view_image).layer(DefaultBodyLimit::disable()),
+        )
+        .route(&format!("{API_COMPANIES}/{{id}}/dashboards"), get(dashboard::list_links).post(dashboard::create_link))
+        .route(&format!("{API_COMPANIES}/{{id}}/dashboards/{{token}}"), axum::routing::delete(dashboard::delete_link))
+        .route(&format!("{API_DASHBOARD}/{{token}}"), get(dashboard::feed))
+        .route(&format!("{API_DASHBOARD}/{{token}}/projects/{{project}}/views/{{item}}"), get(dashboard::feed_view_image))
+        .route(&format!("{API_DASHBOARD}/{{token}}/projects/{{project}}/photos/{{photo}}"), get(dashboard::feed_photo))
         .route(API_TOKENS, get(site::list_tokens).post(site::create_token))
         .route(&format!("{API_TOKENS}/{{id}}"), axum::routing::delete(site::delete_token))
         .route(API_ADMIN_USERS, get(accounts::admin_users).post(accounts::admin_create_user))
@@ -225,6 +245,7 @@ pub fn build_router(cfg: Arc<App>) -> Router {
     Router::new()
         .merge(api)
         .route("/healthz", get(|| async { "ok" }))
+        .route(api_types::DASHBOARD_PAGE, get(dashboard::page))
         .fallback_service(web)
         .with_state(cfg)
         // Cho phép WASM đa luồng (SharedArrayBuffer) về sau.
@@ -453,6 +474,93 @@ mod tests {
     }
 
     /// Đăng nhập từ một IP cụ thể (giả kết nối đến từ `peer`, kèm header `CF-Connecting-IP` nếu có).
+    /// Dashboard công ty: cài đặt dự án, ảnh công trường, ảnh view lớn, link không cần đăng nhập.
+    #[tokio::test]
+    async fn company_dashboard_photos_and_links() {
+        use serde_json::json;
+        let dir = temp_dir();
+        let app = app(&dir);
+        let admin = login(&app, "admin", "mat-khau-admin").await;
+        let (_, c) = call(&app, Method::POST, "/api/admin/companies", Some(&admin), Some(json!({"name":"Steeleom","licenses":2}))).await;
+        let cid = c["id"].as_i64().unwrap();
+        let (code, v) = call(&app, Method::POST, &format!("/api/companies/{cid}/members"), Some(&admin),
+            Some(json!({"username":"ql","display_name":"Quản lý","password":"mat-khau-ql","pro":true}))).await;
+        assert!(code.is_success(), "{v}");
+        let (_, d) = call(&app, Method::GET, &format!("/api/companies/{cid}"), Some(&admin), None).await;
+        let ql_id = d["members"][0]["user_id"].as_i64().unwrap();
+        call(&app, Method::PATCH, &format!("/api/companies/{cid}/members/{ql_id}"), Some(&admin), Some(json!({"admin":true}))).await;
+        let ql = login(&app, "ql", "mat-khau-ql").await;
+        let (_, team) = call(&app, Method::POST, &format!("/api/companies/{cid}/teams"), Some(&ql), Some(json!({"name":"Kết cấu"}))).await;
+        let (code, p) = call(&app, Method::POST, "/api/projects", Some(&ql), Some(json!({"name":"Leroy Merlin","team_id":team["id"]}))).await;
+        assert!(code.is_success(), "{p}");
+        let pid = p["id"].as_i64().unwrap();
+
+        // Link dashboard: chỉ quản trị công ty tạo; trang và dữ liệu mở được không cần đăng nhập.
+        let (code, link) = call(&app, Method::POST, &format!("/api/companies/{cid}/dashboards"), Some(&ql), Some(json!({"label":"TV"}))).await;
+        assert_eq!(code, StatusCode::CREATED, "{link}");
+        let tok = link["token"].as_str().unwrap().to_owned();
+        let (code, feed) = call(&app, Method::GET, &format!("/api/dashboard/{tok}"), None, None).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(feed["company"], "Steeleom");
+        assert_eq!(feed["projects"].as_array().unwrap().len(), 0, "dự án chưa bật hiện trên dashboard");
+        assert_eq!(call(&app, Method::GET, &format!("/api/dashboard/{}", "0".repeat(40)), None, None).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(raw(&app, Method::GET, "/dashboard", None, Vec::new(), false).await.0, StatusCode::OK);
+
+        let dash = format!("/api/projects/{pid}/dashboard");
+        let (code, v) = call(&app, Method::PUT, &dash, Some(&ql), Some(json!({"location":"Reims","note":"Lắp dầm tầng 2","show":true}))).await;
+        assert_eq!(code, StatusCode::OK, "{v}");
+
+        // Ảnh công trường: chỉ JPEG; ảnh nhỏ; khách dashboard xem được.
+        let jpeg = b"\xFF\xD8\xFF\xE0 anh".to_vec();
+        let photos = format!("/api/projects/{pid}/photos?name=IMG_1.jpg&w=2560&h=1920");
+        assert_eq!(raw(&app, Method::POST, &photos, Some(&ql), b"not jpeg".to_vec(), false).await.0, StatusCode::BAD_REQUEST);
+        let (code, body, _) = raw(&app, Method::POST, &photos, Some(&ql), jpeg.clone(), false).await;
+        assert_eq!(code, StatusCode::CREATED);
+        let photo: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let ph = photo["id"].as_i64().unwrap();
+        assert_eq!(photo["by"], "Quản lý");
+        assert_eq!(raw(&app, Method::PUT, &format!("/api/projects/{pid}/photos/{ph}/thumb"), Some(&ql), b"\xFF\xD8\xFF nho".to_vec(), false).await.0, StatusCode::NO_CONTENT);
+        let (_, t, _) = raw(&app, Method::GET, &format!("/api/projects/{pid}/photos/{ph}?thumb=1"), Some(&ql), Vec::new(), false).await;
+        assert!(t.ends_with(b"nho"));
+
+        // View có ảnh lớn.
+        let key = "0123456789abcdef0123456789abcdef";
+        let (_, item) = call(&app, Method::POST, &format!("/api/projects/{pid}/items"), Some(&ql),
+            Some(json!({"kind":"view","scope":"a","data":{"name":"Mặt tiền","big":key,"order":2.0}}))).await;
+        call(&app, Method::POST, &format!("/api/projects/{pid}/items"), Some(&ql),
+            Some(json!({"kind":"view","scope":"a","data":{"name":"Nhỏ","image":"AAAA","order":1.0}}))).await;
+        call(&app, Method::POST, &format!("/api/projects/{pid}/items"), Some(&ql),
+            Some(json!({"kind":"view","scope":"a","data":{"name":"Không ảnh"}}))).await;
+        assert_eq!(raw(&app, Method::PUT, &format!("/api/projects/{pid}/view-images/{key}"), Some(&ql), jpeg.clone(), false).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(raw(&app, Method::PUT, &format!("/api/projects/{pid}/view-images/xyz"), Some(&ql), jpeg.clone(), false).await.0, StatusCode::BAD_REQUEST);
+
+        let (_, feed) = call(&app, Method::GET, &format!("/api/dashboard/{tok}"), None, None).await;
+        let fp = &feed["projects"][0];
+        assert_eq!(fp["name"], "Leroy Merlin");
+        assert_eq!(fp["location"], "Reims");
+        assert_eq!(fp["photos"], json!([ph]));
+        let views = fp["views"].as_array().unwrap();
+        assert_eq!(views.iter().map(|v| v["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Nhỏ", "Mặt tiền"]);
+        assert_eq!(views[0]["thumb"], "AAAA");
+        assert_eq!(views[1]["big"], true);
+        let vid = item["id"].as_i64().unwrap();
+        let (code, b, _) = raw(&app, Method::GET, &format!("/api/dashboard/{tok}/projects/{pid}/views/{vid}"), None, Vec::new(), false).await;
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(b, jpeg);
+        assert_eq!(raw(&app, Method::GET, &format!("/api/dashboard/{tok}/projects/{pid}/photos/{ph}"), None, Vec::new(), false).await.0, StatusCode::OK);
+
+        // Xoá view thì xoá ảnh lớn; tắt hiện trên dashboard thì khách không xem được dự án.
+        call(&app, Method::DELETE, &format!("/api/projects/{pid}/items/{vid}"), Some(&ql), None).await;
+        assert!(!dir.join(".ifc-viewer/viewimg").join(pid.to_string()).join(format!("{key}.jpg")).exists());
+        call(&app, Method::PUT, &dash, Some(&ql), Some(json!({"location":"Reims","note":"","show":false}))).await;
+        assert_eq!(raw(&app, Method::GET, &format!("/api/dashboard/{tok}/projects/{pid}/photos/{ph}"), None, Vec::new(), false).await.0, StatusCode::NOT_FOUND);
+
+        // Thu hồi link.
+        assert_eq!(call(&app, Method::DELETE, &format!("/api/companies/{cid}/dashboards/{tok}"), Some(&ql), None).await.0, StatusCode::NO_CONTENT);
+        assert_eq!(call(&app, Method::GET, &format!("/api/dashboard/{tok}"), None, None).await.0, StatusCode::NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     async fn login_from(app: &Router, peer: &str, cf: Option<&str>, user: &str, pw: &str) -> StatusCode {
         let mut b = Request::builder().method(Method::POST).uri("/api/auth/login").header("content-type", "application/json");
         if let Some(ip) = cf {
